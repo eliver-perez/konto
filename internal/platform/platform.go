@@ -1,0 +1,210 @@
+// Package platform contiene las operaciones de plataforma de Konto: lo que hace el
+// superadministrador en el panel /admin (clientes y usuarios, sección 6.1 de la
+// especificación) y por consola (alta de superadministradores).
+//
+// Aquí no hay nada financiero: el superadministrador administra clientes y accesos, pero no
+// ve los movimientos ni los archivos de ningún cliente (sección 3.4).
+package platform
+
+import (
+	"encoding/base64"
+	"errors"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/eliver-perez/konto/internal/auth"
+	"github.com/eliver-perez/konto/internal/db"
+)
+
+// Límites y valores por omisión de los clientes.
+const (
+	// MaxNameLength es el largo máximo del nombre de un cliente o de una persona.
+	MaxNameLength = 100
+	// DefaultMaxExtraUsers es el límite de usuarios adicionales de un cliente nuevo: el
+	// titular más dos (sección 6.1).
+	DefaultMaxExtraUsers = 2
+	// MaxExtraUsersLimit es el tope que se puede configurar. Coincide con la restricción de
+	// la tabla clients.
+	MaxExtraUsersLimit = 50
+	// DefaultTimezone es la zona horaria de un cliente nuevo.
+	DefaultTimezone = "America/Monterrey"
+)
+
+// Estados de un cliente (columna status de clients).
+const (
+	ClientActive    = "active"
+	ClientSuspended = "suspended"
+)
+
+// Tamaño de página de las listas del panel.
+const (
+	defaultPageSize = 50
+	maxPageSize     = 200
+)
+
+// Errores de las operaciones de plataforma. Sus mensajes se pueden mostrar al usuario.
+var (
+	// ErrNotFound indica que el cliente o el usuario no existe.
+	ErrNotFound = errors.New("No se encontró el elemento.")
+	// ErrSelf indica una operación que un superadministrador no puede hacer sobre su propia
+	// cuenta desde el panel (desactivarse o quitarse la verificación en dos pasos).
+	ErrSelf = errors.New("No puedes hacer esta operación sobre tu propia cuenta.")
+	// ErrInvalidCursor indica un cursor de paginación que no es válido.
+	ErrInvalidCursor = errors.New("El cursor de paginación no es válido.")
+)
+
+// ConflictError es el error de una operación que no aplica en el estado actual: suspender un
+// cliente ya suspendido, reenviar la invitación de quien ya la aceptó, etcétera.
+type ConflictError struct {
+	Message string
+}
+
+// Error devuelve el mensaje para el usuario.
+func (err *ConflictError) Error() string {
+	return err.Message
+}
+
+// ValidationError es el error de unos datos de entrada que no cumplen las reglas. Fields
+// lleva, por cada campo con problema, el mensaje que se muestra junto a él.
+type ValidationError struct {
+	Fields map[string]string
+}
+
+// Error devuelve los mensajes de todos los campos, en orden, para la consola y los registros.
+func (err *ValidationError) Error() string {
+	names := make([]string, 0, len(err.Fields))
+	for name := range err.Fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	messages := make([]string, 0, len(names))
+	for _, name := range names {
+		messages = append(messages, err.Fields[name])
+	}
+	return strings.Join(messages, " ")
+}
+
+// fieldErrors junta los problemas de los campos de una entrada.
+type fieldErrors map[string]string
+
+// add anota el problema de un campo.
+func (fields fieldErrors) add(field string, message string) {
+	fields[field] = message
+}
+
+// err devuelve un ValidationError si se anotó algún problema, o nil.
+func (fields fieldErrors) err() error {
+	if len(fields) == 0 {
+		return nil
+	}
+	return &ValidationError{Fields: fields}
+}
+
+// Actor es quien hace una operación en el panel: un superadministrador con sesión.
+type Actor struct {
+	// UserID es el identificador del superadministrador.
+	UserID string
+	// IP es la dirección desde la que hace la petición, para la bitácora.
+	IP netip.Addr
+}
+
+// Service reúne las operaciones del panel del superadministrador.
+type Service struct {
+	database *db.DB
+	access   *auth.Service
+	clock    func() time.Time
+}
+
+// NewService crea el servicio de plataforma. access es el servicio de acceso, con el que se
+// crean los enlaces de invitación. clock devuelve la hora actual; nil usa time.Now.
+func NewService(database *db.DB, access *auth.Service, clock func() time.Time) *Service {
+	if clock == nil {
+		clock = time.Now
+	}
+	return &Service{database: database, access: access, clock: clock}
+}
+
+// now devuelve la hora actual en UTC, con la precisión de PostgreSQL (microsegundos).
+func (service *Service) now() time.Time {
+	return service.clock().UTC().Truncate(time.Microsecond)
+}
+
+// cleanName deja un nombre (de cliente o de persona) listo para guardarse: sin espacios
+// alrededor ni espacios repetidos. Devuelve false si queda vacío, es demasiado largo o trae
+// caracteres de control.
+func cleanName(name string) (string, bool) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" || utf8.RuneCountInString(name) > MaxNameLength {
+		return "", false
+	}
+	for _, character := range name {
+		if unicode.IsControl(character) || character == utf8.RuneError {
+			return "", false
+		}
+	}
+	return name, true
+}
+
+// cleanEmail normaliza un correo y dice si tiene forma válida.
+func cleanEmail(email string) (string, bool) {
+	email = auth.NormalizeEmail(email)
+	return email, auth.ValidEmail(email)
+}
+
+// validTimezone dice si un texto es el nombre de una zona horaria conocida, por ejemplo
+// «America/Monterrey».
+func validTimezone(name string) bool {
+	if name == "" || name == "Local" || len(name) > 64 {
+		return false
+	}
+	_, err := time.LoadLocation(name)
+	return err == nil
+}
+
+// pageSize devuelve el tamaño de página a usar para el que se pidió.
+func pageSize(requested int) int {
+	switch {
+	case requested <= 0:
+		return defaultPageSize
+	case requested > maxPageSize:
+		return maxPageSize
+	default:
+		return requested
+	}
+}
+
+// encodeCursor convierte la llave de orden del último elemento de una página en el cursor de
+// la página siguiente.
+func encodeCursor(key string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(key))
+}
+
+// decodeCursor recupera la llave de orden de un cursor. El cursor vacío es la primera página.
+func decodeCursor(cursor string) (string, error) {
+	if cursor == "" {
+		return "", nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil || len(raw) == 0 || !utf8.Valid(raw) {
+		return "", ErrInvalidCursor
+	}
+	return string(raw), nil
+}
+
+// likeEscaper hace que los comodines de LIKE (% y _) que vengan en un texto se tomen como
+// texto literal.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// likePattern convierte un texto de búsqueda en un patrón de ILIKE que lo busca en cualquier
+// parte. El texto vacío devuelve vacío (sin filtro).
+func likePattern(search string) string {
+	search = strings.TrimSpace(search)
+	if search == "" {
+		return ""
+	}
+	return "%" + likeEscaper.Replace(search) + "%"
+}

@@ -1,0 +1,69 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/eliver-perez/konto/internal/auth"
+	"github.com/eliver-perez/konto/internal/notify"
+)
+
+// commandMaintenance implementa «konto maintenance»: la limpieza diaria de lo que ya venció
+// (sesiones, enlaces, dispositivos recordados, intentos de acceso y correos ya entregados).
+// Usa la conexión del rol dueño, porque el rol de la aplicación no puede borrar en esas
+// tablas. La bitácora no se toca nunca.
+func (run *runner) commandMaintenance(ctx context.Context, arguments []string) error {
+	flags := flag.NewFlagSet("maintenance", flag.ContinueOnError)
+	flags.SetOutput(run.env.Stderr)
+	flags.Usage = func() {
+		fmt.Fprint(run.env.Stderr, "Uso: konto maintenance\n\nBorra sesiones, enlaces, intentos de acceso y correos que ya vencieron. Está pensado para correr una vez al día.\n")
+	}
+	if err := flags.Parse(arguments); err != nil {
+		return usagef("opciones inválidas para maintenance")
+	}
+	if flags.NArg() > 0 {
+		return usagef("maintenance no recibe argumentos")
+	}
+
+	loaded, err := run.loadConfig(true)
+	if err != nil {
+		return err
+	}
+	if err := loaded.RequireOwner(); err != nil {
+		return fmt.Errorf("configuración: %w", err)
+	}
+	database, err := openOwnerDatabase(ctx, loaded, "konto-maintenance")
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+
+	now := time.Now()
+	var access auth.PurgeResult
+	var mails int64
+	err = database.InPlatform(ctx, func(tx pgx.Tx) error {
+		var err error
+		access, err = auth.Purge(ctx, tx, now)
+		if err != nil {
+			return err
+		}
+		mails, err = notify.Purge(ctx, tx, now)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintln(run.env.Stdout, "Mantenimiento terminado. Registros borrados:")
+	fmt.Fprintf(run.env.Stdout, "  sesiones cerradas o vencidas:      %d\n", access.Sessions)
+	fmt.Fprintf(run.env.Stdout, "  enlaces usados o vencidos:         %d\n", access.Tokens)
+	fmt.Fprintf(run.env.Stdout, "  dispositivos recordados vencidos:  %d\n", access.TrustedDevices)
+	fmt.Fprintf(run.env.Stdout, "  navegadores sin uso:               %d\n", access.KnownDevices)
+	fmt.Fprintf(run.env.Stdout, "  intentos de acceso antiguos:       %d\n", access.LoginAttempts)
+	fmt.Fprintf(run.env.Stdout, "  correos ya entregados o fallidos:  %d\n", mails)
+	return nil
+}

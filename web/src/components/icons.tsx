@@ -1,0 +1,176 @@
+// Iconos de la interfaz, dibujados a mano como SVG de trazo sobre una cuadrícula de 24. Son
+// pocos y sencillos, así que no hace falta una biblioteca de iconos. Toman el color del
+// texto que los rodea y son decorativos: el nombre de la acción siempre va en texto.
+
+import type { ReactNode } from "react";
+
+/** Propiedades comunes de los iconos. */
+export interface IconProps {
+  /** Lado del icono en píxeles. */
+  size?: number;
+}
+
+/** Componente de cualquiera de los iconos. */
+export type IconComponent = (props: IconProps) => ReactNode;
+
+/** Propiedades de Icon. */
+interface BaseIconProps extends IconProps {
+  children: ReactNode;
+}
+
+/** Marco común de los iconos: tamaño, trazo y color. */
+function Icon({ size = 24, children }: BaseIconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** Casa: Inicio. */
+export function HomeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 11l9-7 9 7" />
+      <path d="M5 10v10h5v-6h4v6h5V10" />
+    </Icon>
+  );
+}
+
+/** Lista: Movimientos. */
+export function ListIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3 6h.01M3 12h.01M3 18h.01" />
+    </Icon>
+  );
+}
+
+/** Signo de más: Capturar. */
+export function PlusIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </Icon>
+  );
+}
+
+/** Tarjeta bancaria: Tarjetas. */
+export function CardIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect
+        x="2"
+        y="5"
+        width="20"
+        height="14"
+        rx="2"
+      />
+      <path d="M2 10h20" />
+    </Icon>
+  );
+}
+
+/** Tres puntos: Más. */
+export function MoreIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5 12h.01M12 12h.01M19 12h.01" />
+    </Icon>
+  );
+}
+
+/** Persona: Mi cuenta. */
+export function UserIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle
+        cx="12"
+        cy="8"
+        r="4"
+      />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </Icon>
+  );
+}
+
+/** Escudo: panel de administración. */
+export function ShieldIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z" />
+    </Icon>
+  );
+}
+
+/** Puerta con flecha: cerrar sesión. */
+export function LogoutIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="M16 17l5-5-5-5" />
+      <path d="M21 12H9" />
+    </Icon>
+  );
+}
+
+/** Ojo: mostrar la contraseña. */
+export function EyeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" />
+      <circle
+        cx="12"
+        cy="12"
+        r="3"
+      />
+    </Icon>
+  );
+}
+
+/** Ojo tachado: ocultar la contraseña. */
+export function EyeOffIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 3l18 18" />
+      <path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c7 0 11 7 11 7a18.6 18.6 0 0 1-3.2 4" />
+      <path d="M6.7 6.7C3.2 8.6 1 12 1 12s4 7 11 7a10.8 10.8 0 0 0 5.3-1.4" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    </Icon>
+  );
+}
+
+/** Cruz: cerrar. */
+export function CloseIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </Icon>
+  );
+}
+
+/** Reloj: secciones que todavía no existen. */
+export function ClockIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+      />
+      <path d="M12 7v5l3 2" />
+    </Icon>
+  );
+}

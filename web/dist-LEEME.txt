@@ -1,0 +1,6 @@
+La carpeta web/dist no está en el repositorio: la genera scripts/build.sh al compilar el
+frontend (npm run build) y después se incrusta en el binario de Konto.
+
+Este archivo existe para que el binario se pueda compilar aunque web/dist todavía no exista
+(go build, go vet y go test sin haber compilado el frontend). En ese caso Konto muestra la
+página de «frontend no compilado» en lugar de la aplicación. Ver web/embed.go.

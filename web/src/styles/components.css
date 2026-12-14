@@ -1,0 +1,527 @@
+/*
+ * Estilos de los componentes base (src/components): botón, campo, aviso, etiqueta, tabla,
+ * diálogo y piezas pequeñas. Cada bloque corresponde a un componente con el mismo nombre.
+ */
+
+/* --- Botón --------------------------------------------------------------------------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.button:disabled {
+  opacity: 0.6;
+}
+
+.button--primary {
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+}
+
+.button--primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.button--secondary {
+  color: var(--color-text);
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+}
+
+.button--secondary:hover:not(:disabled) {
+  background: var(--color-surface-alt);
+}
+
+.button--danger {
+  color: var(--color-on-danger);
+  background: var(--color-negative);
+}
+
+.button--ghost {
+  color: var(--color-link);
+}
+
+.button--ghost:hover:not(:disabled) {
+  background: var(--color-surface-alt);
+}
+
+.button--small {
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.button--block {
+  width: 100%;
+}
+
+/* Botón que solo lleva un icono. */
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  background: transparent;
+}
+
+.icon-button:hover {
+  color: var(--color-text);
+  background: var(--color-surface-alt);
+}
+
+/* Botón con aspecto de enlace, para acciones dentro de un texto. */
+.link-button {
+  padding: 0;
+  border: 0;
+  color: var(--color-link);
+  background: none;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+/* --- Indicador de carga -------------------------------------------------------------- */
+
+.spinner {
+  display: inline-block;
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spinner-turn 700ms linear infinite;
+}
+
+.spinner--large {
+  width: 2rem;
+  height: 2rem;
+  border-width: 3px;
+  color: var(--color-link);
+}
+
+@keyframes spinner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  color: var(--color-text-muted);
+}
+
+/* --- Campo de formulario ------------------------------------------------------------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field__label {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.field__control {
+  position: relative;
+  display: flex;
+}
+
+.field__input {
+  width: 100%;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.field__input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+.field__input:disabled {
+  background: var(--color-surface-alt);
+}
+
+.field__input--with-toggle {
+  padding-inline-end: var(--control-height);
+}
+
+.field__input--code {
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  letter-spacing: 0.08em;
+}
+
+.field--invalid .field__input {
+  border-color: var(--color-negative);
+  border-width: 2px;
+}
+
+.field__toggle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+}
+
+.field__hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.field__error {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-negative);
+}
+
+.checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.checkbox__input {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--color-primary);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Fila de filtros encima de una lista. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.toolbar .field {
+  flex: 1 1 11rem;
+}
+
+/* El primer campo es la búsqueda: recibe el doble de espacio para que se lea su ejemplo. */
+.toolbar .field:first-child {
+  flex-grow: 2;
+}
+
+/* --- Aviso --------------------------------------------------------------------------- */
+
+.notice {
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 4px solid var(--color-link);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-info-bg);
+  overflow-wrap: anywhere;
+}
+
+.notice--success {
+  border-color: var(--color-positive);
+  background: var(--color-positive-bg);
+}
+
+.notice--warning {
+  border-color: var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+.notice--error {
+  border-color: var(--color-negative);
+  background: var(--color-negative-bg);
+}
+
+.notice__title {
+  font-weight: 700;
+}
+
+/* --- Etiqueta de estado -------------------------------------------------------------- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem var(--space-2);
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  background: var(--color-surface-alt);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badge--positive {
+  color: var(--color-positive);
+  background: var(--color-positive-bg);
+}
+
+.badge--negative {
+  color: var(--color-negative);
+  background: var(--color-negative-bg);
+}
+
+.badge--warning {
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+/* --- Tabla --------------------------------------------------------------------------- */
+
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th,
+.table td {
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table thead th {
+  color: var(--color-text-muted);
+  background: var(--color-surface-alt);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.table tbody tr + tr td {
+  border-top: 1px solid var(--color-border);
+}
+
+.table .table__cell--right {
+  text-align: end;
+}
+
+.table__empty {
+  margin: 0;
+  padding: var(--space-6) var(--space-4);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.table__primary {
+  font-weight: 700;
+}
+
+.table__secondary {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+/* Nombre con su correo debajo: un ancho mínimo evita que el correo se parta a la mitad. */
+.table__person {
+  min-width: 9.5rem;
+}
+
+/* --- Diálogo ------------------------------------------------------------------------- */
+
+.dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.dialog::backdrop {
+  background: var(--color-overlay);
+}
+
+.dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.dialog__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+
+/* --- Tarjeta y listas de datos ------------------------------------------------------- */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.details {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-1) var(--space-4);
+}
+
+.details dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.details dd {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 36rem) {
+  .details {
+    grid-template-columns: minmax(9rem, max-content) 1fr;
+  }
+
+  .details dd {
+    margin-bottom: 0;
+  }
+}
+
+/* --- Selector de opciones (tema) ----------------------------------------------------- */
+
+.segmented {
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+
+.segmented__option {
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: transparent;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.segmented__option[aria-pressed="true"] {
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+/* --- Verificación en dos pasos ------------------------------------------------------- */
+
+/* El código QR va siempre sobre blanco, también en modo oscuro: así lo leen las cámaras. */
+.qr {
+  align-self: center;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+}
+
+.qr__image {
+  width: 12rem;
+  height: 12rem;
+  image-rendering: pixelated;
+}
+
+.secret {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+}
+
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+/* --- Bitácora ------------------------------------------------------------------------ */
+
+/* Antes y después de los campos de un registro, un campo por renglón. */
+.audit-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 11rem;
+  max-width: 24rem;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}

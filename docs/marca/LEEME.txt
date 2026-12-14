@@ -1,0 +1,15 @@
+KONTO — Control claro de tu dinero
+
+Identidad visual basada en la tercera propuesta aprobada.
+SVG: trazado vectorial del original, texto convertido a contornos. PNG: fondo transparente salvo iconos iOS y oscuro.
+
+Paleta: azul #06469E, verde #10D99A, fondo oscuro #10233B, texto claro #E5F0FF, blanco #FFFFFF.
+Tipografía para la interfaz: Nunito Sans (no incluida). El lettering del logo es personalizado.
+Android: foreground transparente, fondo blanco #FFFFFF; configurar capas adaptativas en el proyecto. iOS: icono opaco 1024x1024, sin redondear.
+No se ha verificado disponibilidad de marca.
+
+Cambios v2 (9 dic 2026):
+- Isotipo, iconos de app y favicon: se quitó el fragmento de la "o" que quedó pegado a la derecha de la K.
+- Contornos grandes suavizados (curvas en lugar de escalones) en logotipos, isotipo e iconos. El eslogan se dejó igual.
+- Se quitaron las barras azules duplicadas que asomaban como borde bajo las barras verdes de la "o".
+- PNG, favicon.ico y Vista-previa regenerados desde los SVG corregidos.

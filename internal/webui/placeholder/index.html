@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es-MX">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Konto — frontend no compilado</title>
+    <link rel="stylesheet" href="/sin-frontend.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Konto</h1>
+      <p class="lead">El frontend no está compilado.</p>
+      <p>
+        Este binario se construyó sin compilar antes el frontend, así que solo responde la API
+        (<code>/api/v1/</code>).
+      </p>
+      <ul>
+        <li>
+          Para trabajar en desarrollo, corre <code>scripts/dev.sh</code> y abre
+          <code>http://localhost:5173</code>.
+        </li>
+        <li>
+          Para generar el binario completo, corre <code>scripts/build.sh</code>: compila el
+          frontend y lo incrusta en <code>bin/konto</code>.
+        </li>
+      </ul>
+    </main>
+  </body>
+</html>

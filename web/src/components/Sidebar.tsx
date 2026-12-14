@@ -1,0 +1,87 @@
+import { Link } from "react-router";
+
+import { MAIN_SECTIONS } from "../navigation";
+import { useSession } from "../session/SessionContext";
+import { LogoutIcon, ShieldIcon, UserIcon } from "./icons";
+import { Logo } from "./Logo";
+import { SidebarLink } from "./SidebarLink";
+
+/** Propiedades de Sidebar. */
+interface SidebarProps {
+  /** Acción de «Cerrar sesión». */
+  onLogout: () => void;
+}
+
+/**
+ * Barra lateral del escritorio: el logotipo, las secciones principales, el panel de
+ * administración (solo superadministradores) y, abajo, la cuenta del usuario.
+ */
+export function Sidebar({ onLogout }: SidebarProps) {
+  const { session } = useSession();
+  const user = session.user;
+  return (
+    <aside className="shell__sidebar">
+      <Link
+        to="/"
+        aria-label="Konto, ir al inicio"
+      >
+        <Logo />
+      </Link>
+      <nav aria-label="Secciones">
+        <ul className="nav-list">
+          {MAIN_SECTIONS.map((section) => (
+            <li key={section.to}>
+              <SidebarLink
+                to={section.to}
+                label={section.label}
+                icon={section.icon}
+                exact={section.exact}
+              />
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {user?.is_superadmin && (
+        <nav aria-label="Administración">
+          <p className="nav-heading">Administración</p>
+          <ul className="nav-list">
+            <li>
+              <SidebarLink
+                to="/admin"
+                label="Panel"
+                icon={ShieldIcon}
+              />
+            </li>
+          </ul>
+        </nav>
+      )}
+      <div className="sidebar__footer">
+        {user && (
+          <div className="sidebar__user">
+            <p className="sidebar__user-name">{user.name}</p>
+            <p className="muted">{user.email}</p>
+          </div>
+        )}
+        <ul className="nav-list">
+          <li>
+            <SidebarLink
+              to="/cuenta"
+              label="Mi cuenta"
+              icon={UserIcon}
+            />
+          </li>
+          <li>
+            <button
+              type="button"
+              className="nav-link"
+              onClick={onLogout}
+            >
+              <LogoutIcon size={20} />
+              <span>Cerrar sesión</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+    </aside>
+  );
+}

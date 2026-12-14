@@ -1,0 +1,132 @@
+/*
+ * Tema de Konto: todas las variables de color, tipografía, espacios y radios viven aquí
+ * (sección 15.1 de la especificación). Los demás archivos de estilos solo usan variables.
+ *
+ * El modo oscuro se activa de dos formas: por la preferencia del sistema, o a mano con el
+ * atributo data-theme en <html> (lo ponen public/theme-init.js y src/lib/theme.ts). Por eso
+ * los colores del modo oscuro están dos veces: una en la consulta de medios y otra en el
+ * selector del atributo. Al cambiar uno hay que cambiar el otro.
+ *
+ * Los pares de texto y fondo cumplen contraste AA (4.5:1 o más). El cálculo de los colores
+ * que no vienen de la marca está en docs/DECISIONS.md (D-018).
+ */
+
+:root {
+  /* Marca */
+  --brand-blue: #06469e;
+  --brand-green: #10d99a;
+  --brand-dark: #10233b;
+  --brand-light: #e5f0ff;
+
+  /* Tipografía */
+  --font-body: "Nunito Sans Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Los importes usan la fuente del sistema: Nunito Sans no trae cifras tabulares (D-018). */
+  --font-amount: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.625rem;
+
+  /* Espacios */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  /* Radios */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 1rem;
+  --radius-pill: 999px;
+
+  /* Medidas de la estructura */
+  --sidebar-width: 15.5rem;
+  --bottom-nav-height: 4rem;
+  --content-width: 68rem;
+  --control-height: 2.75rem;
+
+  /* Colores del modo claro */
+  color-scheme: light;
+  --color-bg: #f4f8ff;
+  --color-surface: #ffffff;
+  --color-surface-alt: #e5f0ff;
+  --color-text: #10233b;
+  --color-text-muted: #4a5d78;
+  --color-border: #c9d8ee;
+  /* Borde de campos y botones secundarios: 3:1 o más contra los fondos (D-018). */
+  --color-border-strong: #6c8ab4;
+  --color-primary: #06469e;
+  --color-primary-hover: #053a84;
+  --color-on-primary: #ffffff;
+  --color-link: #06469e;
+  --color-focus: #06469e;
+  --color-positive: #067a55;
+  --color-positive-bg: #dcf8ee;
+  --color-negative: #c62828;
+  --color-negative-bg: #fdeaea;
+  --color-on-danger: #ffffff;
+  --color-warning: #7a4f00;
+  --color-warning-bg: #fff3d1;
+  --color-info-bg: #e5f0ff;
+  --color-overlay: rgb(16 35 59 / 55%);
+  --shadow-card: 0 1px 2px rgb(16 35 59 / 8%), 0 4px 12px rgb(16 35 59 / 6%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-bg: #10233b;
+    --color-surface: #17304f;
+    --color-surface-alt: #1e3b60;
+    --color-text: #e5f0ff;
+    --color-text-muted: #a9bdd8;
+    --color-border: #2c4a73;
+    --color-border-strong: #5b7ba8;
+    --color-primary: #10d99a;
+    --color-primary-hover: #37e3ad;
+    --color-on-primary: #10233b;
+    --color-link: #8dbbff;
+    --color-focus: #10d99a;
+    --color-positive: #10d99a;
+    --color-positive-bg: #12433f;
+    --color-negative: #ff8a80;
+    --color-negative-bg: #4a2a36;
+    --color-on-danger: #10233b;
+    --color-warning: #ffd27a;
+    --color-warning-bg: #45391f;
+    --color-info-bg: #1e3b60;
+    --color-overlay: rgb(4 12 24 / 70%);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 12px rgb(0 0 0 / 25%);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #10233b;
+  --color-surface: #17304f;
+  --color-surface-alt: #1e3b60;
+  --color-text: #e5f0ff;
+  --color-text-muted: #a9bdd8;
+  --color-border: #2c4a73;
+  --color-border-strong: #5b7ba8;
+  --color-primary: #10d99a;
+  --color-primary-hover: #37e3ad;
+  --color-on-primary: #10233b;
+  --color-link: #8dbbff;
+  --color-focus: #10d99a;
+  --color-positive: #10d99a;
+  --color-positive-bg: #12433f;
+  --color-negative: #ff8a80;
+  --color-negative-bg: #4a2a36;
+  --color-on-danger: #10233b;
+  --color-warning: #ffd27a;
+  --color-warning-bg: #45391f;
+  --color-info-bg: #1e3b60;
+  --color-overlay: rgb(4 12 24 / 70%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 12px rgb(0 0 0 / 25%);
+}

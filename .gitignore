@@ -1,0 +1,22 @@
+# Secretos y datos locales del propietario: clúster de PostgreSQL de desarrollo, contraseñas,
+# archivos de configuración reales, correos de prueba y datos subidos.
+.local/
+
+# Frontend compilado y dependencias de npm. Se generan con scripts/build.sh.
+web/dist/
+web/node_modules/
+
+# Binarios compilados y archivos de pruebas de Go.
+/bin/
+*.test
+*.out
+
+# Configuración real: al repositorio solo entran los ejemplos (*.example).
+*.env
+!*.env.example
+
+# Sistema operativo y editores.
+.DS_Store
+*.swp
+.idea/
+.vscode/

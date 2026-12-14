@@ -1,0 +1,59 @@
+/* Estilos de la página «frontend no compilado». Van en un archivo aparte porque la política
+   de contenido de Konto no permite estilos en línea. */
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  padding: 2rem 1.25rem;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+  color: #10233b;
+  background: #e5f0ff;
+}
+
+main {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+  border-radius: 0.75rem;
+  background: #ffffff;
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  color: #06469e;
+}
+
+.lead {
+  margin-top: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+code {
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+  background: #e5f0ff;
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    color: #e5f0ff;
+    background: #10233b;
+  }
+
+  main {
+    background: #17304f;
+  }
+
+  h1 {
+    color: #10d99a;
+  }
+
+  code {
+    background: #10233b;
+  }
+}
