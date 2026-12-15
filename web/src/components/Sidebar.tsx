@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 
-import { MAIN_SECTIONS, settingsSections } from "../navigation";
+import { FINANCE_SECTIONS, MAIN_SECTIONS, settingsSections } from "../navigation";
 import { useSession } from "../session/SessionContext";
 import { useSpaces } from "../spaces/SpaceContext";
 import { LogoutIcon, ShieldIcon, UserIcon } from "./icons";
@@ -45,6 +45,16 @@ export function Sidebar({ onLogout }: SidebarProps) {
               />
             </li>
           ))}
+          {current !== null &&
+            FINANCE_SECTIONS.map((section) => (
+              <li key={section.to}>
+                <SidebarLink
+                  to={section.to}
+                  label={section.label}
+                  icon={section.icon}
+                />
+              </li>
+            ))}
         </ul>
       </nav>
       {settings.length > 0 && (

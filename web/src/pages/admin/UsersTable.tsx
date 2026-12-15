@@ -1,7 +1,8 @@
 import { Link } from "react-router";
 
 import { Button } from "../../components/Button";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { formatDateTime } from "../../lib/dates";
 import type { AdminUser } from "../../lib/types";
 import { UserStatusBadges } from "./UserStatusBadges";
@@ -70,6 +71,7 @@ export function UsersTable({ users, showClient, empty, onManage }: UsersTablePro
     },
     {
       key: "actions",
+      card: "actions",
       header: "Acciones",
       align: "right",
       render: (user) => (
@@ -85,7 +87,7 @@ export function UsersTable({ users, showClient, empty, onManage }: UsersTablePro
   );
 
   return (
-    <Table
+    <DataList
       caption="Usuarios"
       columns={columns}
       rows={users}

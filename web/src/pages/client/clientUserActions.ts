@@ -15,6 +15,8 @@ export interface ClientUserActionSpec {
   done: string;
   /** La operación quita acceso: el botón de confirmar va en rojo. */
   danger?: boolean;
+  /** Texto del botón que cierra la confirmación sin hacer nada, si no es «Cancelar». */
+  dismissLabel?: string;
   /** Dice si la operación aplica al usuario en su estado actual. */
   available: (user: ClientUser) => boolean;
 }
@@ -30,13 +32,24 @@ const CLIENT_USER_ACTIONS: ReadonlyArray<ClientUserActionSpec> = [
     available: (user) => user.status === "invited",
   },
   {
+    action: "cancel-invitation",
+    label: "Cancelar invitación",
+    explanation:
+      "El enlace que recibió dejará de servir, su lugar en el límite de usuarios quedará libre y su correo se podrá invitar de nuevo. Si le habías dado roles en algún espacio, se quitan; su persona se conserva. El envío sigue contando para el tope de invitaciones del día.",
+    done: "La invitación quedó cancelada.",
+    danger: true,
+    dismissLabel: "Conservarla",
+    available: (user) => user.status === "invited",
+  },
+  {
     action: "revoke",
     label: "Revocar acceso",
     explanation:
       "No podrá entrar a Konto: se cerrarán sus sesiones en este momento y se olvidarán sus dispositivos recordados. Lo que haya capturado y sus roles en los espacios se conservan, por si después le restauras el acceso.",
     done: "El acceso quedó revocado y sus sesiones se cerraron.",
     danger: true,
-    available: (user) => user.status !== "disabled",
+    // A quien todavía no acepta su invitación se le cancela, que además libera su correo (D-036).
+    available: (user) => user.status === "active",
   },
   {
     action: "restore",

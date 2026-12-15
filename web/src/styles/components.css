@@ -537,6 +537,14 @@
   box-shadow: var(--shadow-card);
 }
 
+/* En el celular la tarjeta deja menos margen interior: las listas que lleva dentro (también
+   en tarjetas) ganan ancho para que sus botones quepan en un renglón. */
+@media (max-width: 39.99rem) {
+  .card {
+    padding: var(--space-4);
+  }
+}
+
 .card__header {
   display: flex;
   flex-wrap: wrap;
@@ -646,4 +654,405 @@
   max-width: 24rem;
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+
+/* --- Lista de tarjetas (DataList en el celular) -------------------------------------- */
+
+.card-list-wrap {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.card-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card-list__item + .card-list__item {
+  border-top: 1px solid var(--color-border);
+}
+
+.card-list__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.card-list__link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.card-list__link:hover {
+  background: var(--color-surface-alt);
+}
+
+.card-list__item:first-child .card-list__link {
+  border-top-left-radius: var(--radius-md);
+  border-top-right-radius: var(--radius-md);
+}
+
+.card-list__item:last-child .card-list__link {
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+}
+
+.card-list__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.card-list__title {
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.card-list__aside {
+  flex-shrink: 0;
+  text-align: end;
+}
+
+.card-list__fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.card-list__field {
+  display: contents;
+}
+
+.card-list__fields dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.card-list__fields dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.card-list__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.card-list__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* --- Importe grande y lista de datos ------------------------------------------------- */
+
+.amount-large {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+
+/* Datos de un movimiento o una cuenta: cada par etiqueta-valor va en su propio <div>, en una
+   rejilla de varias columnas (dos en el celular). Es distinta de .details, que acomoda las
+   etiquetas y los valores sin envoltura en dos columnas fijas. */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+}
+
+@media (max-width: 39.99rem) {
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-4);
+  }
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Subcategoría en la lista de categorías: sangría bajo su madre. */
+.category-child {
+  padding-inline-start: var(--space-5);
+}
+
+/* --- Filtros de movimientos ---------------------------------------------------------- */
+
+/* Resumen de filtros activos sobre la lista en el celular. */
+.filter-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.filter-summary__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+}
+
+/* Etiqueta de un filtro activo: al tocarla se quita. Alto mínimo cómodo para el dedo. */
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-text);
+  background: var(--color-surface-alt);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.filter-chip:hover {
+  border-color: var(--color-text-muted);
+}
+
+/* Renglón del celular con el botón que abre el panel de filtros y el resumen de los activos. */
+.movement-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* --- Tablero ------------------------------------------------------------------------- */
+
+/* Selector de mes con flechas. */
+.month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.month-nav__label {
+  min-width: 9.5rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Fila de indicadores: se acomodan en las columnas que quepan. */
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.stat-tile__label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.stat-tile__value {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+
+.stat-tile__hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* En el celular cada indicador ocupa un renglón compacto: el nombre a la izquierda y la cifra
+   a la derecha, para que los cuatro quepan sin empujar las barras fuera de la pantalla. */
+@media (max-width: 39.99rem) {
+  .stat-tile {
+    flex-flow: row wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    column-gap: var(--space-3);
+  }
+
+  .stat-tile__value {
+    font-size: var(--text-lg);
+  }
+
+  .stat-tile__hint {
+    flex-basis: 100%;
+  }
+}
+
+/* Barras de gasto por categoría: un solo tono, delgadas, con el extremo redondeado. */
+.category-bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+}
+
+.category-bars__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.category-bars__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.category-bars__track {
+  display: block;
+  height: 0.625rem;
+}
+
+.category-bars__bar {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-chart-bar);
+}
+
+/* En alto contraste las barras se dibujan con el color del texto. */
+@media (forced-colors: active) {
+  .category-bars__bar {
+    background: CanvasText;
+  }
+}
+
+/* --- Captura rápida ------------------------------------------------------------------ */
+
+/* Columna angosta: en escritorio no se estira a todo el ancho. */
+.quick-capture {
+  width: 100%;
+  max-width: 34rem;
+}
+
+/* Gasto o ingreso: dos botones que se leen como una sola pieza. */
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+}
+
+.segmented__button {
+  min-height: var(--control-height);
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  color: var(--color-text);
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.segmented__button[aria-pressed="true"] {
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+}
+
+/* El importe es lo primero y lo más grande. */
+.quick-amount .field__input {
+  min-height: 3.5rem;
+  font-size: var(--text-xl);
+  font-weight: 700;
+}
+
+.quick-categories {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.quick-categories .field__label {
+  padding: 0;
+}
+
+/* Columnas de al menos 9rem: dos en el teléfono y tres en pantallas anchas, para que
+   nombres como «Restaurantes» o «Mantenimiento» quepan sin partirse a la mitad. */
+.quick-categories__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-2);
+}
+
+/* Botón de categoría: alto cómodo para el pulgar; la elegida se marca con borde y fondo. */
+.quick-categories__button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: break-word;
+  hyphens: auto;
+  cursor: pointer;
+}
+
+/* Botón de guardar de la captura rápida. En el celular se queda pegado sobre la barra de
+   abajo, al alcance del pulgar, aunque el formulario sea más alto que la pantalla. */
+@media (max-width: 59.99rem) {
+  .quick-submit {
+    position: sticky;
+    bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + var(--space-2));
+    z-index: 1;
+    border-radius: var(--radius-md);
+    background: var(--color-bg);
+    box-shadow: 0 0 0 var(--space-2) var(--color-bg);
+  }
+}
+
+.quick-categories__button[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+  background: var(--color-surface-alt);
+  font-weight: 700;
 }

@@ -51,7 +51,8 @@ type Item struct {
 	ActorID    string `json:"actor_id"`
 	ActorName  string `json:"actor_name"`
 	ActorEmail string `json:"actor_email"`
-	// Target describe la entidad afectada: el correo del usuario o el nombre del cliente.
+	// Target describe la entidad afectada: el correo del usuario, el nombre del cliente o del
+	// banco, o el código de la moneda.
 	Target string `json:"target"`
 	// ClientName es el cliente al que pertenece el registro. Vacío en acciones de plataforma.
 	ClientName string          `json:"client_name"`
@@ -67,7 +68,7 @@ type Page struct {
 	NextCursor string `json:"next_cursor"`
 }
 
-// ListPlatform devuelve una página de la bitácora de plataforma: clientes, usuarios y
+// ListPlatform devuelve una página de la bitácora de plataforma: clientes, usuarios, catálogo y
 // accesos. La transacción debe tener alcance de plataforma; la política de la tabla ya
 // excluye los registros de espacios (lo financiero), y la consulta lo repite por claridad.
 func ListPlatform(ctx context.Context, tx pgx.Tx, filter Filter) (Page, error) {
@@ -99,7 +100,13 @@ func ListPlatform(ctx context.Context, tx pgx.Tx, filter Filter) (Page, error) {
 			coalesce(a.user_id::text, ''),
 			coalesce(actor.name, ''),
 			coalesce(actor.email, ''),
-			coalesce(target_user.email, target_client.name, ''),
+			coalesce(
+				target_user.email,
+				target_client.name,
+				target_bank.name,
+				CASE WHEN a.entity = 'currency' THEN a.after ->> 'code' END,
+				''
+			),
 			coalesce(owner_client.name, ''),
 			coalesce(host(a.ip), ''),
 			a.before,
@@ -111,6 +118,8 @@ func ListPlatform(ctx context.Context, tx pgx.Tx, filter Filter) (Page, error) {
 			ON a.entity = 'user' AND target_user.id = a.entity_id
 		LEFT JOIN clients target_client
 			ON a.entity = 'client' AND target_client.id = a.entity_id
+		LEFT JOIN banks target_bank
+			ON a.entity = 'bank' AND target_bank.id = a.entity_id
 		LEFT JOIN clients owner_client
 			ON owner_client.id = a.client_id
 		WHERE a.space_id IS NULL
@@ -122,6 +131,7 @@ func ListPlatform(ctx context.Context, tx pgx.Tx, filter Filter) (Page, error) {
 				OR target_user.email ILIKE $2
 				OR target_user.name ILIKE $2
 				OR target_client.name ILIKE $2
+				OR target_bank.name ILIKE $2
 				OR owner_client.name ILIKE $2
 				OR a.after ->> 'email' ILIKE $2
 		  )
@@ -305,7 +315,29 @@ func ListSpace(ctx context.Context, tx pgx.Tx, spaceID string, filter SpaceFilte
 			coalesce(a.user_id::text, ''),
 			coalesce(actor.name, ''),
 			coalesce(actor.email, ''),
-			coalesce(target_person.name, target_member.name, target_space.name, ''),
+			coalesce(
+				target_person.name,
+				target_member.name,
+				target_space.name,
+				target_account.name,
+				target_category.name,
+				plastic_account.name || ' · ' || plastic_person.name,
+				nullif(target_transaction.description, ''),
+				to_char(target_transaction.date, 'YYYY-MM-DD'),
+				nullif(transfer_leg.description, ''),
+				to_char(transfer_leg.date, 'YYYY-MM-DD'),
+				target_rate.currency || ' · ' || to_char(target_rate.rate_date, 'YYYY-MM-DD'),
+				CASE
+					WHEN a.entity = 'exchange_rate' THEN (a.before ->> 'currency') || ' · ' || (a.before ->> 'rate_date')
+				END,
+				target_rule.pattern,
+				target_income.name,
+				check_account.name || ' · ' || target_check.check_date::text,
+				CASE
+					WHEN a.entity = 'rule' THEN a.before ->> 'pattern'
+				END,
+				''
+			),
 			coalesce(host(a.ip), ''),
 			a.before,
 			a.after
@@ -318,6 +350,30 @@ func ListSpace(ctx context.Context, tx pgx.Tx, spaceID string, filter SpaceFilte
 			ON a.entity = 'member' AND target_member.id = a.entity_id
 		LEFT JOIN spaces target_space
 			ON a.entity = 'space' AND target_space.id = a.entity_id
+		LEFT JOIN accounts target_account
+			ON a.entity = 'account' AND target_account.id = a.entity_id
+		LEFT JOIN categories target_category
+			ON a.entity = 'category' AND target_category.id = a.entity_id
+		LEFT JOIN card_plastics target_plastic
+			ON a.entity = 'plastic' AND target_plastic.id = a.entity_id
+		LEFT JOIN accounts plastic_account
+			ON plastic_account.id = target_plastic.account_id
+		LEFT JOIN people plastic_person
+			ON plastic_person.id = target_plastic.person_id
+		LEFT JOIN transactions target_transaction
+			ON a.entity = 'transaction' AND target_transaction.id = a.entity_id
+		LEFT JOIN transactions transfer_leg
+			ON a.entity = 'transfer' AND transfer_leg.transfer_id = a.entity_id AND transfer_leg.direction = 'out'
+		LEFT JOIN exchange_rates target_rate
+			ON a.entity = 'exchange_rate' AND target_rate.id = a.entity_id
+		LEFT JOIN categorization_rules target_rule
+			ON a.entity = 'rule' AND target_rule.id = a.entity_id
+		LEFT JOIN income_sources target_income
+			ON a.entity = 'income_source' AND target_income.id = a.entity_id
+		LEFT JOIN balance_checks target_check
+			ON a.entity = 'balance_check' AND target_check.id = a.entity_id
+		LEFT JOIN accounts check_account
+			ON check_account.id = target_check.account_id
 		WHERE a.space_id = $1
 		  AND ($2::uuid IS NULL OR a.user_id = $2)
 		  AND ($3::text IS NULL OR a.entity = $3)

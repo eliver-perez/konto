@@ -1,5 +1,15 @@
 import type { ReactNode } from "react";
 
+/**
+ * Lugar de una columna en la tarjeta que reemplaza a la fila en el celular (DataList):
+ *  - "title": el texto principal, arriba (por omisión, la primera columna sin otro lugar).
+ *  - "aside": a la derecha del título, como un importe.
+ *  - "actions": los botones, al pie de la tarjeta.
+ *  - "hidden": no se muestra en la tarjeta.
+ *  Sin valor, la columna va como un renglón con su encabezado.
+ */
+export type CardPlace = "title" | "aside" | "actions" | "hidden";
+
 /** Definición de una columna de la tabla. */
 export interface Column<Row> {
   /** Identificador de la columna. */
@@ -8,12 +18,14 @@ export interface Column<Row> {
   header: string;
   /** Alinea el contenido a la derecha: importes y acciones. */
   align?: "right";
+  /** Lugar de la columna en la tarjeta del celular. */
+  card?: CardPlace;
   /** Dibuja la celda de una fila. */
   render: (row: Row) => ReactNode;
 }
 
 /** Propiedades de Table. */
-interface TableProps<Row> {
+export interface TableProps<Row> {
   /** Nombre de la tabla para los lectores de pantalla. */
   caption: string;
   /** Columnas, en el orden en que se muestran. */

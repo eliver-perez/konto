@@ -7,7 +7,8 @@ import { ErrorState } from "../../components/ErrorState";
 import { FormError } from "../../components/FormError";
 import { Loading } from "../../components/Loading";
 import { Notice } from "../../components/Notice";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { useLoad } from "../../hooks/useLoad";
 import { useSubmit } from "../../hooks/useSubmit";
 import { formatDateTime } from "../../lib/dates";
@@ -73,6 +74,7 @@ export function SessionsSection() {
     },
     {
       key: "actions",
+      card: "actions",
       header: "Acciones",
       align: "right",
       render: (session) =>
@@ -117,7 +119,7 @@ export function SessionsSection() {
         />
       )}
       {items !== null && (
-        <Table
+        <DataList
           caption="Sesiones abiertas"
           columns={columns}
           rows={items}

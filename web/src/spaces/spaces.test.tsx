@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { apiError, fakeApi } from "../test/fakeApi";
 import { memberOf, overviewOf, sessionOf, spaceOf } from "../test/fixtures";
-import { renderApp } from "../test/render";
+import { currentLocation, renderApp } from "../test/render";
 
 /** Sesión de Luis: un usuario adicional del cliente, que no es su titular. */
 const LUIS_SESSION = sessionOf({
@@ -32,6 +32,20 @@ function linkCount(name: string): number {
 }
 
 describe("selector de espacio", () => {
+  it("al cambiar de espacio quita los filtros de la dirección y deja el detalle por su lista", async () => {
+    fakeApi({
+      "GET /auth/session": { body: LUIS_SESSION },
+      "GET /spaces": { body: overviewOf([CASA, NEGOCIO], "e-negocio") },
+      "POST /spaces/e-casa/select": { status: 204 },
+      "POST /spaces/e-negocio/select": { status: 204 },
+    });
+    const { container } = renderApp("/movimientos/t-viejo?account_id=a-negocio");
+    await screen.findAllByRole("combobox", { name: "Espacio" });
+
+    fireEvent.change(spaceSelect(), { target: { value: "e-casa" } });
+    await waitFor(() => expect(currentLocation(container)).toBe("/movimientos"));
+  });
+
   it("abre el último espacio usado y muestra el rol que se tiene en él", async () => {
     fakeApi({
       "GET /auth/session": { body: LUIS_SESSION },

@@ -8,7 +8,8 @@ import { LoadMore } from "../../components/LoadMore";
 import { Notice } from "../../components/Notice";
 import { SearchForm } from "../../components/SearchForm";
 import { SelectField, type SelectOption } from "../../components/SelectField";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { usePagedList } from "../../hooks/usePagedList";
 import { formatDateTime, startOfLocalDay } from "../../lib/dates";
 import * as endpoints from "../../lib/endpoints";
@@ -17,7 +18,14 @@ import { AUDIT_CATEGORY_LABELS, auditActionLabel } from "../../lib/labels";
 import type { AuditCategory, AuditItem } from "../../lib/types";
 
 /** Grupos de acciones por los que se puede filtrar, en el orden de la lista. */
-const CATEGORIES: ReadonlyArray<AuditCategory> = ["", "auth", "client", "user", "superadmin"];
+const CATEGORIES: ReadonlyArray<AuditCategory> = [
+  "",
+  "auth",
+  "client",
+  "user",
+  "superadmin",
+  "catalog",
+];
 
 /** Opciones del filtro por tipo de acción. */
 const CATEGORY_OPTIONS: ReadonlyArray<SelectOption<AuditCategory>> = CATEGORIES.map((value) => ({
@@ -29,11 +37,13 @@ const CATEGORY_OPTIONS: ReadonlyArray<SelectOption<AuditCategory>> = CATEGORIES.
 const COLUMNS: ReadonlyArray<Column<AuditItem>> = [
   {
     key: "when",
+    card: "aside",
     header: "Fecha",
     render: (item) => <span className="nowrap">{formatDateTime(item.created_at)}</span>,
   },
   {
     key: "action",
+    card: "title",
     header: "Acción",
     render: (item) => (
       <div className="stack stack--tight">
@@ -83,8 +93,8 @@ const COLUMNS: ReadonlyArray<Column<AuditItem>> = [
 ];
 
 /**
- * Bitácora de plataforma (secciones 14 y 16): accesos, cambios a clientes y usuarios y
- * acciones de los superadministradores, de lo más reciente a lo más antiguo. No incluye la
+ * Bitácora de plataforma (secciones 14 y 16): accesos, cambios a clientes, usuarios y al
+ * catálogo y acciones de los superadministradores, de lo más reciente a lo más antiguo. No incluye la
  * bitácora financiera de los clientes.
  *
  * Los días del filtro se interpretan en la zona horaria del navegador y se mandan al
@@ -153,7 +163,7 @@ export function AuditPage() {
       ) : list.loading && list.items.length === 0 ? (
         <Loading />
       ) : (
-        <Table
+        <DataList
           caption="Bitácora de plataforma"
           columns={COLUMNS}
           rows={list.items}

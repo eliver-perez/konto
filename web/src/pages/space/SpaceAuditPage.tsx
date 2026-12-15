@@ -8,7 +8,8 @@ import { LoadMore } from "../../components/LoadMore";
 import { Notice } from "../../components/Notice";
 import { PageHeader } from "../../components/PageHeader";
 import { SelectField, type SelectOption } from "../../components/SelectField";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { useLoad } from "../../hooks/useLoad";
 import { usePagedList } from "../../hooks/usePagedList";
 import { formatDateTime, startOfDayInZone } from "../../lib/dates";
@@ -103,6 +104,7 @@ export function SpaceAuditPage() {
   const columns: ReadonlyArray<Column<AuditItem>> = [
     {
       key: "when",
+      card: "aside",
       header: "Fecha",
       render: (item) => (
         <span className="nowrap">{formatDateTime(item.created_at, space.timezone)}</span>
@@ -110,6 +112,7 @@ export function SpaceAuditPage() {
     },
     {
       key: "action",
+      card: "title",
       header: "Acción",
       render: (item) => <span className="table__primary">{auditActionLabel(item.action)}</span>,
     },
@@ -201,7 +204,7 @@ export function SpaceAuditPage() {
       ) : list.loading && list.items.length === 0 ? (
         <Loading />
       ) : (
-        <Table
+        <DataList
           caption="Bitácora del espacio"
           columns={columns}
           rows={list.items}

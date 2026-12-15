@@ -80,6 +80,18 @@ func (err *ConflictError) Error() string {
 	return err.Message
 }
 
+// LimitError es el error de una operación que rebasó un tope que se libera solo con el
+// tiempo, como las invitaciones del día. Until es cuándo se vuelve a poder.
+type LimitError struct {
+	Message string
+	Until   time.Time
+}
+
+// Error devuelve el mensaje para el usuario.
+func (err *LimitError) Error() string {
+	return err.Message
+}
+
 // ValidationError es el error de unos datos de entrada que no cumplen las reglas. Fields
 // lleva, por cada campo con problema, el mensaje que se muestra junto a él.
 type ValidationError struct {

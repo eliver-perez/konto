@@ -1,12 +1,16 @@
-// Pruebas de los componentes base: botón, campos, aviso, tabla, importe y selector de tema.
+// Pruebas de los componentes base: botón, campos, aviso, tabla, lista de datos, importe y
+// selector de tema.
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../lib/api";
 import { THEME_STORAGE_KEY } from "../lib/theme";
 import { Button } from "./Button";
+import { simulateNarrowScreen } from "../test/narrowScreen";
 import { Checkbox } from "./Checkbox";
+import { DataList } from "./DataList";
 import { Field } from "./Field";
 import { Form } from "./Form";
 import { FormError } from "./FormError";
@@ -286,6 +290,107 @@ describe("Table", () => {
       />,
     );
     expect(screen.getByRole("region", { name: "Ejemplo" }).getAttribute("tabindex")).toBe("0");
+  });
+});
+
+describe("DataList", () => {
+  interface Row {
+    id: string;
+    name: string;
+    total: number;
+  }
+  const columns: Column<Row>[] = [
+    { key: "when", header: "Fecha", card: "aside", render: () => "09 dic 2026" },
+    { key: "name", header: "Nombre", render: (row) => row.name },
+    { key: "total", header: "Total", align: "right", render: (row) => String(row.total) },
+    { key: "secret", header: "Oculto", card: "hidden", render: () => "no se ve" },
+    {
+      key: "actions",
+      header: "Acciones",
+      card: "actions",
+      render: (row) => <Button small>Editar {row.name}</Button>,
+    },
+  ];
+  const rows = [
+    { id: "1", name: "Uno", total: 10 },
+    { id: "2", name: "Dos", total: 20 },
+  ];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("en escritorio es una tabla", () => {
+    simulateNarrowScreen(false);
+    render(
+      <DataList
+        caption="Ejemplo"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        empty="Sin filas."
+      />,
+    );
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("en el celular es una lista de tarjetas: título, dato al lado, renglones y botones", () => {
+    simulateNarrowScreen();
+    render(
+      <DataList
+        caption="Ejemplo"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        empty="Sin filas."
+      />,
+    );
+    expect(screen.queryByRole("table")).toBeNull();
+    const items = within(screen.getByRole("list", { name: "Ejemplo" })).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    const first = within(items[0] as HTMLElement);
+    expect(first.getByText("Uno").className).toBe("card-list__title");
+    expect(first.getByText("09 dic 2026").className).toBe("card-list__aside");
+    expect(first.getByText("Total").tagName).toBe("DT");
+    expect(first.getByText("10").tagName).toBe("DD");
+    expect(first.queryByText("no se ve")).toBeNull();
+    // El encabezado «Acciones» no se repite: los botones van solos al pie.
+    expect(first.queryByText("Acciones")).toBeNull();
+    expect(first.getByRole("button", { name: "Editar Uno" })).toBeTruthy();
+  });
+
+  it("en el celular, una tarjeta propia se abre tocándola", () => {
+    simulateNarrowScreen();
+    render(
+      <MemoryRouter>
+        <DataList
+          caption="Ejemplo"
+          columns={columns}
+          rows={rows}
+          rowKey={(row) => row.id}
+          empty="Sin filas."
+          renderCard={(row) => <span>Tarjeta de {row.name}</span>}
+          cardLink={(row) => `/detalle/${row.id}`}
+        />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole("link", { name: "Tarjeta de Dos" });
+    expect(link.getAttribute("href")).toBe("/detalle/2");
+  });
+
+  it("en el celular, sin filas solo muestra el texto que lo explica", () => {
+    simulateNarrowScreen();
+    render(
+      <DataList
+        caption="Ejemplo"
+        columns={columns}
+        rows={[]}
+        rowKey={(row) => row.id}
+        empty="Sin filas."
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Ejemplo" }).textContent).toBe("Sin filas.");
   });
 });
 

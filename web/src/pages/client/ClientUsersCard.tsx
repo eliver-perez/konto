@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Badge, type BadgeTone } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Notice } from "../../components/Notice";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { useSubmit } from "../../hooks/useSubmit";
 import { formatInstantDay } from "../../lib/dates";
 import * as endpoints from "../../lib/endpoints";
@@ -72,10 +73,15 @@ function statusNote(user: ClientUser): string | null {
 
 /**
  * Usuarios del cliente en su configuración (secciones 6.3 y 15.3): quiénes son, en qué
- * estado están y cuántos más caben. El titular invita a los adicionales, les reenvía la
- * invitación, les revoca el acceso y se los restaura.
+ * estado están y cuántos más caben. El titular invita a los adicionales, les reenvía o les
+ * cancela la invitación, les revoca el acceso y se los restaura.
+ *
+ * La cuenta «N de M usuarios» va junto al botón de invitar, y al llegar al límite el botón se
+ * desactiva con esa cuenta a la vista (D-036). El servidor sigue rechazando una invitación que
+ * no cabe: el límite pudo cambiar mientras la pantalla estaba abierta.
  */
 export function ClientUsersCard({ client, onChanged }: ClientUsersCardProps) {
+  const countId = useId();
   const [inviting, setInviting] = useState(false);
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -130,6 +136,7 @@ export function ClientUsersCard({ client, onChanged }: ClientUsersCardProps) {
     },
     {
       key: "actions",
+      card: "actions",
       header: "Acciones",
       align: "right",
       render: (user) => (
@@ -157,21 +164,32 @@ export function ClientUsersCard({ client, onChanged }: ClientUsersCardProps) {
     <Card
       title="Usuarios"
       actions={
-        <Button
-          small
-          onClick={() => setInviting(true)}
-        >
-          Invitar usuario
-        </Button>
+        <span className="cluster cluster--tight">
+          <span
+            id={countId}
+            className="muted"
+          >
+            {client.extra_users} de {client.max_extra_users} usuarios
+          </span>
+          <Button
+            small
+            disabled={full}
+            aria-describedby={countId}
+            onClick={() => setInviting(true)}
+          >
+            Invitar usuario
+          </Button>
+        </span>
       }
     >
       {message !== null && <Notice tone="success">{message}</Notice>}
       <p className="muted">
-        Usuarios adicionales: {client.extra_users} de {client.max_extra_users}
-        {full ? " (límite alcanzado)." : "."} El titular no cuenta, ni quienes tienen el acceso
-        revocado o desactivado.
+        Cuentan los usuarios adicionales activos y las invitaciones pendientes; el titular no
+        cuenta, ni quienes tienen el acceso revocado o desactivado.
+        {full &&
+          " Llegaste al límite: para invitar a alguien más, cancela una invitación pendiente, revoca el acceso de alguien o pide al administrador de Konto que aumente el límite."}
       </p>
-      <Table
+      <DataList
         caption="Usuarios del cliente"
         columns={columns}
         rows={client.users}
@@ -188,6 +206,7 @@ export function ClientUsersCard({ client, onChanged }: ClientUsersCardProps) {
         <ConfirmDialog
           title={`${pending.spec.label}: ${pending.user.name}`}
           confirmLabel={pending.spec.label}
+          dismissLabel={pending.spec.dismissLabel}
           danger={pending.spec.danger}
           busy={submit.busy}
           error={submit.error?.message}

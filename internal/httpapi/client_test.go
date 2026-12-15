@@ -222,6 +222,7 @@ func TestClientConfigurationIsForItsOwner(t *testing.T) {
 		{http.MethodPost, "/api/v1/client/users/" + rosaID + "/revoke", nil},
 		{http.MethodPost, "/api/v1/client/users/" + rosaID + "/restore", nil},
 		{http.MethodPost, "/api/v1/client/users/" + rosaID + "/resend-invitation", nil},
+		{http.MethodPost, "/api/v1/client/users/" + rosaID + "/cancel-invitation", nil},
 		{http.MethodGet, "/api/v1/client/spaces", nil},
 		{http.MethodPost, "/api/v1/client/spaces", map[string]string{"name": "Rancho"}},
 		{http.MethodPatch, "/api/v1/client/spaces/" + casa.ID, map[string]string{"name": "Hogar"}},
@@ -248,8 +249,8 @@ func TestClientConfigurationIsForItsOwner(t *testing.T) {
 }
 
 // TestClientRequiresTwoFactor comprueba la opción de exigir la verificación en dos pasos
-// (sección 5.4): al activarla, quien no la tiene solo puede entrar a activarla, su titular
-// incluida; al activarla cada quien, recupera la aplicación.
+// (sección 5.4): solo la activa una titular que ya los tiene (D-036); al activarla, quien no
+// la tiene solo puede entrar a activarla, y al activarla recupera la aplicación.
 func TestClientRequiresTwoFactor(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -269,6 +270,17 @@ func TestClientRequiresTwoFactor(t *testing.T) {
 	rosa.patch("/api/v1/client", map[string]any{"require_2fa": "sí"}).expectError(http.StatusBadRequest, "invalid_json")
 	rosa.patch("/api/v1/client", map[string]any{"require_2fa": true, "max_extra_users": 50}).expectError(http.StatusBadRequest, "invalid_json")
 
+	// Sin sus propios dos pasos, la titular no puede exigirlos (D-036): el rechazo dice dónde
+	// activarlos y no cambia nada.
+	refused := rosa.patch("/api/v1/client", map[string]any{"require_2fa": true}).expectError(http.StatusConflict, "conflict")
+	if !strings.Contains(refused.Message, "Mi cuenta") {
+		t.Errorf("el rechazo debía decir dónde activarlos: %q", refused.Message)
+	}
+	if f.auditCount("client.updated") != 0 || f.count(`SELECT count(*) FROM clients WHERE require_2fa`) != 0 {
+		t.Fatal("el rechazo no debía exigir nada ni dejar registro")
+	}
+
+	rosa.enableTwoFactor()
 	var own ownClientView
 	rosa.patch("/api/v1/client", map[string]any{"require_2fa": true}).expect(http.StatusOK).decode(&own)
 	if !own.RequireTwoFactor {
@@ -278,20 +290,18 @@ func TestClientRequiresTwoFactor(t *testing.T) {
 		t.Error("la exigencia debía quedar en la bitácora")
 	}
 
-	// A partir de la siguiente petición, nadie sin dos pasos llega a un espacio: ni Luis...
+	// A partir de la siguiente petición, nadie sin dos pasos llega a un espacio.
 	if state := luis.session(); !state.Authenticated || !state.MustEnableTwoFactor {
 		t.Fatalf("la sesión de Luis debía pedirle activar los dos pasos: %+v", state)
 	}
 	luis.get("/api/v1/spaces").expectError(http.StatusForbidden, "two_factor_setup_required")
 	luis.get("/api/v1/spaces/"+casa.ID).expectError(http.StatusForbidden, "two_factor_setup_required")
 	luis.get("/api/v1/spaces/"+casa.ID+"/people").expectError(http.StatusForbidden, "two_factor_setup_required")
-	// ...ni la propia titular, que tampoco los tenía.
-	if state := rosa.session(); !state.MustEnableTwoFactor {
-		t.Fatalf("la titular también debía quedar obligada: %+v", state)
+	// La titular ya los tenía: para ella no cambia nada.
+	if state := rosa.session(); state.MustEnableTwoFactor {
+		t.Fatalf("la titular ya tenía los dos pasos: %+v", state)
 	}
-	rosa.get("/api/v1/client").expectError(http.StatusForbidden, "two_factor_setup_required")
-	rosa.patch("/api/v1/client", map[string]any{"require_2fa": false}).expectError(http.StatusForbidden, "two_factor_setup_required")
-	rosa.get("/api/v1/spaces/"+casa.ID).expectError(http.StatusForbidden, "two_factor_setup_required")
+	rosa.get("/api/v1/spaces/" + casa.ID).expect(http.StatusOK)
 
 	// Mi cuenta sigue abierta: ahí se activan.
 	luis.get("/api/v1/account").expect(http.StatusOK)
@@ -308,8 +318,7 @@ func TestClientRequiresTwoFactor(t *testing.T) {
 	luis.post("/api/v1/account/2fa/disable", map[string]string{"password": testPassword, "code": "000000"}).
 		expectError(http.StatusForbidden, "two_factor_mandatory")
 
-	// La titular activa los suyos y ve quién ya cumplió; después quita la exigencia.
-	rosa.enableTwoFactor()
+	// La titular ve quién ya cumplió y después quita la exigencia.
 	own = rosa.ownClient()
 	if len(own.Users) != 2 || !own.Users[0].TwoFactorEnabled || !own.Users[1].TwoFactorEnabled {
 		t.Errorf("la titular debía ver que los dos tienen activos los dos pasos: %+v", own.Users)
@@ -320,6 +329,51 @@ func TestClientRequiresTwoFactor(t *testing.T) {
 	}
 	if state := luis.session(); state.User.TwoFactorRequired {
 		t.Errorf("sin la exigencia, Luis ya no está obligado: %+v", state.User)
+	}
+}
+
+// TestClientCancelsInvitations comprueba, por la API, cancelar una invitación pendiente (el
+// lugar y el correo quedan libres) y el tope de invitaciones del día, que responde 429 con la
+// hora en que se libera (D-036).
+func TestClientCancelsInvitations(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	admin, _ := f.adminBrowser()
+	rosa, _ := f.ownerBrowser(admin, "Familia Robles", "rosa@example.test")
+
+	luisUser := rosa.invite("Luis Robles", "luis@example.test")
+	rosa.invite("Carla Robles", "carla@example.test")
+	rosa.post("/api/v1/client/users", map[string]string{"name": "Ana Robles", "email": "ana@example.test"}).
+		expectError(http.StatusConflict, "conflict")
+
+	answer := rosa.post("/api/v1/client/users/"+luisUser.ID+"/cancel-invitation", nil).expect(http.StatusNoContent)
+	if len(answer.body) != 0 {
+		t.Errorf("cancelar no debía responder contenido: %s", answer.body)
+	}
+	own := rosa.ownClient()
+	if own.ExtraUsers != 1 || len(own.Users) != 2 {
+		t.Errorf("el lugar de Luis debía quedar libre: %+v", own)
+	}
+	if f.auditCount("user.invitation_cancelled") != 1 {
+		t.Error("la cancelación debía quedar en la bitácora")
+	}
+	rosa.post("/api/v1/client/users/"+luisUser.ID+"/cancel-invitation", nil).expectError(http.StatusNotFound, "not_found")
+	rosa.post("/api/v1/client/users/"+own.Users[0].ID+"/cancel-invitation", nil).expectError(http.StatusConflict, "conflict")
+	// El correo se puede invitar de nuevo.
+	luisAgain := rosa.invite("Luis Robles", "luis@example.test")
+
+	// Van 3 envíos en el día (Luis, Carla y Luis otra vez); con 7 reenvíos se llega a 10 y el
+	// siguiente se rechaza.
+	for sent := 0; sent < 7; sent++ {
+		rosa.post("/api/v1/client/users/"+luisAgain.ID+"/resend-invitation", nil).expect(http.StatusOK)
+	}
+	limited := rosa.post("/api/v1/client/users/"+luisAgain.ID+"/resend-invitation", nil).
+		expectError(http.StatusTooManyRequests, "daily_limit")
+	if !strings.Contains(limited.Message, "10 invitaciones") || !strings.Contains(limited.Message, "00:00") {
+		t.Errorf("el rechazo debía decir el tope y la hora en que se libera: %q", limited.Message)
+	}
+	if limited.RetryAfter < 1 {
+		t.Errorf("el rechazo debía decir en cuántos segundos se libera: %+v", limited)
 	}
 }
 

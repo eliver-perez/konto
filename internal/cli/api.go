@@ -13,6 +13,7 @@ import (
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/config"
 	"github.com/eliver-perez/konto/internal/httpapi"
+	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/platform"
 	"github.com/eliver-perez/konto/internal/spaces"
@@ -84,10 +85,12 @@ func (run *runner) commandAPI(ctx context.Context, arguments []string) error {
 		return err
 	}
 	logger := run.newLogger(loaded)
+	spacesService := spaces.NewService(database, nil)
 	handler, err := httpapi.New(httpapi.Options{
 		Access:         access,
 		Platform:       platform.NewService(database, access, mail, nil),
-		Spaces:         spaces.NewService(database, nil),
+		Spaces:         spacesService,
+		Ledger:         ledger.NewService(spacesService, nil),
 		Database:       database,
 		Logger:         logger,
 		PublicURL:      loaded.PublicURL,

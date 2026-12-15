@@ -362,6 +362,9 @@ func TestSpacesAcceptance(t *testing.T) {
 	expectSpaces(t, carla, carlaName, map[string]string{businessSpace: "editor"})
 
 	step(t, "con la verificación en dos pasos obligatoria, quien no la tiene no llega a ningún espacio")
+	// El titular solo la exige si él ya la tiene (D-036).
+	owner.patch("/api/v1/client", map[string]bool{"require_2fa": true}).expectError(http.StatusConflict, "conflict")
+	ownerApp := activateTwoFactor(t, owner, ownerPassword)
 	owner.patch("/api/v1/client", map[string]bool{"require_2fa": true}).expect(http.StatusOK).decode(&settings)
 	if !settings.RequireTwoFactor {
 		t.Fatalf("el cliente debe quedar con la verificación en dos pasos obligatoria: %+v", settings)
@@ -378,9 +381,8 @@ func TestSpacesAcceptance(t *testing.T) {
 		beto.get(path).expectError(http.StatusForbidden, "two_factor_setup_required")
 	}
 	beto.post("/api/v1/spaces/"+home.ID+"/select", nil).expectError(http.StatusForbidden, "two_factor_setup_required")
-	// La exigencia alcanza al propio titular, que tampoco la tenía activa.
-	owner.get("/api/v1/client").expectError(http.StatusForbidden, "two_factor_setup_required")
-	owner.get("/api/v1/spaces/"+home.ID+"/members").expectError(http.StatusForbidden, "two_factor_setup_required")
+	// El titular, que ya la tenía, sigue en lo suyo.
+	owner.get("/api/v1/spaces/" + home.ID + "/members").expect(http.StatusOK)
 	// Mi cuenta sigue abierta: es donde se activa.
 	beto.get("/api/v1/account").expect(http.StatusOK)
 
@@ -391,7 +393,6 @@ func TestSpacesAcceptance(t *testing.T) {
 		expectError(http.StatusForbidden, "two_factor_mandatory")
 	expectSpaces(t, signIn(t, baseURL, betoEmail, betoPassword, betoApp), betoName,
 		map[string]string{homeSpace: "editor", businessSpace: "viewer"})
-	ownerApp := activateTwoFactor(t, owner, ownerPassword)
 	owner.get("/api/v1/client").expect(http.StatusOK).decode(&settings)
 	pending := map[string]bool{}
 	for _, user := range settings.Users {

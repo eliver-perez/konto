@@ -1,6 +1,14 @@
 // Textos en español de los valores que la API entrega como códigos: estados, roles, colores
 // y acciones de la bitácora.
 
+import {
+  ACCOUNT_KIND_LABELS,
+  FREQUENCY_LABELS,
+  MATCH_TYPE_LABELS,
+  TRANSACTION_SOURCE_LABELS,
+  TRANSACTION_TYPE_LABELS,
+  TRANSFER_KIND_LABELS,
+} from "./ledgerLabels";
 import type { AuditCategory, ClientStatus, SpaceRole, UserStatus } from "./types";
 
 /** Nombre de cada estado de un cliente. */
@@ -65,6 +73,15 @@ export const SPACE_AUDIT_ENTITIES: ReadonlyArray<{ value: string; label: string 
   { value: "space", label: "Espacio" },
   { value: "member", label: "Miembros y roles" },
   { value: "person", label: "Personas" },
+  { value: "account", label: "Cuentas y tarjetas" },
+  { value: "plastic", label: "Plásticos de tarjeta" },
+  { value: "category", label: "Categorías" },
+  { value: "transaction", label: "Movimientos" },
+  { value: "transfer", label: "Transferencias" },
+  { value: "exchange_rate", label: "Tipos de cambio" },
+  { value: "rule", label: "Reglas de categorización" },
+  { value: "income_source", label: "Fuentes de ingreso" },
+  { value: "balance_check", label: "Verificaciones de saldo" },
 ];
 
 /**
@@ -83,6 +100,36 @@ export const SPACE_AUDIT_ACTIONS: ReadonlyArray<string> = [
   "person.updated",
   "person.archived",
   "person.restored",
+  "account.created",
+  "account.updated",
+  "account.archived",
+  "account.restored",
+  "plastic.created",
+  "plastic.updated",
+  "plastic.archived",
+  "plastic.restored",
+  "category.created",
+  "category.updated",
+  "category.archived",
+  "category.restored",
+  "transaction.created",
+  "transaction.updated",
+  "transaction.deleted",
+  "transaction.restored",
+  "transfer.created",
+  "transfer.updated",
+  "transfer.deleted",
+  "transfer.restored",
+  "exchange_rate.set",
+  "exchange_rate.deleted",
+  "rule.created",
+  "rule.updated",
+  "rule.deleted",
+  "income_source.created",
+  "income_source.updated",
+  "income_source.archived",
+  "income_source.restored",
+  "balance_check.created",
 ];
 
 /** Nombre de cada grupo de acciones de la bitácora de plataforma. */
@@ -92,6 +139,7 @@ export const AUDIT_CATEGORY_LABELS: Record<AuditCategory, string> = {
   client: "Clientes",
   user: "Usuarios",
   superadmin: "Superadministradores",
+  catalog: "Catálogo",
 };
 
 /** Descripción de cada acción de la bitácora. Las acciones están en internal/audit/audit.go. */
@@ -126,6 +174,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "user.unlocked": "Usuario desbloqueado",
   "user.access_revoked": "Acceso revocado por el titular",
   "user.access_restored": "Acceso restaurado por el titular",
+  "user.invitation_cancelled": "Invitación cancelada por el titular",
   "space.created": "Espacio creado",
   "space.updated": "Espacio modificado",
   "space.archived": "Espacio archivado",
@@ -136,14 +185,61 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "person.created": "Persona creada",
   "person.updated": "Persona modificada",
   "person.archived": "Persona archivada",
+  "account.created": "Cuenta creada",
+  "account.updated": "Cuenta modificada",
+  "account.archived": "Cuenta archivada",
+  "account.restored": "Cuenta restaurada",
+  "plastic.created": "Plástico agregado",
+  "plastic.updated": "Plástico modificado",
+  "plastic.archived": "Plástico archivado",
+  "plastic.restored": "Plástico restaurado",
+  "category.created": "Categoría creada",
+  "category.updated": "Categoría modificada",
+  "category.archived": "Categoría archivada",
+  "category.restored": "Categoría restaurada",
+  "transaction.created": "Movimiento capturado",
+  "transaction.updated": "Movimiento modificado",
+  "transaction.deleted": "Movimiento borrado",
+  "transaction.restored": "Movimiento restaurado",
+  "transfer.created": "Transferencia capturada",
+  "transfer.updated": "Transferencia modificada",
+  "transfer.deleted": "Transferencia borrada",
+  "transfer.restored": "Transferencia restaurada",
+  "exchange_rate.set": "Tipo de cambio registrado",
+  "exchange_rate.deleted": "Tipo de cambio borrado",
+  "rule.created": "Regla creada",
+  "rule.updated": "Regla modificada",
+  "rule.deleted": "Regla borrada",
+  "income_source.created": "Fuente de ingreso creada",
+  "income_source.updated": "Fuente de ingreso modificada",
+  "income_source.archived": "Fuente de ingreso archivada",
+  "income_source.restored": "Fuente de ingreso restaurada",
+  "balance_check.created": "Saldo verificado",
   "person.restored": "Persona restaurada",
   "superadmin.created": "Superadministrador creado",
   "superadmin.invitation_reissued": "Enlace de superadministrador emitido de nuevo",
+  "catalog.bank_created": "Banco agregado al catálogo",
+  "catalog.bank_updated": "Banco del catálogo modificado",
+  "catalog.currency_created": "Moneda agregada al catálogo",
+  "catalog.currency_updated": "Moneda del catálogo modificada",
 };
 
 /** Describe una acción de la bitácora. Si no se conoce, devuelve su código tal cual. */
 export function auditActionLabel(action: string): string {
   return AUDIT_ACTION_LABELS[action] ?? action;
+}
+
+/**
+ * Copia un catálogo de textos con la primera letra en minúscula, porque en la bitácora el
+ * valor va después de «Campo:» y no al inicio de una frase.
+ */
+function lowercase(labels: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(labels).map(([key, text]) => [
+      key,
+      text.charAt(0).toLowerCase() + text.slice(1),
+    ]),
+  );
 }
 
 /** Nombre en español de los campos que aparecen en el antes y el después de la bitácora. */
@@ -175,6 +271,47 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   locked_until: "Bloqueada hasta",
   last_failure: "Último fallo",
   expires_at: "Vence",
+  // Finanzas (etapa 3).
+  account_id: "Cuenta",
+  from_account_id: "Sale de",
+  to_account_id: "Entra a",
+  to_amount_cents: "Importe que entra",
+  kind: "Clase",
+  category_id: "Categoría",
+  person_id: "Persona",
+  plastic_id: "Plástico",
+  income_source_id: "Fuente de ingreso",
+  date: "Fecha",
+  description: "Descripción",
+  notes: "Notas",
+  amount_cents: "Importe",
+  original_currency: "Moneda original",
+  original_amount_cents: "Importe original",
+  exchange_rate: "Tipo de cambio",
+  type: "Tipo",
+  direction: "Sentido",
+  is_business: "Negocio",
+  source: "Origen",
+  rule_id: "Regla aplicada",
+  pattern: "Texto de la regla",
+  match_type: "Forma de comparar",
+  priority: "Prioridad",
+  position: "Lugar",
+  opening_balance_cents: "Saldo inicial",
+  opening_date: "Inicio",
+  credit_limit_cents: "Límite de crédito",
+  expected_amount_cents: "Importe esperado",
+  frequency: "Frecuencia",
+  expected_day: "Día esperado",
+  real_balance_cents: "Saldo real",
+  computed_balance_cents: "Saldo calculado",
+  difference_cents: "Diferencia",
+  check_date: "Fecha de verificación",
+  last4: "Últimos 4",
+  parent_id: "Categoría madre",
+  rate: "Tipo de cambio",
+  rate_date: "Fecha",
+  currency: "Moneda",
 };
 
 /** Nombre de un campo de la bitácora. Si no se conoce, devuelve el del JSON. */
@@ -215,6 +352,21 @@ const AUDIT_VALUE_LABELS: Record<string, Record<string, string>> = {
   },
   role: SPACE_ROLE_LABELS,
   color: PERSON_COLOR_LABELS,
+  type: TRANSACTION_TYPE_LABELS,
+  source: TRANSACTION_SOURCE_LABELS,
+  direction: {
+    in: "entrada",
+    out: "salida",
+  },
+  match_type: MATCH_TYPE_LABELS,
+  frequency: FREQUENCY_LABELS,
+  // «kind» lo usan las categorías, las cuentas y las transferencias; sus claves no se repiten.
+  kind: {
+    expense: "gasto",
+    income: "ingreso",
+    ...lowercase(ACCOUNT_KIND_LABELS),
+    ...lowercase(TRANSFER_KIND_LABELS),
+  },
 };
 
 /**

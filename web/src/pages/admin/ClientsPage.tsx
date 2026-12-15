@@ -9,7 +9,8 @@ import { LoadMore } from "../../components/LoadMore";
 import { Notice } from "../../components/Notice";
 import { SearchForm } from "../../components/SearchForm";
 import { SelectField, type SelectOption } from "../../components/SelectField";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { usePagedList } from "../../hooks/usePagedList";
 import { formatInstantDay } from "../../lib/dates";
 import * as endpoints from "../../lib/endpoints";
@@ -129,7 +130,7 @@ export function ClientsPage() {
       ) : list.loading && list.items.length === 0 ? (
         <Loading />
       ) : (
-        <Table
+        <DataList
           caption="Clientes"
           columns={COLUMNS}
           rows={list.items}

@@ -7,6 +7,7 @@ import { type Tab, Tabs } from "../../components/Tabs";
 const TABS: ReadonlyArray<Tab> = [
   { to: "/admin/clientes", label: "Clientes" },
   { to: "/admin/usuarios", label: "Usuarios" },
+  { to: "/admin/catalogo", label: "Catálogo" },
   { to: "/admin/bitacora", label: "Bitácora" },
 ];
 

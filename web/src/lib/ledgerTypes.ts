@@ -1,0 +1,418 @@
+// Tipos de los datos de finanzas que entrega la API (etapa 3): catálogo de bancos y monedas,
+// cuentas y tarjetas, categorías, movimientos, transferencias, tipos de cambio, reglas,
+// fuentes de ingreso, saldos y tablero. Los nombres de los campos son los del JSON que
+// escriben internal/platform/catalog.go e internal/ledger.
+
+/** Banco del catálogo. */
+export interface Bank {
+  id: string;
+  name: string;
+  short_name: string;
+  active: boolean;
+  sort_order: number;
+}
+
+/** Moneda del catálogo. */
+export interface Currency {
+  code: string;
+  name: string;
+  symbol: string;
+  decimals: number;
+  active: boolean;
+  sort_order: number;
+}
+
+/** Catálogo de bancos y monedas. */
+export interface Catalog {
+  banks: Bank[];
+  currencies: Currency[];
+}
+
+/** Datos de un banco en el alta del panel. */
+export interface BankInput {
+  name: string;
+  short_name: string;
+  active?: boolean;
+  sort_order?: number;
+}
+
+/** Datos de una moneda en el alta del panel. */
+export interface CurrencyInput {
+  code: string;
+  name: string;
+  symbol: string;
+  decimals?: number;
+  active?: boolean;
+  sort_order?: number;
+}
+
+/** Clase de cuenta. */
+export type AccountKind = "debit" | "cash" | "credit_card";
+
+/** Regla del límite de pago de una tarjeta. */
+export type PaymentDueRule = "days_after_statement" | "fixed_day";
+
+/** Plástico de una tarjeta de crédito: el titular o un adicional. */
+export interface Plastic {
+  id: string;
+  account_id: string;
+  person_id: string;
+  person_name: string;
+  last4: string | null;
+  is_additional: boolean;
+  label: string | null;
+  archived_at: string | null;
+}
+
+/** Cuenta del espacio: débito, efectivo o tarjeta de crédito. */
+export interface Account {
+  id: string;
+  kind: AccountKind;
+  name: string;
+  bank_id: string | null;
+  bank_name: string;
+  bank_other_name: string | null;
+  last4: string | null;
+  currency: string;
+  opening_balance_cents: number;
+  opening_date: string;
+  owner_person_id: string | null;
+  color: string;
+  credit_limit_cents: number | null;
+  statement_day: number | null;
+  payment_due_rule: PaymentDueRule | null;
+  payment_due_days: number | null;
+  payment_due_day: number | null;
+  archived_at: string | null;
+  /** Saldo calculado al final de hoy, en la moneda de la cuenta; en tarjeta, la deuda. */
+  balance_cents: number;
+  plastics: Plastic[] | null;
+}
+
+/** Datos de una cuenta que se capturan en el alta y en la edición (que manda todos). */
+export interface AccountFields {
+  name: string;
+  bank_id: string;
+  bank_other_name: string;
+  last4: string;
+  opening_balance_cents: number;
+  opening_date: string;
+  owner_person_id: string;
+  color: string;
+  credit_limit_cents: number | null;
+  statement_day: number;
+  payment_due_rule: string;
+  payment_due_days: number;
+  payment_due_day: number;
+}
+
+/** Datos de un plástico en el alta y en la edición. */
+export interface PlasticFields {
+  person_id: string;
+  last4: string;
+  label: string;
+}
+
+/** Datos del alta de un plástico. */
+export interface PlasticInput extends PlasticFields {
+  is_additional: boolean;
+}
+
+/** Datos del alta de una cuenta. */
+export interface AccountInput extends AccountFields {
+  kind: AccountKind;
+  currency: string;
+  plastics: PlasticInput[];
+}
+
+/** Tipo de categoría. */
+export type CategoryKind = "expense" | "income";
+
+/** Categoría o subcategoría del espacio. */
+export interface Category {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  kind: CategoryKind;
+  color: string;
+  icon: string | null;
+  is_system: boolean;
+  system_key: string | null;
+  sort_order: number;
+  archived_at: string | null;
+}
+
+/** Datos de una categoría en el alta y en la edición. */
+export interface CategoryFields {
+  name: string;
+  parent_id: string;
+  color: string;
+  icon: string;
+  sort_order?: number;
+}
+
+/** Tipo de movimiento. */
+export type TransactionType =
+  "expense" | "income" | "refund" | "transfer" | "card_payment" | "adjustment";
+
+/** Origen de un movimiento. */
+export type TransactionSource =
+  "manual" | "quick" | "statement" | "cfdi" | "adjustment" | "installment";
+
+/** Movimiento del espacio con los nombres de lo que lleva. */
+export interface Transaction {
+  id: string;
+  account_id: string;
+  account_name: string;
+  account_kind: AccountKind;
+  account_currency: string;
+  date: string;
+  description: string;
+  merchant_key: string;
+  notes: string;
+  direction: "in" | "out";
+  amount_cents: number;
+  original_currency: string | null;
+  original_amount_cents: number | null;
+  exchange_rate: string | null;
+  type: TransactionType;
+  category_id: string | null;
+  category_name: string;
+  category_color: string;
+  person_id: string | null;
+  person_name: string;
+  plastic_id: string | null;
+  income_source_id: string | null;
+  income_source_name: string;
+  is_business: boolean;
+  source: TransactionSource;
+  status: "confirmed" | "to_identify";
+  transfer_id: string | null;
+  transfer_kind: string;
+  counterpart_account_id: string | null;
+  counterpart_account_name: string;
+  created_by: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  /** Quien pide la lista puede cambiar este movimiento. */
+  can_edit: boolean;
+}
+
+/** Un cambio de la historia de un movimiento. */
+export interface HistoryEntry {
+  id: string;
+  created_at: string;
+  action: string;
+  actor_name: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+/** Movimiento con su historia. */
+export interface TransactionDetail extends Transaction {
+  history: HistoryEntry[];
+}
+
+/** Datos de un gasto, ingreso o devolución en la captura y en la edición. */
+export interface TransactionInput {
+  type: "expense" | "income" | "refund";
+  account_id: string;
+  date?: string;
+  description?: string;
+  notes?: string;
+  amount_cents: number;
+  currency?: string;
+  original_amount_cents?: number;
+  category_id?: string;
+  person_id?: string;
+  plastic_id?: string;
+  income_source_id?: string;
+  is_business?: boolean;
+  source?: "manual" | "quick";
+}
+
+/** Filtros de la lista de movimientos. Vacío es «todos». */
+export interface TransactionFilter {
+  from: string;
+  to: string;
+  account_id: string;
+  category_id: string;
+  person_id: string;
+  type: string;
+  is_business: string;
+  source: string;
+  status: string;
+  q: string;
+}
+
+/** Clase de transferencia: la deciden las cuentas. */
+export type TransferKind = "transfer" | "card_payment" | "cash_withdrawal";
+
+/** Transferencia con sus dos patas. */
+export interface Transfer {
+  id: string;
+  kind: TransferKind;
+  from: Transaction;
+  to: Transaction;
+  can_edit: boolean;
+}
+
+/** Datos de una transferencia en el alta y en la edición. */
+export interface TransferInput {
+  from_account_id: string;
+  to_account_id: string;
+  date?: string;
+  amount_cents: number;
+  to_amount_cents?: number;
+  description?: string;
+  notes?: string;
+}
+
+/** Tipo de cambio manual del espacio. */
+export interface ExchangeRate {
+  id: string;
+  currency: string;
+  rate_date: string;
+  /** Unidades de la moneda base por unidad de la moneda, con seis decimales. */
+  rate: string;
+  updated_at: string;
+}
+
+/** Forma de comparar de una regla. */
+export type MatchType = "contains" | "starts_with" | "regex";
+
+/** Regla de categorización del espacio. */
+export interface Rule {
+  id: string;
+  match_type: MatchType;
+  pattern: string;
+  account_id: string | null;
+  account_name: string;
+  category_id: string;
+  category_name: string;
+  category_kind: CategoryKind;
+  person_id: string | null;
+  person_name: string;
+  is_business: boolean | null;
+  priority: number;
+  hits: number;
+  created_from: "manual" | "learned";
+  created_at: string;
+}
+
+/** Datos de una regla en el alta, la edición y la prueba. */
+export interface RuleInput {
+  match_type: MatchType;
+  pattern: string;
+  account_id: string;
+  category_id: string;
+  person_id: string;
+  is_business: boolean | null;
+  priority?: number;
+}
+
+/** Resultado de probar una regla contra los movimientos recientes. */
+export interface RuleTest {
+  scanned: number;
+  items: Transaction[];
+}
+
+/** Frecuencia de una fuente de ingreso. */
+export type IncomeFrequency = "weekly" | "biweekly" | "monthly" | "irregular";
+
+/** Fuente de ingreso del espacio. */
+export interface IncomeSource {
+  id: string;
+  name: string;
+  expected_amount_cents: number | null;
+  frequency: IncomeFrequency;
+  expected_day: number | null;
+  is_business: boolean;
+  category_id: string | null;
+  category_name: string;
+  account_id: string | null;
+  account_name: string;
+  archived_at: string | null;
+  created_at: string;
+}
+
+/** Datos de una fuente en el alta y en la edición (que manda todos). */
+export interface IncomeSourceInput {
+  name: string;
+  expected_amount_cents: number | null;
+  frequency: IncomeFrequency;
+  expected_day: number | null;
+  is_business: boolean;
+  category_id: string;
+  account_id: string;
+}
+
+/** Una fuente con lo esperado y lo recibido en un mes. */
+export interface IncomeSourceMonth extends IncomeSource {
+  expected_cents: number | null;
+  received_cents: number;
+  received_count: number;
+}
+
+/** Ingreso esperado contra recibido de un mes, en la moneda base. */
+export interface IncomeMonth {
+  month: string;
+  currency: string;
+  sources: IncomeSourceMonth[];
+  unassigned_cents: number;
+  unassigned_count: number;
+  expected_cents: number;
+  received_cents: number;
+  unconverted: number;
+}
+
+/** Saldo calculado de una cuenta al final de un día. */
+export interface Balance {
+  account_id: string;
+  date: string;
+  balance_cents: number;
+}
+
+/** Verificación de saldo de una cuenta. */
+export interface BalanceCheck {
+  id: string;
+  account_id: string;
+  check_date: string;
+  real_balance_cents: number;
+  computed_balance_cents: number;
+  difference_cents: number;
+  adjustment_transaction_id: string | null;
+  created_by_name: string;
+  created_at: string;
+}
+
+/** Datos de una verificación de saldo. */
+export interface BalanceCheckInput {
+  check_date: string;
+  real_balance_cents: number;
+  adjust: boolean;
+}
+
+/** Gasto neto de un mes en una categoría principal. */
+export interface CategorySpend {
+  category_id: string;
+  name: string;
+  color: string;
+  icon: string;
+  amount_cents: number;
+  count: number;
+}
+
+/** Tablero provisional de un mes, en la moneda base. */
+export interface Dashboard {
+  month: string;
+  currency: string;
+  income_cents: number;
+  expense_cents: number;
+  difference_cents: number;
+  unrecorded_cents: number;
+  by_category: CategorySpend[];
+  unconverted: number;
+}

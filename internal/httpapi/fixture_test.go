@@ -19,6 +19,7 @@ import (
 
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/httpapi"
+	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/platform"
@@ -151,10 +152,12 @@ func newFixtureWith(t *testing.T, options settings) *fixture {
 	if options.probe {
 		build = httpapi.NewWithProbe
 	}
+	spacesService := spaces.NewService(database.App, clock.Now)
 	handler, err := build(httpapi.Options{
 		Access:         access,
 		Platform:       services,
-		Spaces:         spaces.NewService(database.App, clock.Now),
+		Spaces:         spacesService,
+		Ledger:         ledger.NewService(spacesService, clock.Now),
 		Database:       database.App,
 		Logger:         slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		PublicURL:      publicURL,

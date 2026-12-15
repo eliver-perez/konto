@@ -8,13 +8,16 @@ import { useCurrentSpace } from "../../spaces/SpaceContext";
 const TABS: ReadonlyArray<Tab> = [
   { to: "/espacio/miembros", label: "Miembros y roles" },
   { to: "/espacio/personas", label: "Personas" },
+  { to: "/espacio/categorias", label: "Categorías" },
+  { to: "/espacio/reglas", label: "Reglas" },
+  { to: "/espacio/tipos-de-cambio", label: "Tipos de cambio" },
   { to: "/espacio/general", label: "General" },
 ];
 
 /**
  * Marco de la configuración del espacio abierto (sección 15.3), para su Titular: el
  * encabezado con el nombre del espacio, las pestañas y, debajo, la sección elegida. Las
- * siguientes etapas le agregan categorías, reglas y lo demás que la sección lista.
+ * siguientes etapas le agregan topes, RFC y lo demás que la sección lista.
  */
 export function SpaceSettingsLayout() {
   const space = useCurrentSpace();

@@ -219,9 +219,12 @@ export function inviteClientUser(name: string, email: string): Promise<ClientUse
   return request("POST", "/client/users", { name, email });
 }
 
-/** Ejecuta una operación del titular sobre un usuario de su cliente y devuelve cómo quedó. */
-export function runClientUserAction(id: string, action: ClientUserAction): Promise<ClientUser> {
-  return request("POST", `/client/users/${segment(id)}/${action}`);
+/**
+ * Ejecuta una operación del titular sobre un usuario de su cliente. No devuelve al usuario:
+ * después de cancelar una invitación ya no existe, y la pantalla vuelve a leer el cliente.
+ */
+export async function runClientUserAction(id: string, action: ClientUserAction): Promise<void> {
+  await request<unknown>("POST", `/client/users/${segment(id)}/${action}`);
 }
 
 /** Todos los espacios del cliente, archivados incluidos. */

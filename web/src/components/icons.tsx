@@ -161,20 +161,6 @@ export function CloseIcon(props: IconProps) {
   );
 }
 
-/** Reloj: secciones que todavía no existen. */
-export function ClockIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <circle
-        cx="12"
-        cy="12"
-        r="9"
-      />
-      <path d="M12 7v5l3 2" />
-    </Icon>
-  );
-}
-
 /** Controles deslizantes: configuración del espacio. */
 export function SlidersIcon(props: IconProps) {
   return (
@@ -221,6 +207,32 @@ export function UsersIcon(props: IconProps) {
       <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
       <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8" />
       <path d="M18 14.3a6.5 6.5 0 0 1 3.5 5.7" />
+    </Icon>
+  );
+}
+
+/** Cartera: las cuentas de débito y el efectivo. */
+export function WalletIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z" />
+      <path d="M4 7l11-3v3" />
+      <circle
+        cx="16"
+        cy="13.5"
+        r="1"
+      />
+    </Icon>
+  );
+}
+
+/** Flecha que entra: los ingresos. */
+export function IncomeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 4v11" />
+      <path d="M7 10l5 5 5-5" />
+      <path d="M5 20h14" />
     </Icon>
   );
 }

@@ -35,6 +35,7 @@ const (
 	codeOrigin            = "origin_not_allowed"
 	codeInvalidCredential = "invalid_credentials"
 	codeTooManyAttempts   = "too_many_attempts"
+	codeDailyLimit        = "daily_limit"
 	codeAccountLocked     = "account_locked"
 	codeAccountDisabled   = "account_disabled"
 	codeClientSuspended   = "client_suspended"
@@ -71,7 +72,7 @@ type errorDetail struct {
 	Message string `json:"message"`
 	// Fields trae, cuando aplica, el mensaje de cada campo con problema.
 	Fields map[string]string `json:"fields,omitempty"`
-	// RetryAfter es, en los bloqueos, cuántos segundos faltan para poder reintentar.
+	// RetryAfter es, en los bloqueos y los topes, cuántos segundos faltan para poder reintentar.
 	RetryAfter int `json:"retry_after,omitempty"`
 	// SessionClosed avisa, en un bloqueo, que la sesión del navegador quedó cerrada: el
 	// frontend tiene que mandar al usuario al inicio de sesión.
@@ -163,6 +164,7 @@ func (server *Server) writeServiceError(w http.ResponseWriter, r *http.Request, 
 		policy     *auth.PolicyError
 		validation *platform.ValidationError
 		conflict   *platform.ConflictError
+		limit      *platform.LimitError
 	)
 	switch {
 	case errors.As(err, &locked):
@@ -176,6 +178,17 @@ func (server *Server) writeServiceError(w http.ResponseWriter, r *http.Request, 
 			Message:       locked.Error(),
 			RetryAfter:    seconds,
 			SessionClosed: locked.SessionClosed,
+		}})
+	case errors.As(err, &limit):
+		seconds := int(limit.Until.Sub(server.clock()).Round(time.Second) / time.Second)
+		if seconds < 1 {
+			seconds = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		writeJSON(w, http.StatusTooManyRequests, errorBody{Error: errorDetail{
+			Code:       codeDailyLimit,
+			Message:    limit.Message,
+			RetryAfter: seconds,
 		}})
 	case errors.Is(err, auth.ErrTooManyAttempts):
 		w.Header().Set("Retry-After", strconv.Itoa(int(auth.AttemptWindow/time.Second)))

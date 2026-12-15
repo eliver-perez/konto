@@ -83,8 +83,8 @@ func app(method string, path string, handler sessionHandler) route {
 // ruta que no esté aquí no existe.
 //
 // Las rutas de un espacio (/api/v1/spaces/{space_id}/…) no revisan roles: cada una llama a
-// una operación del servicio de espacios, que entra por su función única de autorización
-// (spaces.InSpace) con la acción de la tabla de permisos que le corresponde.
+// una operación del servicio de espacios o del financiero, que entran por la función única de
+// autorización (spaces.InSpace) con la acción de la tabla de permisos que le corresponde.
 func (server *Server) routes() []route {
 	return []route{
 		public("GET", "/api/v1/health", server.handleHealth),
@@ -127,6 +127,14 @@ func (server *Server) routes() []route {
 		admin("POST", "/api/v1/admin/users/{id}/resend-invitation", server.handleUserAction(server.platform.ResendInvitation)),
 		admin("POST", "/api/v1/admin/users/{id}/unlock", server.handleUserAction(server.platform.UnlockUser)),
 		admin("GET", "/api/v1/admin/audit", server.handleListAudit),
+		admin("GET", "/api/v1/admin/catalog", server.handlePanelCatalog),
+		admin("POST", "/api/v1/admin/catalog/banks", server.handleCreateBank),
+		admin("PATCH", "/api/v1/admin/catalog/banks/{id}", server.handleUpdateBank),
+		admin("POST", "/api/v1/admin/catalog/currencies", server.handleCreateCurrency),
+		admin("PATCH", "/api/v1/admin/catalog/currencies/{code}", server.handleUpdateCurrency),
+
+		// Catálogo de bancos y monedas, para los formularios de cuentas y movimientos.
+		app("GET", "/api/v1/catalog", server.handleCatalog),
 
 		// Configuración del cliente (su titular): usuarios, exigir dos pasos y espacios.
 		app("GET", "/api/v1/client", server.handleOwnClient),
@@ -135,6 +143,7 @@ func (server *Server) routes() []route {
 		app("POST", "/api/v1/client/users/{user_id}/resend-invitation", server.handleClientUserAction(server.platform.ResendClientInvitation)),
 		app("POST", "/api/v1/client/users/{user_id}/revoke", server.handleClientUserAction(server.platform.RevokeClientUser)),
 		app("POST", "/api/v1/client/users/{user_id}/restore", server.handleClientUserAction(server.platform.RestoreClientUser)),
+		app("POST", "/api/v1/client/users/{user_id}/cancel-invitation", server.handleCancelClientInvitation),
 		app("GET", "/api/v1/client/spaces", server.handleClientSpaces),
 		app("POST", "/api/v1/client/spaces", server.handleCreateSpace),
 		app("PATCH", "/api/v1/client/spaces/{space_id}", server.handleRenameSpace),
@@ -155,6 +164,60 @@ func (server *Server) routes() []route {
 		app("POST", "/api/v1/spaces/{space_id}/people/{person_id}/archive", server.handlePersonAction(server.spaces.ArchivePerson)),
 		app("POST", "/api/v1/spaces/{space_id}/people/{person_id}/restore", server.handlePersonAction(server.spaces.RestorePerson)),
 		app("GET", "/api/v1/spaces/{space_id}/audit", server.handleSpaceAudit),
+
+		// Cuentas y tarjetas de un espacio, con sus plásticos (sección 7.4).
+		app("GET", "/api/v1/spaces/{space_id}/accounts", server.handleListAccounts),
+		app("POST", "/api/v1/spaces/{space_id}/accounts", server.handleCreateAccount),
+		app("GET", "/api/v1/spaces/{space_id}/accounts/{account_id}", server.handleGetAccount),
+		app("PUT", "/api/v1/spaces/{space_id}/accounts/{account_id}", server.handleUpdateAccount),
+		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/archive", server.handleAccountAction(server.ledger.ArchiveAccount)),
+		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/restore", server.handleAccountAction(server.ledger.RestoreAccount)),
+		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/plastics", server.handleCreatePlastic),
+		app("PUT", "/api/v1/spaces/{space_id}/accounts/{account_id}/plastics/{plastic_id}", server.handleUpdatePlastic),
+		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/plastics/{plastic_id}/archive", server.handlePlasticAction(server.ledger.ArchivePlastic)),
+		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/plastics/{plastic_id}/restore", server.handlePlasticAction(server.ledger.RestorePlastic)),
+
+		// Categorías de un espacio (sección 7.5).
+		app("GET", "/api/v1/spaces/{space_id}/categories", server.handleListCategories),
+		app("POST", "/api/v1/spaces/{space_id}/categories", server.handleCreateCategory),
+		app("PUT", "/api/v1/spaces/{space_id}/categories/{category_id}", server.handleUpdateCategory),
+		app("POST", "/api/v1/spaces/{space_id}/categories/{category_id}/archive", server.handleCategoryAction(server.ledger.ArchiveCategory)),
+		app("POST", "/api/v1/spaces/{space_id}/categories/{category_id}/restore", server.handleCategoryAction(server.ledger.RestoreCategory)),
+
+		// Movimientos de un espacio (secciones 7.5 y 8), transferencias (dos patas que se
+		// capturan, cambian y borran juntas) y tipos de cambio manuales.
+		app("GET", "/api/v1/spaces/{space_id}/transactions", server.handleListTransactions),
+		app("POST", "/api/v1/spaces/{space_id}/transactions", server.handleCreateTransaction),
+		app("GET", "/api/v1/spaces/{space_id}/transactions/{transaction_id}", server.handleGetTransaction),
+		app("PUT", "/api/v1/spaces/{space_id}/transactions/{transaction_id}", server.handleUpdateTransaction),
+		app("DELETE", "/api/v1/spaces/{space_id}/transactions/{transaction_id}", server.handleTransactionAction(server.ledger.DeleteTransaction)),
+		app("POST", "/api/v1/spaces/{space_id}/transactions/{transaction_id}/restore", server.handleTransactionAction(server.ledger.RestoreTransaction)),
+		app("POST", "/api/v1/spaces/{space_id}/transfers", server.handleCreateTransfer),
+		app("GET", "/api/v1/spaces/{space_id}/transfers/{transfer_id}", server.handleGetTransfer),
+		app("PUT", "/api/v1/spaces/{space_id}/transfers/{transfer_id}", server.handleUpdateTransfer),
+		app("DELETE", "/api/v1/spaces/{space_id}/transfers/{transfer_id}", server.handleTransferAction(server.ledger.DeleteTransfer)),
+		app("POST", "/api/v1/spaces/{space_id}/transfers/{transfer_id}/restore", server.handleTransferAction(server.ledger.RestoreTransfer)),
+		app("GET", "/api/v1/spaces/{space_id}/exchange-rates", server.handleListExchangeRates),
+		app("POST", "/api/v1/spaces/{space_id}/exchange-rates", server.handleSetExchangeRate),
+		app("DELETE", "/api/v1/spaces/{space_id}/exchange-rates/{rate_id}", server.handleDeleteExchangeRate),
+		app("GET", "/api/v1/spaces/{space_id}/rules", server.handleListRules),
+		app("POST", "/api/v1/spaces/{space_id}/rules", server.handleCreateRule),
+		app("POST", "/api/v1/spaces/{space_id}/rules/test", server.handleTestRule),
+		app("POST", "/api/v1/spaces/{space_id}/rules/learn", server.handleLearnRule),
+		app("PUT", "/api/v1/spaces/{space_id}/rules/{rule_id}", server.handleUpdateRule),
+		app("DELETE", "/api/v1/spaces/{space_id}/rules/{rule_id}", server.handleDeleteRule),
+		app("POST", "/api/v1/spaces/{space_id}/rules/{rule_id}/move", server.handleMoveRule),
+		app("GET", "/api/v1/spaces/{space_id}/income-sources", server.handleListIncomeSources),
+		app("POST", "/api/v1/spaces/{space_id}/income-sources", server.handleCreateIncomeSource),
+		app("PUT", "/api/v1/spaces/{space_id}/income-sources/{source_id}", server.handleUpdateIncomeSource),
+		app("POST", "/api/v1/spaces/{space_id}/income-sources/{source_id}/archive", server.handleIncomeSourceAction(server.ledger.ArchiveIncomeSource)),
+		app("POST", "/api/v1/spaces/{space_id}/income-sources/{source_id}/restore", server.handleIncomeSourceAction(server.ledger.RestoreIncomeSource)),
+		app("GET", "/api/v1/spaces/{space_id}/income", server.handleIncomeMonth),
+		app("GET", "/api/v1/spaces/{space_id}/accounts/{account_id}/balance", server.handleAccountBalance),
+		app("GET", "/api/v1/spaces/{space_id}/accounts/{account_id}/balance-checks", server.handleListBalanceChecks),
+		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/balance-checks", server.handleCheckBalance),
+		app("GET", "/api/v1/spaces/{space_id}/dashboard", server.handleDashboard),
+		app("GET", "/api/v1/spaces/{space_id}/categories/quick", server.handleQuickCategories),
 	}
 }
 

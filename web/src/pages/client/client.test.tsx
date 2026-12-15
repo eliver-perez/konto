@@ -1,5 +1,5 @@
-// Pruebas de la configuración del cliente: usuarios (invitar con límite, reenviar, revocar,
-// restaurar), espacios (crear, renombrar, archivar, restaurar) y exigir los dos pasos.
+// Pruebas de la configuración del cliente: usuarios (invitar con límite, reenviar, cancelar,
+// revocar, restaurar), espacios (crear, renombrar, archivar, restaurar) y exigir los dos pasos.
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -65,19 +65,28 @@ describe("usuarios del cliente", () => {
       />,
     );
 
-    expect(screen.getByText(/Usuarios adicionales: 2 de 2 \(límite alcanzado\)/)).toBeTruthy();
+    // En el límite, «Invitar usuario» queda desactivado con la cuenta a la vista.
+    expect(screen.getByText("2 de 2 usuarios")).toBeTruthy();
+    const invite = screen.getByRole("button", { name: "Invitar usuario" });
+    expect((invite as HTMLButtonElement).disabled).toBe(true);
+    expect(invite.getAttribute("aria-describedby")).toBe(
+      screen.getByText("2 de 2 usuarios").getAttribute("id"),
+    );
+    expect(screen.getByText(/Llegaste al límite: para invitar a alguien más/)).toBeTruthy();
     // La titular no tiene acciones: no se puede revocar a sí misma.
     expect(within(rowOf("Ana Ejemplo")).queryAllByRole("button")).toHaveLength(0);
     expect(within(rowOf("Ana Ejemplo")).getByText("Titular")).toBeTruthy();
     expect(
       within(rowOf("Luis Ejemplo")).getByRole("button", { name: "Revocar acceso" }),
     ).toBeTruthy();
-    // A la invitada se le puede reenviar la invitación o revocar el acceso.
+    // A la invitada se le puede reenviar o cancelar la invitación; revocar es para quien ya entró.
     const invited = within(rowOf("Carla Ejemplo"));
     expect(invited.getByText("Invitado")).toBeTruthy();
     expect(invited.getByText(/Su invitación vence el \d{2} dic 2026\./)).toBeTruthy();
-    expect(invited.getByRole("button", { name: "Reenviar invitación" })).toBeTruthy();
-    expect(invited.getByRole("button", { name: "Revocar acceso" })).toBeTruthy();
+    expect(invited.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Reenviar invitación",
+      "Cancelar invitación",
+    ]);
     // A quien tiene el acceso revocado solo se le puede restaurar.
     const revoked = within(rowOf("Raúl Ejemplo"));
     expect(revoked.getByText("Acceso revocado")).toBeTruthy();
@@ -156,14 +165,29 @@ describe("usuarios del cliente", () => {
     expect(api.calls).toHaveLength(0);
   });
 
-  it("cuando el cliente ya llegó a su límite, muestra la explicación del servidor", async () => {
+  it("con lugar libre, el botón está activo y dice cuántos usuarios hay", () => {
+    fakeApi();
+    renderWithSession(
+      <ClientUsersCard
+        client={ownClientOf({ extra_users: 1 })}
+        onChanged={() => undefined}
+      />,
+    );
+
+    expect(screen.getByText("1 de 2 usuarios")).toBeTruthy();
+    const invite = screen.getByRole("button", { name: "Invitar usuario" }) as HTMLButtonElement;
+    expect(invite.disabled).toBe(false);
+    expect(screen.queryByText(/Llegaste al límite/)).toBeNull();
+  });
+
+  it("si el servidor rechaza la invitación (límite o tope del día), su explicación queda en el diálogo", async () => {
     const limit =
-      "Tu cliente ya tiene sus 2 usuarios adicionales. Para invitar a alguien más, revoca el acceso de otro usuario o pide al administrador de Konto que aumente el límite.";
-    fakeApi({ "POST /client/users": apiError(409, "conflict", limit) });
+      "Tu cliente ya envió hoy las 10 invitaciones que se permiten al día (los reenvíos cuentan). Podrás enviar más a partir del 16 dic 2026, 00:00 (hora de America/Monterrey).";
+    fakeApi({ "POST /client/users": apiError(429, "daily_limit", limit) });
     const onChanged = vi.fn();
     renderWithSession(
       <ClientUsersCard
-        client={ownClientOf({ extra_users: 2 })}
+        client={ownClientOf({ extra_users: 1 })}
         onChanged={onChanged}
       />,
     );
@@ -178,6 +202,43 @@ describe("usuarios del cliente", () => {
 
     expect((await dialog.findByRole("alert")).textContent).toContain(limit);
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("cancelar una invitación se confirma, explica qué libera y vuelve a leer el cliente", async () => {
+    const api = fakeApi({
+      "POST /client/users/u-carla/cancel-invitation": { status: 204 },
+    });
+    const onChanged = vi.fn();
+    const client = ownClientOf({
+      users: [
+        clientUserOf({
+          id: "u-carla",
+          name: "Carla Ejemplo",
+          status: "invited",
+          invitation_expires_at: "2026-12-11T18:00:00Z",
+        }),
+      ],
+    });
+    renderWithSession(
+      <ClientUsersCard
+        client={client}
+        onChanged={onChanged}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar invitación" }));
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Cancelar invitación: Carla Ejemplo" }),
+    );
+    expect(dialog.getByText(/su correo se podrá invitar de nuevo/)).toBeTruthy();
+    // El botón que cierra sin hacer nada no se llama «Cancelar», para no confundirse.
+    expect(dialog.getByRole("button", { name: "Conservarla" })).toBeTruthy();
+    expect(api.calls).toHaveLength(0);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancelar invitación" }));
+
+    expect(await screen.findByText("La invitación quedó cancelada.")).toBeTruthy();
+    expect(api.callsTo("POST /client/users/u-carla/cancel-invitation")).toHaveLength(1);
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
   it("revocar el acceso se confirma y explica que las sesiones se cierran", async () => {
@@ -372,23 +433,53 @@ describe("espacios del cliente", () => {
 });
 
 describe("exigir la verificación en dos pasos", () => {
-  it("avisa a la titular que también la obliga a ella y vuelve a leer la sesión", async () => {
-    const api = fakeApi({ "PATCH /client": { body: ownClientOf({ require_2fa: true }) } });
-    const onChanged = vi.fn();
-    const { context } = renderWithSession(
+  it("sin los dos pasos propios, la titular no puede exigirlos y se le dice dónde activarlos", () => {
+    const api = fakeApi();
+    renderWithSession(
       <RequireTwoFactorCard
         client={ownClientOf()}
+        onChanged={() => undefined}
+      />,
+      sessionOf({ two_factor_enabled: false }),
+    );
+
+    expect(screen.getByText("Opcional")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "Exigirla a todos" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    const reason = screen.getByText(/primero actívala tú en/);
+    expect(button.getAttribute("aria-describedby")).toBe(reason.getAttribute("id"));
+    expect(screen.getByRole("link", { name: "Mi cuenta" }).getAttribute("href")).toBe("/cuenta");
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.calls).toHaveLength(0);
+  });
+
+  it("con sus dos pasos, la titular la exige a todos y se vuelve a leer la sesión", async () => {
+    const api = fakeApi({ "PATCH /client": { body: ownClientOf({ require_2fa: true }) } });
+    const onChanged = vi.fn();
+    const client = ownClientOf({
+      users: [
+        clientUserOf({ id: "u-ana", is_client_owner: true, two_factor_enabled: true }),
+        clientUserOf(),
+        // Quien tiene el acceso revocado no entra: no cuenta entre los que faltan.
+        clientUserOf({ id: "u-raul", status: "disabled" }),
+      ],
+    });
+    const { context } = renderWithSession(
+      <RequireTwoFactorCard
+        client={client}
         onChanged={onChanged}
       />,
+      sessionOf({ two_factor_enabled: true }),
     );
-    expect(screen.getByText("Opcional")).toBeTruthy();
+    expect(screen.queryByText(/primero actívala tú en/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Exigirla a todos" }));
     const dialog = within(
       screen.getByRole("dialog", { name: "Exigir la verificación en dos pasos" }),
     );
-    expect(dialog.getByText("También te obliga a ti.")).toBeTruthy();
-    expect(dialog.getByText(/Usuarios que todavía no la tienen activa: 2\./)).toBeTruthy();
+    expect(dialog.getByText(/Usuarios que todavía no la tienen activa: 1\./)).toBeTruthy();
+    expect(dialog.getByText("Mientras la exijas, tampoco podrás desactivar la tuya.")).toBeTruthy();
     expect(api.calls).toHaveLength(0);
     fireEvent.click(dialog.getByRole("button", { name: "Exigirla a todos" }));
 
@@ -402,14 +493,12 @@ describe("exigir la verificación en dos pasos", () => {
     ).toBeTruthy();
   });
 
-  it("si la titular ya tiene los dos pasos, no le advierte nada sobre ella", () => {
+  it("si todos ya la tienen, se lo dice antes de confirmar", () => {
     fakeApi();
     const client = ownClientOf({
       users: [
         clientUserOf({ id: "u-ana", is_client_owner: true, two_factor_enabled: true }),
         clientUserOf({ two_factor_enabled: true }),
-        // Quien tiene el acceso revocado no entra: no cuenta entre los que faltan.
-        clientUserOf({ id: "u-raul", status: "disabled" }),
       ],
     });
     renderWithSession(
@@ -424,7 +513,6 @@ describe("exigir la verificación en dos pasos", () => {
     const dialog = within(
       screen.getByRole("dialog", { name: "Exigir la verificación en dos pasos" }),
     );
-    expect(dialog.queryByText("También te obliga a ti.")).toBeNull();
     expect(dialog.getByText(/ya la tienen activa: para ellos no cambia nada/)).toBeTruthy();
   });
 

@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useLocation, useNavigate } from "react-router";
 
 import { classNames } from "../lib/classNames";
 import { useSpaces } from "../spaces/SpaceContext";
@@ -12,6 +13,19 @@ interface SpaceSelectorProps {
   compact?: boolean;
 }
 
+/** Detalle de algo de un espacio (un movimiento, una cuenta): su identificador no existe en otro. */
+const SPACE_DETAIL_PATTERN = /^\/(movimientos|cuentas)\/[^/]+$/;
+
+/**
+ * Dirección a la que se va al cambiar de espacio: la misma pantalla sin filtros, porque los de
+ * la dirección (cuenta, categoría, persona) son del espacio anterior; y desde un detalle, su
+ * lista.
+ */
+function pathForNewSpace(pathname: string): string {
+  const detail = SPACE_DETAIL_PATTERN.exec(pathname);
+  return detail === null ? pathname : `/${detail[1]}`;
+}
+
 /**
  * Selector de espacio (sección 15.3). Con varios espacios muestra una lista para cambiar de
  * uno a otro; con uno solo, su nombre, para que siempre se vea en cuál se está. Sin espacios
@@ -22,6 +36,8 @@ interface SpaceSelectorProps {
 export function SpaceSelector({ compact = false }: SpaceSelectorProps) {
   const { spaces, current, select } = useSpaces();
   const id = useId();
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   if (current === null) {
     return null;
   }
@@ -46,7 +62,13 @@ export function SpaceSelector({ compact = false }: SpaceSelectorProps) {
         id={id}
         className="field__input space-selector__input"
         value={current.id}
-        onChange={(event) => select(event.target.value)}
+        onChange={(event) => {
+          select(event.target.value);
+          const target = pathForNewSpace(pathname);
+          if (target !== pathname || search !== "") {
+            navigate(target, { replace: true });
+          }
+        }}
       >
         {spaces.map((space) => (
           <option

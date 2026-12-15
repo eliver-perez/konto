@@ -10,6 +10,11 @@ interface ConfirmDialogProps {
   title: string;
   /** Texto del botón que confirma. */
   confirmLabel: string;
+  /**
+   * Texto del botón que cierra sin hacer nada. Por omisión «Cancelar»; se cambia cuando la
+   * propia acción se llama «cancelar algo», para que los dos botones no se confundan.
+   */
+  dismissLabel?: string;
   /** La acción quita o cierra algo: el botón de confirmar va en rojo. */
   danger?: boolean;
   /** La acción está en curso. */
@@ -30,6 +35,7 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({
   title,
   confirmLabel,
+  dismissLabel = "Cancelar",
   danger = false,
   busy = false,
   error,
@@ -53,7 +59,7 @@ export function ConfirmDialog({
           disabled={busy}
           onClick={onCancel}
         >
-          Cancelar
+          {dismissLabel}
         </Button>
         <Button
           variant={danger ? "danger" : "primary"}

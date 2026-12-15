@@ -182,3 +182,67 @@ export function startOfDayInZone(day: string, timeZone: string, offsetDays = 0):
     return startOfLocalDay(day, offsetDays);
   }
 }
+
+/** Nombres completos de los meses, para encabezados como «diciembre 2026». */
+const MONTH_NAMES = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
+
+/**
+ * Devuelve el día de hoy «AAAA-MM-DD» en una zona horaria: el «hoy» de un espacio (sección
+ * 3.5), que es el que el servidor pone por omisión al capturar. Si el navegador no conoce la
+ * zona, usa la suya.
+ *
+ * @param now instante de referencia; por omisión, ahora. Las pruebas pasan uno fijo.
+ */
+export function todayInZone(timeZone: string, now: Date = new Date()): string {
+  let parts: InstantParts;
+  try {
+    parts = partsInZone(now, timeZone);
+  } catch {
+    parts = partsInZone(now, undefined);
+  }
+  return `${parts.year}-${twoDigits(parts.month)}-${twoDigits(parts.day)}`;
+}
+
+/** Devuelve el mes «AAAA-MM» de un día «AAAA-MM-DD». */
+export function monthOf(day: string): string {
+  return day.slice(0, 7);
+}
+
+/** Formatea un mes «AAAA-MM» como «diciembre 2026». */
+export function formatMonth(month: string): string {
+  const parts = parseDay(`${month}-01`);
+  return parts === null ? NO_VALUE : `${MONTH_NAMES[parts.month - 1]} ${parts.year}`;
+}
+
+/** Suma (o resta) meses a un mes «AAAA-MM»: shiftMonth("2026-12", 1) es «2027-01». */
+export function shiftMonth(month: string, offset: number): string {
+  const parts = parseDay(`${month}-01`);
+  if (parts === null) {
+    return month;
+  }
+  const total = parts.year * 12 + (parts.month - 1) + offset;
+  return `${Math.floor(total / 12)}-${twoDigits((total % 12) + 1)}`;
+}
+
+/** Primer y último día «AAAA-MM-DD» de un mes «AAAA-MM», para filtrar una lista por mes. */
+export function monthRange(month: string): { from: string; to: string } {
+  const parts = parseDay(`${month}-01`);
+  if (parts === null) {
+    return { from: "", to: "" };
+  }
+  const last = new Date(Date.UTC(parts.year, parts.month, 0)).getUTCDate();
+  return { from: `${month}-01`, to: `${month}-${twoDigits(last)}` };
+}

@@ -8,7 +8,8 @@ import { Loading } from "../../components/Loading";
 import { Notice } from "../../components/Notice";
 import { PersonColor } from "../../components/PersonColor";
 import type { SelectOption } from "../../components/SelectField";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { useLoad } from "../../hooks/useLoad";
 import { useSubmit } from "../../hooks/useSubmit";
 import * as endpoints from "../../lib/endpoints";
@@ -123,6 +124,7 @@ export function PeoplePage() {
     },
     {
       key: "actions",
+      card: "actions",
       header: "Acciones",
       align: "right",
       render: (person) =>
@@ -172,7 +174,7 @@ export function PeoplePage() {
         A cada movimiento se le puede poner de quién es. Agrega también a quien no usa Konto, como
         un hijo o un empleado: no necesita usuario.
       </p>
-      <Table
+      <DataList
         caption="Personas del espacio"
         columns={columns}
         rows={list.items}

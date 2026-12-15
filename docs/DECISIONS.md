@@ -756,3 +756,341 @@ publicadas ni aplicadas fuera de las bases de prueba.
   pruebas, que recorren la tabla. `handler()` solo registra la tabla y la respuesta de ruta inexistente, y su
   comentario lo dice; se cuida en la revisión de cada cambio.
 - **Activar los dos pasos sin contraseña** con un secreto pendiente que no caduca: ya aceptado en D-027.
+
+### D-036 — Ajustes del titular en la etapa 3: dos pasos, límite visible, cancelar invitaciones y tope diario
+
+Pasos 1 a 3 del prompt de la etapa 3. Migración `0005_ajustes_del_titular.sql`; las funciones de la 0002 se
+reemplazan con `CREATE OR REPLACE` (conservan firma y permisos). Sustituye lo que decían D-032 («`require_2fa`
+alcanza al titular que lo activa, sin periodo de gracia»), D-033 («el botón de invitar no se apaga al llegar al
+límite») y el riesgo «invitar y revocar en ciclo» de D-035.
+
+- **Exigir dos pasos solo con los dos pasos propios.** `konto_owner_set_require_2fa` rechaza con `KT005` pasar
+  de «opcional» a «obligatoria» si el titular no tiene `totp_enabled`; el servicio lo revisa antes con la
+  identidad de la petición y responde 409 con el camino («actívala en Mi cuenta»). Quitarla siempre se puede.
+  Si después el superadministrador le restablece los dos pasos al titular, la exigencia lo alcanza como a los
+  demás: es el único caso que queda de «titular obligado», y lo resuelve la pantalla de activar los dos pasos.
+- **Límite visible.** La configuración del cliente dice «N de M usuarios» junto al botón; cuentan los
+  adicionales activos y las invitaciones pendientes (todo lo que no está desactivado, como hasta ahora). En el
+  límite el botón se desactiva, con la cuenta como descripción accesible. El servidor sigue rechazando.
+- **Cancelar una invitación borra la cuenta invitada** (`konto_owner_cancel_invitation`). Es la única forma de
+  que el correo quede libre sin cambiar `users_email_unique` ni las búsquedas por correo del acceso. Solo
+  aplica a cuentas `invited` sin contraseña, que nunca entraron. Sus roles se quitan, sus personas se
+  conservan sin usuario (pudieron recibir movimientos) y sus sesiones, enlaces e intentos se borran en cascada.
+  Los registros de bitácora a su nombre (un intento de acceso con su correo y una contraseña cualquiera deja
+  uno) se conservan con `user_id` nulo: siguen ligados por `entity_id`, y sin eso cualquiera podría impedir la
+  cancelación con un intento de acceso. El registro `user.invitation_cancelled` guarda correo y nombre. La
+  bitácora del espacio no anota el rol quitado ni la persona desligada: el invitado nunca tuvo acceso.
+- **En la pantalla, a un invitado se le reenvía o se le cancela la invitación; revocar es para quien ya entró.**
+  El servidor sigue aceptando revocar a un invitado (la API no cambia), pero cancelar es lo que libera el
+  correo. El diálogo de cancelar cierra con «Conservarla», no con «Cancelar» (`ConfirmDialog.dismissLabel`).
+- **Tope de 10 envíos al día por cliente**, contando invitar, reenviar y restaurar a quien nunca aceptó (las
+  tres pasan por `konto_owner_issue_invitation`). El día es el del cliente (`clients.timezone`) con la hora que
+  pasa la aplicación, y la fila del cliente se bloquea antes que la del usuario: dos envíos simultáneos no lo
+  rebasan (prueba con dos usuarios distintos). Los envíos se anotan en `invitation_sends` (solo cliente y hora:
+  cancelar no devuelve el envío al tope). El rol de la aplicación no tiene permisos sobre esa tabla y su única
+  política no deja pasar filas. Al rebasarlo responde 429 `daily_limit` con `retry_after` y el mensaje dice la
+  hora en que se libera (la medianoche siguiente del cliente, con el formato de los correos). Los envíos del
+  superadministrador desde el panel no cuentan: no pasan por las funciones del titular.
+
+### D-037 — Cuentas, categorías y movimientos en la base: tablas, reglas y seguridad por fila
+
+Migración `0006_cuentas_y_movimientos.sql` (pasos 4 y 5 del prompt de la etapa 3). Ajustes a los nombres de la
+sección 7 de la especificación:
+
+- **Políticas con el conjunto de espacios calculado una vez por consulta.** `konto_spaces_with_role(roles…)`
+  devuelve los espacios donde el usuario tiene alguno de los roles, según `konto_space_role` (sigue siendo la
+  única definición del rol). Las políticas de las tablas nuevas la usan como `space_id = ANY ((SELECT
+  konto_spaces_with_role(…))::uuid[])`: la base la evalúa una vez (InitPlan) y usa los índices por espacio.
+  Medición con 20 000 movimientos en un espacio (alcance de un Editor, mejor de 5): contar todo el espacio,
+  2.7 ms contra 253 ms con `konto_space_role` por fila; un mes, 0.44 ms contra 26 ms; una página de 50,
+  0.24 ms contra 0.78 ms. Las tablas de la etapa 2 se quedan como están (son chicas). La conversión a `uuid[]`
+  es necesaria: sin ella `ANY ((SELECT …))` se lee como subconsulta.
+- **Todo lo de un espacio lleva `client_id` y `space_id`** (también categorías, fuentes, reglas y tipos de
+  cambio, que en la especificación solo traen `space_id`) y llaves foráneas compuestas: la cuenta, la
+  categoría, la persona, la fuente de ingreso y la transferencia de un movimiento son de su espacio, y su
+  plástico es de su cuenta.
+- **La categoría de un movimiento es del tipo correcto por llave foránea**: `transactions.category_kind` es una
+  columna calculada del tipo (gasto, devolución y ajuste → categoría de gasto; ingreso → de ingreso) que forma
+  parte de la llave hacia `categories (id, space_id, kind)`. Las transferencias no llevan categoría.
+- **Transferencias sin `from_transaction_id` ni `to_transaction_id`**: cada pata apunta a la transferencia
+  (`transfer_id`) y la pata que sale y la que entra se distinguen por `direction` (índice único por
+  transferencia y dirección). Evita llaves circulares. Un disparador diferido (al confirmar) exige dos patas,
+  una que sale y otra que entra, en cuentas distintas, con el tipo de su clase (`card_payment` en pagos de
+  tarjeta, `transfer` en las demás) y vivas o borradas juntas. `transfer_id` y `source` no cambian después del
+  alta (no se conceden).
+- **«Otro» banco no es una fila del catálogo**: la cuenta deja `bank_id` vacío y escribe `bank_other_name`. Así no
+  hay una fila especial que desactivar por error.
+- **Monedas**: los importes siempre van en centésimas de la unidad; `decimals` (0 o 2) solo dice cuántos
+  decimales se muestran. Se agregaron `active` y `sort_order` a monedas para el panel. `spaces.base_currency`
+  apunta al catálogo.
+- **Cuentas y categorías se archivan, no se borran** (`archived_at`); la especificación menciona además
+  `deleted_at`, pero borrar una cuenta o una categoría con movimientos no tiene sentido y una sin movimientos
+  se archiva igual. Solo los movimientos llevan `deleted_at`. La clase y la moneda de una cuenta no cambian
+  después del alta. Los plásticos son solo de tarjetas (llave hacia `accounts (id, kind)`), con a lo más un
+  titular en uso por tarjeta.
+- **Categorías en dos niveles**, la madre del mismo tipo (llave compuesta) y un disparador que impide un tercer
+  nivel. Las de sistema no se archivan, no tienen madre y su clave no se concede a la aplicación.
+- **Fuentes de ingreso con categoría y cuenta propuestas** (`category_id`, `account_id`), para que capturar un
+  ingreso sea elegir la fuente y el importe (sección 8.2).
+- **Permisos**: la configuración del espacio (cuentas, plásticos, categorías, fuentes, reglas, tipos de cambio)
+  la cambia el Titular; los movimientos y transferencias los capturan Titular y Editor, y el Editor solo cambia
+  los que él capturó; no hay borrado físico de movimientos. Las verificaciones de saldo las hacen también los
+  Editores, porque su ajuste es un movimiento capturado; no se cambian después. Las reglas y los tipos de
+  cambio sí se borran (son configuración). El contador de aplicaciones de una regla lo suma
+  `konto_count_rule_hit`, que puede llamar quien captura en el espacio (el Editor no puede cambiar la regla).
+- **Datos iniciales en la base** (`konto_seed_space`): una sola lista de categorías (sección 7.10, con color e
+  ícono por grupo) y la cuenta Efectivo en la moneda base, con saldo cero desde el día de hoy del espacio. La
+  llama un disparador al crear un espacio y la misma migración para los que ya existían; no hace nada si el
+  espacio ya tiene categorías, y la aplicación no la puede ejecutar. Las categorías nacen a nombre de quien
+  crea el espacio; la bitácora del espacio no las anota una por una.
+- **Las columnas de periodos, MSI, importaciones, CFDI y recurrentes** (`card_period_id`, `installment_*`,
+  `statement_*`, `cfdi_document_id`, `recurring_series_id`) llegan con sus etapas, junto con sus tablas.
+
+### D-038 — Catálogo en el panel y configuración financiera del espacio por la API
+
+Pasos 6 y 7 del prompt de la etapa 3 (`internal/platform/catalog.go` e `internal/ledger`).
+
+- **El catálogo vive en el servicio de plataforma**, no en un paquete aparte: usa el alcance de plataforma, el
+  autor (`platform.Actor`) y los errores de validación de ese paquete. El panel lo cambia en
+  `/api/v1/admin/catalog…` y la aplicación lo lee en `GET /api/v1/catalog`, que trae también lo inactivo marcado
+  (una cuenta que ya usa un banco o una moneda desactivados tiene que poder mostrarlos; los formularios solo
+  ofrecen lo activo). Bancos y monedas no se borran: se desactivan. El código de una moneda no cambia. Sus
+  cambios van a la bitácora de plataforma en la categoría nueva «catalog»; la moneda no tiene identificador
+  UUID, así que su código va en el después del registro.
+- **Paquete `internal/ledger` para lo financiero**, que entra a cada espacio por `spaces.InSpace` (no exporta
+  nada nuevo de `internal/spaces`). La configuración (cuentas, plásticos, categorías) exige
+  `ActionConfigure`; las consultas, `ActionView`.
+- **Edición completa (`PUT`) en cuentas, plásticos y categorías**: tienen varios campos que se pueden vaciar
+  (banco, últimos dígitos, persona dueña, ícono, madre), y con `PATCH` no se distingue «vaciar» de «no tocar».
+  El formulario manda todo; la bitácora guarda solo lo que cambió.
+- **Plásticos con rutas propias** bajo su tarjeta; el alta de la tarjeta acepta además sus plásticos iniciales.
+  Titular o adicional no cambia después; con el titular archivado se puede dar de alta otro.
+- **Lo que ya se usa se conserva**: un banco o una moneda desactivados, o una persona o categoría madre
+  archivadas, se aceptan si la cuenta o categoría ya los tenía; para lo nuevo se rechazan.
+- **Categorías**: una madre con subcategorías en uso no se archiva (primero se archivan o se mueven las hijas) y
+  una hija no se restaura con la madre archivada. Una categoría con subcategorías no baja de nivel. Las de
+  sistema se pueden renombrar, pero no se archivan ni bajan de nivel. Una nueva va al final de sus hermanas
+  (las de sistema siguen al final, desde 900).
+- **Colores e íconos son claves**: la paleta es la de las personas (D-017) y los íconos de categoría son una
+  lista fija (`ledger.CategoryIcons`) que la interfaz traduce a su dibujo.
+- **Fecha del saldo inicial**: no futura ni anterior a 1990; vacía usa hoy en la zona del espacio.
+
+### D-039 — Movimientos: captura, edición, historia y tipos de cambio
+
+Pasos 8 y 10 del prompt de la etapa 3 (`internal/ledger/transactions.go` y `exchange_rates.go`).
+
+- **La historia de un movimiento la ven todos los miembros.** La bitácora de un espacio la lee solo su Titular
+  (0004); para el detalle con historial, la migración 0006 agrega la política `audit_log_ledger_history_read`,
+  que deja leer a cualquier miembro los registros de movimientos y transferencias de su espacio. La historia
+  no muestra la dirección IP.
+- **Valores por omisión en el alta**: la persona es la del plástico o la de quien captura (en gastos y
+  devoluciones); un gasto o una devolución sin categoría queda en «Sin categoría» (también al editar), y un
+  ingreso puede quedar sin categoría o tomar la de su fuente. Lo capturado a mano queda confirmado.
+- **Fechas**: un movimiento no puede ser anterior a la fecha del saldo inicial de su cuenta (el saldo se cuenta
+  desde ahí) ni estar más de 366 días adelante; por eso la fecha del saldo inicial no puede moverse después del
+  primer movimiento vivo. La cuenta Efectivo nace con la fecha de hoy: para capturar algo anterior se cambia esa
+  fecha.
+- **Otra moneda**: el tipo de cambio guardado es importe en la cuenta ÷ importe original, con seis decimales,
+  y se rechaza si no cabe en la columna (menos de 0.000001 o más de 99,999,999).
+- **Edición completa (`PUT`)** como en cuentas y categorías (D-038). Las patas de una transferencia se editan
+  desde la transferencia y un ajuste de saldo no se edita (se borra y se verifica de nuevo). Borrar es lógico
+  (`DELETE` pone `deleted_at`) y se puede restaurar; borrar o restaurar una pata mueve las dos.
+- **El Editor solo toca lo suyo**: se lee el movimiento, se compara `created_by` con quien llama y solo entonces
+  se bloquea la fila (la base no deja bloquear lo que el usuario no puede cambiar). La lista marca `can_edit`.
+- **Lista**: de lo más reciente a lo más antiguo y, en el mismo día, lo último capturado primero; paginación por
+  cursor (fecha, alta, id). La búsqueda mira la descripción y las notas, el comercio normalizado (así
+  «gasolinera» encuentra «GASOLINERA») y, si el texto es un importe («$245.50»), el importe. Filtrar por una
+  categoría incluye sus subcategorías; el tipo «transfer» incluye los pagos de tarjeta.
+- **Tipos de cambio manuales**: uno por moneda y día (registrar otro el mismo día lo reemplaza), nunca de la
+  moneda base ni con fecha futura. Los registra el Titular y los ve cualquier miembro.
+
+### D-040 — Transferencias: la clase sale de las cuentas
+
+Paso 9 del prompt de la etapa 3 (`internal/ledger/transfers.go`).
+
+- **La clase no se elige**: hacia una tarjeta de crédito es pago de tarjeta (patas `card_payment`); hacia una
+  cuenta de efectivo desde otra que no lo es, retiro de efectivo; lo demás, transferencia (patas `transfer`).
+  `transfers.kind` no se concede para cambiar, así que editar una transferencia no puede cambiar su clase: si
+  las cuentas nuevas darían otra, se pide borrarla y capturarla de nuevo.
+- **Entre monedas distintas** se captura lo que salió y lo que entró; cada pata guarda el importe de la otra como
+  su importe original, con el tipo de cambio que resulta.
+- Las dos patas comparten fecha, descripción y notas; no llevan categoría, persona ni marca de negocio. Se editan,
+  borran y restauran juntas (por la transferencia o desde cualquiera de sus patas), y el Editor solo las suyas.
+- La comisión del cajero es un gasto aparte en «Intereses y comisiones» (sección 9.4); el abono a tarjeta sin
+  cuenta de origen llega con los periodos de tarjeta (etapa 5).
+
+### D-041 — Reglas de categorización y «¿aplicar a futuros?»
+
+Paso 12 del prompt de la etapa 3 (`internal/ledger/rules.go`).
+
+- **Cómo comparan**: «contiene» y «empieza con» comparan el texto de la regla normalizado como `merchant_key`
+  contra el comercio normalizado del movimiento, por palabras completas («OXXO» no coincide con «OXXOGAS»); la
+  expresión regular se compara con la descripción original sin distinguir mayúsculas (RE2 de Go, sin riesgo de
+  expresiones que tarden de más). Un texto que solo trae folios o números se rechaza: no queda nada que comparar.
+- **Cuándo aplican**: solo en el alta y solo si no se eligió categoría ni fuente de ingreso (la fuente elegida
+  trae su categoría y su marca de negocio, y le gana a la regla; ver D-042). Gana la primera regla por prioridad cuya
+  categoría está en uso y es del tipo del movimiento (gasto o devolución → categoría de gasto; ingreso → de
+  ingreso). La regla propone también persona y negocio, pero lo elegido y la persona del plástico ganan. Si
+  ninguna regla coincide, las palabras clave de intereses y comisiones (lista fija en el código) proponen la
+  categoría de sistema y, al final, en un gasto o devolución, «Sin categoría». La regla que
+  aplicó queda en la bitácora del alta (`rule_id`) y suma a su contador con `konto_count_rule_hit`.
+- **Orden**: prioridad de menor a mayor; las nuevas van al final (máxima + 10). Subir o bajar una regla renumera
+  la lista de 10 en 10 para que un empate no deje el cambio sin efecto.
+- **Prueba de una regla**: revisa los 500 movimientos más recientes (gasto, ingreso o devolución, no borrados) y
+  devuelve hasta 50 coincidencias. Es parte de la configuración: solo el Titular.
+- **«¿aplicar a futuros?»**: no es un campo de la edición del movimiento sino una acción aparte
+  (`POST /rules/learn` con el movimiento) que la pantalla ofrece al Titular cuando cambia la categoría de un
+  movimiento con comercio reconocible. Crea una regla `learned` «contiene» con el `merchant_key`, antes que todas
+  las demás (son correcciones puntuales); si ya hay una aprendida para ese comercio, solo le cambia la categoría.
+- Borrar una regla es físico (la tabla no tiene archivo) y no cambia los movimientos que ya categorizó.
+
+### D-042 — Fuentes de ingreso y esperado contra recibido
+
+Paso 13 del prompt de la etapa 3 (`internal/ledger/income.go`, `money.go`).
+
+- **Día esperado según la frecuencia**: semanal, día de la semana (1 = lunes … 7 = domingo); quincenal, día del
+  primer pago del mes (1 a 15); mensual, día del mes (1 a 31); irregular, sin día. La columna es la misma
+  (`expected_day`, 1 a 31) y solo informa: lo esperado del mes no depende del día salvo en las semanales.
+- **Esperado del mes**: mensual, un pago; quincenal, dos; semanal, uno por cada vez que su día de la semana cae en
+  el mes (sin día, la parte proporcional: importe × días del mes ÷ 7). Las irregulares, las que no tienen importe
+  y las archivadas no tienen esperado. El importe esperado se entiende en la moneda base del espacio.
+- **Recibido del mes**: ingresos no borrados con fecha en el mes, por fuente; los que no tienen fuente se suman
+  aparte. Una fuente archivada sigue en la vista si recibió algo ese mes.
+- **Moneda base** (sección 8.3, para esta vista y los reportes que siguen): el importe de la cuenta si está en la
+  moneda base; el importe original si la operación fue en la moneda base; si no, el de la cuenta por el tipo de
+  cambio manual más reciente hasta la fecha del movimiento (o, si no hay ninguno antes, el primero después). Sin
+  ningún tipo de cambio, el movimiento queda fuera de la suma y la vista dice cuántos quedaron sin convertir.
+- **Captura de un ingreso con fuente** (sección 8.2): si no llega cuenta, se usa la de la fuente (si ella y la
+  cuenta están en uso); la categoría y la marca de negocio salen de la fuente y le ganan a las reglas. Una fuente
+  no admite una tarjeta de crédito como cuenta ni una categoría de gasto.
+- Las fuentes se archivan, no se borran (como cuentas y categorías); restaurar choca si el nombre ya está en uso.
+
+### D-043 — Saldos, verificación de saldo, tablero provisional y captura rápida
+
+Pasos 14 a 16 del prompt de la etapa 3 (`internal/ledger/balances.go`, `dashboard.go`, `quick.go`).
+
+- **Saldo calculado** al final de un día: saldo inicial + entradas − salidas no borradas desde `opening_date`; en
+  tarjeta, los cargos suman a la deuda y los pagos y devoluciones la restan. Las cuentas que devuelve la API
+  traen el saldo a hoy (`balance_cents`): los movimientos con fecha futura no cuentan todavía. Se calcula al
+  pedirlo (con el índice por cuenta y fecha); no se guarda.
+- **Verificación**: `GET /accounts/{id}/balance?date=` da el saldo de un día para mostrar la diferencia antes de
+  registrar nada; `POST /accounts/{id}/balance-checks` guarda el registro (saldo real, calculado y diferencia) y,
+  con `adjust`, crea el ajuste. La fecha va del inicio de la cuenta a hoy y la cuenta debe estar en uso. La hacen
+  Titular y Editor (los que capturan), como permite la migración 0006.
+- **Ajuste**: tipo y origen `adjustment`, categoría de sistema «Sin registrar», sin persona, en la fecha de la
+  verificación, por el valor absoluto de la diferencia. En una cuenta, una diferencia positiva entra y una
+  negativa sale; en una tarjeta (saldo = deuda), al revés. No se edita; se borra como cualquier movimiento, y la
+  verificación queda como registro.
+- **Tablero provisional** (mes en la moneda base, con la regla de D-042): ingresos; gastos menos devoluciones;
+  diferencia; gasto neto por categoría principal (las subcategorías suman en su madre), de mayor a menor. Las
+  transferencias y los pagos de tarjeta no cuentan (sección 8.1). Los ajustes van aparte (`unrecorded_cents`):
+  son la fuga de la sección 12.4, no un gasto. Incluye los movimientos del mes con fecha futura.
+- **Captura rápida**: `GET /categories/quick` da 8 categorías de gasto en uso y que no son de sistema: las que más
+  usó quien llama en los últimos 180 días (en empate, la de uso más reciente), luego las más usadas del espacio y
+  al final las del orden de la configuración. Una categoría con subcategorías en uso entra solo si ya se usó.
+
+### D-044 — Pantallas de finanzas: listas, filtros y formularios
+
+Parte C del prompt de la etapa 3 (`web/src/pages/accounts`, `movements`, `space`, `admin/CatalogPage.tsx`).
+
+- **Lista responsiva**: `DataList` decide por el ancho (`useNarrowScreen`, menos de 640 px) entre tabla y
+  tarjetas. Cada columna dice con `card` dónde va en la tarjeta; los movimientos dibujan la suya
+  (`MovementCard`) y la tarjeta entera es el enlace al detalle, sin botones dentro.
+- **Filtros de movimientos en la dirección** (`?account_id=…&status=…`): «Ver movimientos» del detalle de una
+  cuenta llega ya filtrado, y Atrás o un enlace copiado conservan lo filtrado. En escritorio los campos están en
+  línea y cada cambio vuelve a pedir la lista; en el celular van en un panel que junta los cambios y los aplica
+  al confirmar, y encima de la lista queda el resumen de filtros activos, cada uno quitable. El filtro de origen
+  solo ofrece los que existen en esta etapa (captura, captura rápida y verificación de saldo).
+- **Pantallas de finanzas con espacio abierto**: la guardia `SpaceRequired` muestra el aviso de «sin espacios»
+  en lugar de la pantalla; cambiar de espacio la reinicia (sin filtros ni diálogos del anterior).
+- **Captura completa**: arranca en el efectivo (o en la cuenta del filtro) con la fecha de hoy del espacio. En
+  el alta, la categoría, la persona y la marca de negocio pueden quedar en «Automática» para que propongan las
+  reglas, la fuente o el plástico (D-041, D-042); elegir una fuente llena su cuenta y su categoría a la vista.
+  La edición manda todos los datos (D-038). La moneda de la operación se elige aparte; si es otra, se escriben
+  los dos importes y se muestra el tipo de cambio que resulta.
+- **«¿Aplicar a futuros?»** se ofrece al Titular al corregir la categoría de cualquier movimiento con comercio
+  reconocido, no solo de los importados (la importación llega en la etapa 6), y nunca hacia una categoría de
+  sistema.
+- **Transferencias**: una sola captura con «Sale de» y «Entra a»; la clase (transferencia, pago de tarjeta o
+  retiro) se anuncia según las cuentas, igual que la decide el servidor (D-040). Desde el detalle de una pata se
+  edita la transferencia completa.
+- **Configuración del espacio**: categorías, reglas y tipos de cambio son pestañas de `/espacio`. El ícono de una
+  categoría no se edita en esta etapa (no hay juego de íconos); la edición conserva el que tenga. Las reglas se
+  ordenan con «Subir» y «Bajar» y se prueban desde su diálogo antes de guardarlas.
+- **Tarjetas** usa la misma pantalla que las cuentas, filtrada, con la deuda en lugar del saldo; los periodos y los
+  MSI llegan en la etapa 5.
+- **Captura rápida** (`/capturar`): arriba «Gasto | Ingreso»; el gasto pide importe, una de las 8 categorías como
+  botón (tocarla otra vez la quita), la cuenta (el efectivo) y la descripción opcional; el ingreso, importe,
+  fuente (la primera en uso), cuenta (la de la fuente) y fecha. Tras guardar se limpia y muestra un enlace al
+  movimiento. `/capturar?modo=ingreso` abre el ingreso. Ya no queda ninguna pantalla «Próximamente»: se retiró.
+  En el celular el botón de guardar se queda pegado sobre la barra de abajo, al alcance del pulgar.
+- **Ingresos** (`/ingresos`): mes con flechas (hasta 12 meses adelante, para ver lo esperado), indicadores de
+  esperado, recibido y sin fuente, y una fila por fuente con su estado en texto (completo, parcial, pendiente).
+  Las fuentes archivadas se restauran desde su propia tarjeta.
+- **Tablero provisional** en el inicio: fila de indicadores y gasto por categoría como barras horizontales de un
+  solo tono, de mayor a menor, con nombre, importe y porcentaje escritos (se lee sin las barras) y el detalle en
+  el `title`. El tono es `--color-chart-bar` (#2f6fc4 claro, #5b9cf0 oscuro), validado contra la superficie de
+  cada modo; en alto contraste la barra usa el color del texto. No se avanza más allá del mes en curso. Una
+  categoría que no llega al 1 % se marca «<1%».
+- **Revisión en Chrome** (390 × 844 y 1280 × 900, claro y oscuro): los datos de un movimiento o una cuenta usan
+  la clase `.facts` (pares envueltos, dos columnas en el celular), distinta de `.details` de la etapa 2; las
+  tarjetas dejan menos margen interior en el celular; la pestaña elegida se centra cuando las pestañas se
+  desplazan de lado; el detalle de una transferencia omite categoría, persona, negocio y comercio, y la
+  bitácora nombra en español sus campos («Sale de», «Entra a», «Clase»). El tipo de cambio se muestra sin ceros
+  de sobra (17.25).
+
+### D-045 — Revisión independiente de la etapa 3
+
+Paso 19 del prompt. Dos agentes de solo lectura revisaron por separado:
+
+- el servidor: migraciones `0005` y `0006`, `internal/ledger`, y los manejadores y rutas de finanzas;
+- las pantallas de finanzas.
+
+Cada hallazgo se comprobó aquí, contra el código, antes de tocar nada.
+
+Servidor:
+
+- **Restaurar un movimiento no revisaba el inicio de su cuenta.** Mientras estaba borrado, el Titular podía
+  mover la fecha de inicio después de él, porque `checkFirstMovement` solo mira los movimientos vivos. Al
+  restaurarlo, el movimiento no contaba en el saldo pero sí en el tablero. En una transferencia, solo descuadraba
+  una pata. Corregido: restaurar responde 409 con la cuenta y su fecha de inicio, también si es una pata de
+  transferencia. Prueba: `TestRestoreRespectsTheOpeningDate`.
+- **Dos verificaciones de saldo simultáneas creaban dos ajustes.** Pasa con un doble clic o un reintento.
+  Corregido: un candado consultivo por cuenta (clase 8723) que dura hasta el final de la transacción. La segunda
+  verificación calcula el saldo con el ajuste de la primera. Es un candado consultivo porque la seguridad por
+  fila no deja que el Editor bloquee la fila de la cuenta. `TestConcurrentBalanceChecksAdjustOnce` comprueba el
+  resultado, pero no reproduce la carrera de forma fiable: sin el candado también pasó en 5 corridas.
+- **Aceptado: capturar mientras el Titular mueve el inicio de la cuenta.**
+  - Si las dos cosas ocurren en el mismo instante, un movimiento puede quedar antes del inicio nuevo.
+  - No se pierde nada: el movimiento se ve, y al editarlo se pide corregir la fecha.
+  - Cerrarlo exige bloquear la cuenta en cada captura, y el Editor no puede bloquearla.
+  - Se revisa con los periodos de tarjeta (etapa 5).
+
+Pantallas:
+
+- **Cambiar de espacio conservaba los filtros de la dirección.** Los filtros de cuenta, categoría o persona son
+  del espacio anterior, y la lista quedaba vacía sin forma de limpiarla. Corregido: el selector quita la búsqueda
+  de la dirección, y desde un detalle lleva a su lista.
+- **«245,50» se guardaba como $24,550.00.** Corregido: `parseAmount` trata la coma como separador de miles si
+  separa grupos de tres cifras, y como decimal si va sola con uno o dos decimales. Cualquier otra coma se
+  rechaza.
+- **Una fuente de ingreso con su cuenta archivada** dejaba en el formulario una cuenta que no se podía guardar.
+  Corregido: solo se pone la cuenta de la fuente si sigue en uso.
+- **Si fallaba la carga de cuentas, categorías y personas, no había aviso**, y los botones no hacían nada.
+  Corregido: se muestra el error con «Reintentar» en movimientos, el detalle, la cuenta e ingresos.
+- **«← Movimientos» perdía los filtros.** Corregido: el enlace de la lista al detalle lleva la búsqueda.
+- **Un día esperado mal escrito («1o») se mandaba vacío.** Corregido: ahora marca el error en el campo.
+- **La historia escribía el importe original con «$» aunque fuera en dólares.** Corregido: el importe original
+  se escribe en su moneda («US$»).
+- **En una tarjeta, una diferencia en contra salía en verde.** En una tarjeta, una diferencia positiva es deuda
+  sin registrar. Corregido: se pinta en rojo (`Money inverted`).
+
+Lo que ambos revisores dieron por correcto:
+
+- Las cuentas cuadran: el saldo de débito, efectivo y tarjeta; el tablero sin transferencias, con las
+  devoluciones restando de su categoría; y el tipo de cambio más cercano anterior.
+- Las dos patas de una transferencia se cambian, se borran y se restauran juntas.
+- Los permisos se cumplen: el Editor solo cambia lo suyo y el Lector no escribe nada. La configuración es del
+  Titular, tanto en el servidor como en las políticas de la base.
+- Cada consulta se limita a su espacio, y no hay SQL armado con texto.
+- La edición conserva persona, negocio, plástico, moneda y fuente.

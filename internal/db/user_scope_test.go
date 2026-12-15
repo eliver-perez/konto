@@ -861,12 +861,25 @@ func TestOwnerRestoreRespectsLimit(t *testing.T) {
 }
 
 // TestOwnerSetsRequireTwoFactor comprueba que el titular activa y desactiva la exigencia de
-// dos pasos de su cliente, y solo del suyo.
+// dos pasos de su cliente, y solo del suyo; y que para activarla necesita tener los suyos
+// (D-036).
 func TestOwnerSetsRequireTwoFactor(t *testing.T) {
 	database := testdb.New(t)
 	data := seed(t, database)
 
 	const set = `SELECT konto_owner_set_require_2fa($1)`
+	var previous bool
+	if err := call(database, data.clientA, data.ownerA, &previous, set, true); sqlState(err) != "KT005" {
+		t.Fatalf("sin sus dos pasos, la titular no debía poder exigirlos (KT005): %v", err)
+	}
+	if ownerValue[bool](t, database, `SELECT require_2fa FROM clients WHERE id = $1`, data.clientA) {
+		t.Fatal("el rechazo no debía cambiar el cliente")
+	}
+	if err := call(database, data.clientA, data.ownerA, &previous, set, false); err != nil {
+		t.Errorf("quitar la exigencia no pide nada: %v", err)
+	}
+	ownerExec(t, database, `UPDATE users SET totp_secret_enc = '\x00', totp_enabled = true WHERE id = $1`, data.ownerA)
+
 	steps := []struct {
 		value    bool
 		previous bool

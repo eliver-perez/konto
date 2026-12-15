@@ -14,7 +14,7 @@ import (
 
 // auditCategories son los grupos de acciones por los que se puede filtrar la bitácora de
 // plataforma: el prefijo de la acción (auth.login, client.created, etcétera).
-var auditCategories = []string{"", "auth", "client", "user", "superadmin"}
+var auditCategories = []string{"", "auth", "client", "user", "superadmin", "catalog"}
 
 // handleListClients devuelve una página de clientes. Parámetros: q (búsqueda), status,
 // cursor y limit.

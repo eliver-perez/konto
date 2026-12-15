@@ -85,6 +85,17 @@ func (server *Server) handleClientUserAction(action clientUserAction) sessionHan
 	}
 }
 
+// handleCancelClientInvitation cancela la invitación pendiente de un usuario del cliente. La
+// cuenta invitada deja de existir, así que responde sin contenido.
+func (server *Server) handleCancelClientInvitation(w http.ResponseWriter, r *http.Request, session sessionState) {
+	err := server.platform.CancelClientInvitation(r.Context(), server.caller(r, session), r.PathValue("user_id"))
+	if err != nil {
+		server.writeServiceError(w, r, err, passwordField{})
+		return
+	}
+	writeNoContent(w)
+}
+
 // handleClientSpaces devuelve todos los espacios del cliente, archivados incluidos, con
 // cuántos miembros tiene cada uno.
 func (server *Server) handleClientSpaces(w http.ResponseWriter, r *http.Request, session sessionState) {

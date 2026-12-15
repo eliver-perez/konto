@@ -3,15 +3,16 @@ import { Card } from "../components/Card";
 import { ErrorState } from "../components/ErrorState";
 import { NoSpace } from "../components/NoSpace";
 import { PageHeader } from "../components/PageHeader";
+import { MonthDashboard } from "./home/MonthDashboard";
 import { spaceRoleLabel } from "../lib/labels";
 import { settingsSections } from "../navigation";
 import { useSession } from "../session/SessionContext";
 import { useSpaces } from "../spaces/SpaceContext";
 
 /**
- * Inicio. En esta etapa todavía no hay cuentas ni movimientos: la pantalla da la bienvenida,
- * dice en qué espacio está el usuario y con qué rol, y le deja a la mano la configuración
- * que le toca. El tablero llega con las etapas financieras.
+ * Inicio: da la bienvenida, dice en qué espacio está el usuario y con qué rol, muestra el
+ * tablero provisional del mes (ingresos, gastos y gasto por categoría) y deja a la mano la
+ * configuración que le toca. El tablero completo y las fugas llegan en la etapa 8.
  */
 export function HomePage() {
   const { session } = useSession();
@@ -40,14 +41,12 @@ export function HomePage() {
           />
         )}
         {current === null && error === null && !loading && session.client !== null && <NoSpace />}
-        <p>
-          Aquí verás tu tablero con cuentas, tarjetas y fugas de dinero cuando esas secciones estén
-          disponibles.
-        </p>
-        <p className="muted">
-          Por ahora puedes cuidar tu acceso: cambia tu contraseña, activa la verificación en dos
-          pasos y revisa tus sesiones abiertas.
-        </p>
+        {current === null && (
+          <p className="muted">
+            Mientras tanto puedes cuidar tu acceso: cambia tu contraseña, activa la verificación en
+            dos pasos y revisa tus sesiones abiertas.
+          </p>
+        )}
         <div className="cluster">
           <ButtonLink to="/cuenta">Ir a Mi cuenta</ButtonLink>
           {user?.is_superadmin && (
@@ -60,6 +59,12 @@ export function HomePage() {
           )}
         </div>
       </Card>
+      {current !== null && (
+        <MonthDashboard
+          key={current.id}
+          space={current}
+        />
+      )}
       {settings.length > 0 && (
         <Card title="Configuración">
           <p className="muted">

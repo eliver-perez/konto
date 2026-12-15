@@ -392,26 +392,6 @@
   gap: var(--space-4);
 }
 
-/* Pantalla de una sección que todavía no existe. */
-.coming-soon {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-7) var(--space-4);
-  text-align: center;
-}
-
-.coming-soon__icon {
-  display: grid;
-  place-items: center;
-  width: 4rem;
-  height: 4rem;
-  border-radius: 50%;
-  color: var(--color-link);
-  background: var(--color-surface-alt);
-}
-
 /* Mensaje centrado que llena una pantalla: página no encontrada. */
 .message-page {
   display: flex;

@@ -7,7 +7,8 @@ import { ErrorState } from "../../components/ErrorState";
 import { FormError } from "../../components/FormError";
 import { Loading } from "../../components/Loading";
 import { Notice } from "../../components/Notice";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { useLoad } from "../../hooks/useLoad";
 import { useSubmit } from "../../hooks/useSubmit";
 import { formatDateTime, formatInstantDay } from "../../lib/dates";
@@ -66,6 +67,7 @@ export function TrustedDevicesSection() {
     },
     {
       key: "actions",
+      card: "actions",
       header: "Acciones",
       align: "right",
       render: (device) => (
@@ -94,7 +96,7 @@ export function TrustedDevicesSection() {
         />
       )}
       {items !== null && (
-        <Table
+        <DataList
           caption="Dispositivos recordados"
           columns={columns}
           rows={items}

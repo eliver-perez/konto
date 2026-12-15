@@ -1,4 +1,5 @@
-import { NavLink } from "react-router";
+import { useEffect, useRef } from "react";
+import { NavLink, useLocation } from "react-router";
 
 import { classNames } from "../lib/classNames";
 
@@ -21,10 +22,27 @@ interface TabsProps {
 /**
  * Pestañas de una sección que tiene varias pantallas (el panel, la configuración del
  * espacio). Cada pestaña es un enlace: la pantalla elegida tiene su propia dirección.
+ * En el celular las pestañas se desplazan de lado; al cambiar de pantalla se centra la
+ * elegida para que no quede cortada en la orilla.
  */
 export function Tabs({ label, tabs }: TabsProps) {
+  const navRef = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>(".tabs__link--active");
+    if (!nav || !active) {
+      return;
+    }
+    const navBox = nav.getBoundingClientRect();
+    const activeBox = active.getBoundingClientRect();
+    nav.scrollLeft += activeBox.left - navBox.left - (navBox.width - activeBox.width) / 2;
+  }, [pathname]);
+
   return (
     <nav
+      ref={navRef}
       className="tabs"
       aria-label={label}
     >

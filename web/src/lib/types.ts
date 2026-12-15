@@ -187,7 +187,7 @@ export type UserAction =
   "disable" | "enable" | "revoke-sessions" | "reset-2fa" | "resend-invitation" | "unlock";
 
 /** Grupo de acciones de la bitácora de plataforma. */
-export type AuditCategory = "" | "auth" | "client" | "user" | "superadmin";
+export type AuditCategory = "" | "auth" | "client" | "user" | "superadmin" | "catalog";
 
 /** Filtros de la bitácora. from y to son instantes RFC 3339: desde from hasta antes de to. */
 export interface AuditFilter {
@@ -253,7 +253,7 @@ export interface OwnClient {
 }
 
 /** Operaciones del titular sobre un usuario de su cliente. Es el último tramo de la ruta. */
-export type ClientUserAction = "resend-invitation" | "revoke" | "restore";
+export type ClientUserAction = "resend-invitation" | "cancel-invitation" | "revoke" | "restore";
 
 // --- Espacios ----------------------------------------------------------------------------
 

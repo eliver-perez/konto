@@ -284,12 +284,13 @@ describe("guardias", () => {
     expect(await screen.findByText("No hay clientes que coincidan con la búsqueda.")).toBeTruthy();
   });
 
-  it("las secciones financieras muestran «Próximamente»", async () => {
+  it("las pantallas de finanzas piden un espacio abierto", async () => {
     fakeApi({ "GET /auth/session": { body: sessionOf() } });
     renderApp("/movimientos");
 
-    expect(await screen.findByRole("heading", { name: "Movimientos" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Próximamente" })).toBeTruthy();
+    // Sin espacios no hay lista que mostrar: se explica qué hacer.
+    expect(await screen.findByText(/no tiene espacios|no tienes acceso/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Movimientos" })).toBeNull();
   });
 
   it("al cambiar de pantalla la página regresa al inicio", async () => {
@@ -300,7 +301,7 @@ describe("guardias", () => {
 
     fireEvent.click(screen.getAllByRole("link", { name: "Movimientos" })[0] as HTMLElement);
 
-    expect(await screen.findByRole("heading", { name: "Movimientos" })).toBeTruthy();
+    expect(await screen.findByText(/no tiene espacios|no tienes acceso/)).toBeTruthy();
     expect(scrollTo).toHaveBeenCalledWith(0, 0);
     scrollTo.mockRestore();
   });

@@ -35,7 +35,13 @@ func (recipient Recipient) greeting() string {
 // formatTime escribe una fecha con hora en la zona del destinatario: «14 dic 2026, 14:05
 // (hora de America/Monterrey)».
 func (recipient Recipient) formatTime(at time.Time) string {
-	zone := recipient.Timezone
+	return FormatLocalTime(at, recipient.Timezone)
+}
+
+// FormatLocalTime escribe una fecha con hora en una zona horaria, igual que en los correos:
+// «14 dic 2026, 14:05 (hora de America/Monterrey)». Una zona vacía o desconocida usa la de
+// omisión. Lo usan también los mensajes de la aplicación que dicen una hora al usuario.
+func FormatLocalTime(at time.Time, zone string) string {
 	location, err := time.LoadLocation(zone)
 	if err != nil || zone == "" {
 		zone = defaultTimezone

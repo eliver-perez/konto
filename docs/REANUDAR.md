@@ -2,46 +2,79 @@
 
 ## 1. Etapa vigente
 
-**Etapa terminada**: Etapa 2 — Espacios, roles, usuarios del cliente, personas y bitácora (versión 0.2.0).
-Prompt: `docs/etapas/ETAPA_02_espacios_y_roles_v2.md`. El reporte final está en `AVANCE.md` (etapa 2).
+**Etapa 3 — Catálogos, cuentas, tarjetas, categorías, movimientos e ingresos** (versión 0.3.0).
+**Etapa terminada** el 15 de diciembre de 2026; falta que el propietario haga el commit y la etiqueta `v0.3.0`.
+Siguiente: **Etapa 4 — Despliegue de pruebas en el VPS, respaldos y PWA**,
+`docs/etapas/ETAPA_04_despliegue_pruebas.md`.
+Prompt: `docs/etapas/ETAPA_03_cuentas_y_movimientos_v2.md` (sustituye al de la v1, que el propietario borró).
+La etapa 2 está en el commit `bb363f8` con la etiqueta `v0.2.0`: las migraciones 0001 a 0004 ya no se editan.
 
-Siguiente etapa: **Etapa 3 — Cuentas y movimientos**, con `docs/etapas/ETAPA_03_cuentas_y_movimientos.md`.
-Antes de empezarla, el propietario revisa y sube la etapa 2 (commit y etiqueta `v0.2.0`, sección 4 de la etapa
-2 en `AVANCE.md`).
+## 2. Plan de la etapa 3
 
-## 2. Plan de la etapa 2
+Entre paréntesis, el número de paso del prompt.
 
-- [x] A. (5) Alcance de usuario: migración `0002`, funciones del titular en la base (D-029).
-- [x] B. (11) Cola de correo cifrada: migración `0003`, `notify.Queue` y worker (D-030).
-- [x] C. (1) Migración `0004`: espacios, miembros, personas, `konto_space_role` y políticas (D-031).
-- [x] D. (2) `internal/spaces`: tabla de permisos 6.2 y función única `InSpace`.
-- [x] E. (3) `httpapi`: tabla única de rutas y una sola guardia con la revisión de dos pasos (D-032).
-- [x] F. (4, 6) Titular del cliente: exigir dos pasos, invitar con límite, reenviar, revocar y restaurar.
-- [x] G. (6, 7, 8) Espacios, miembros, personas y último espacio usado.
-- [x] H. (9) Bitácora del espacio con antes y después y filtros.
-- [x] I. Frontend: selector, configuración del cliente y del espacio, bitácora, cambiar de app (D-033).
-- [x] J. (12) Prueba de punta a punta `TestSpacesAcceptance` (D-034).
-- [x] K. (13) Comprobaciones, revisión independiente (D-035), `DECISIONS.md`, `AVANCE.md`, versión y reporte.
+Parte A — ajustes a la etapa 2 (migración `0005_ajustes_del_titular.sql`, D-036):
+- [x] A. (1) Exigir dos pasos solo con los dos pasos activos: función de la base, servicio, pantalla, pruebas.
+- [x] B. (2) "N de M usuarios" y botón "Invitar usuario" desactivado en el límite.
+- [x] C. (3) Cancelar invitación pendiente (libera lugar y correo) y tope de 10 envíos al día por cliente en su
+      zona horaria, con bitácora y pruebas de integración.
+
+Parte B — cuentas y movimientos (backend; migración `0006`):
+- [x] D. (4) Migración: catálogos, cuentas, plásticos, categorías, movimientos, transferencias, reglas, tipos de
+      cambio, fuentes de ingreso y verificaciones de saldo; índices, seguridad por fila, permisos por columna.
+      Medir el costo de `konto_space_role` por fila (nota de D-031). Pruebas de seguridad por fila.
+- [x] E. (5) Datos iniciales del espacio (categorías 7.10 y cuenta Efectivo), también para los espacios que ya existen.
+- [x] F. (11) `merchant_key` (sección 12.1) con pruebas: `internal/merchant`.
+- [x] G. (6) Catálogo de bancos y monedas en el panel: servicio y rutas `/api/v1/admin/catalog...` y
+      `GET /api/v1/catalog` (`internal/platform/catalog.go`). La pantalla del panel va en el paso O.
+- [x] H. (7) Cuentas y tarjetas con plásticos; categorías del espacio (alta, edición, archivo): `internal/ledger`,
+      rutas `/api/v1/spaces/{id}/accounts…` y `/categories…`, pruebas en `internal/httpapi/ledger_config_test.go`.
+- [x] I. (8, 10) Movimientos: captura, edición, borrado lógico, lista con filtros y búsqueda, detalle con
+      historial; monedas y tipos de cambio manuales; el Editor solo toca lo suyo (`transactions.go`,
+      `exchange_rates.go`, pruebas en `internal/httpapi/transactions_test.go`).
+- [x] J. (9) Transferencias, pagos de tarjeta y retiros de efectivo (dos patas que se crean y borran juntas):
+      `transfers.go`, pruebas en `internal/httpapi/transfers_test.go`.
+- [x] K. (12) Reglas de categorización, palabras clave de intereses y comisiones, "¿aplicar a futuros?":
+      `rules.go`, rutas `/rules…`, pruebas en `internal/httpapi/rules_test.go`.
+- [x] L. (13) Fuentes de ingreso; esperado contra recibido por mes: `income.go`, `money.go` (moneda base),
+      rutas `/income-sources…` y `/income?month=`, pruebas en `internal/httpapi/income_test.go`.
+- [x] M. (14, 15, 16) Saldos, verificación de saldo con ajuste "Sin registrar", tablero provisional y las 8
+      categorías de la captura rápida: `balances.go`, `dashboard.go`, `quick.go`; pruebas en
+      `internal/httpapi/balances_test.go` y `quick_test.go`. El backend de la etapa está completo.
+
+Parte C — frontend:
+- [x] N. (17) Componente de lista responsivo: `DataList` (tabla en escritorio, `CardList` bajo 640 px, con
+      `useNarrowScreen`); las 10 listas de la etapa 2 y del panel ya lo usan. Columnas con `card` (title, aside,
+      actions, hidden); `renderCard` y `cardLink` para tarjetas propias. Pruebas en `base.test.tsx`.
+- [x] O. Catálogo en el panel (`/admin/catalogo`); cuentas y tarjetas (`/cuentas`, `/tarjetas`, `/cuentas/:id`,
+      con verificación de saldo y plásticos; guardia `SpaceRequired`); categorías, reglas y tipos de cambio en
+      `/espacio/…`. Datos de prueba en `web/src/test/ledgerFixtures.ts`; pruebas `accounts.test.tsx`,
+      `ledgerSettings.test.tsx`, `catalog.test.tsx`.
+- [x] P. Movimientos (`web/src/pages/movements`): lista `/movimientos` con filtros en la dirección (panel y
+      resumen en el celular), detalle `/movimientos/:id` con historia, editar, borrar y restaurar,
+      «¿aplicar a futuros?», captura completa (`TransactionDialog`, lógica en `transactionForm.ts`) y
+      transferencias. Pruebas `movements.test.tsx` y `transactionForm.test.ts`.
+- [x] Q. (14) Captura rápida `/capturar` (`pages/capture`), ingresos `/ingresos` (`pages/income`) y tablero
+      provisional en el inicio (`pages/home/MonthDashboard.tsx`). Se retiró «Próximamente». `npm run build` pasa.
+- [x] R. Revisión en Chrome a 390 × 844 y 1280 × 900, claro y oscuro: sin desborde ni errores de consola.
+      Ajustes anotados al final de D-044 (`.facts`, tarjetas en el celular, pestañas, transferencias).
+
+Parte D — cierre:
+- [x] S. (18) `internal/e2e/ledger_acceptance_test.go` (`TestLedgerAcceptance`): ajustes de la parte A y
+      criterios de aceptación (saldos, tablero, dólares, ajuste «Sin registrar», Editor, borrar transferencia).
+- [x] T. (19) Pruebas del paso 19, comprobaciones, revisión independiente (D-045), versión 0.3.0, `AVANCE.md`
+      y reporte.
 
 ## 3. En curso
 
-Nada. La etapa 2 quedó terminada el 15 de diciembre de 2026: todo compila y todas las pruebas pasan (Go con
-la base y con `-race`, frontend con 241 pruebas, `scripts/e2e.sh` con sus dos pruebas). No se hizo commit: le
-toca al propietario.
+Nada. Etapa 3 terminada: todas las comprobaciones pasan (Go con la base, 23 archivos y 309 pruebas de Vitest,
+build, y las tres pruebas de `scripts/e2e.sh`). El reporte está en `AVANCE.md`.
 
 ## 4. Siguiente paso
 
-Primera sesión de la etapa 3: leer completo `docs/etapas/ETAPA_03_cuentas_y_movimientos.md` y reescribir este
-archivo con el plan de esa etapa. Para la etapa 3 conviene tener presente:
-
-- Las rutas nuevas solo se declaran con `app(...)` en `internal/httpapi/routes.go` y entran por
-  `spaces.InSpace` con su acción de la tabla 6.2 (`internal/spaces/roles.go`); la guardia ya hace la sesión,
-  el token CSRF y la revisión de dos pasos.
-- Las tablas de un espacio siguen el patrón de la migración `0004`: `client_id` y `space_id` con llaves
-  compuestas, permisos por columna, `set_row_actor` y políticas con `konto_space_role`. Toda función nueva fija
-  su `search_path` (lo exige `TestFunctionsFixTheirSearchPath`).
-- Medir el costo de `konto_space_role` por fila con movimientos (nota al final de D-031).
-- La migración siguiente es la `0005`. Las 0002 a 0004 quedan fijas en cuanto se publique `v0.2.0`.
+Etapa 4. Primera sesión: confirmar que el propietario hizo el commit y la etiqueta `v0.3.0`. Desde ahí, las
+migraciones 0005 y 0006 ya no se editan. Leer completo `docs/etapas/ETAPA_04_despliegue_pruebas.md` y rehacer
+este archivo para la etapa 4.
 
 ## 5. Comandos
 
@@ -60,17 +93,19 @@ temporales; `konto_dev` solo cambia con `konto migrate`.
 
 ## 6. Decisiones
 
-D-001 a D-028 (etapa 1). Etapa 2: D-029 (alcance de usuario), D-030 (cola de correo cifrada), D-031 (espacios,
-miembros y personas), D-032 (rutas, guardia y dos pasos), D-033 (frontend), D-034 (pruebas de punta a punta) y
-D-035 (revisión independiente y riesgos aceptados).
+D-001 a D-028 (etapa 1), D-029 a D-035 (etapa 2). Etapa 3: D-036 (ajustes del titular), D-037 (tablas de cuentas y movimientos), D-038 (catálogo y
+configuración financiera por la API), D-039 (movimientos),
+D-040 (transferencias), D-041 (reglas), D-042 (ingresos), D-043 (saldos, tablero y captura rápida), D-044 (pantallas
+de finanzas), D-045 (revisión independiente). La siguiente es D-046.
 
 ## 7. Problemas abiertos
 
-- `konto_dev` sigue solo con la migración 0001: el propietario aplica 0002 a 0004 con `bin/konto migrate`
-  después de revisarlas (su cola de correo no tiene pendientes).
-- Dudas para el propietario (detalle en la sección 5 de la etapa 2 en `AVANCE.md`): vista de la cola de correo
-  en el panel; exigir dos pasos también obliga al titular; solo el titular del cliente da el rol Titular;
-  espacio archivado; botón de invitar activo en el límite; a quien desactiva el panel su titular no lo
-  restaura; invitaciones sin tope.
+- `konto_dev` sigue solo con la migración 0001: el propietario aplica las siguientes con `bin/konto migrate`.
 - Para el VPS (etapa 4): `konto worker` y `konto admin reset-2fa` exigen `KONTO_DATA_KEY`; migrar con la cola
   de correo vacía (los pendientes quedan como fallidos).
+- Fuera de esta etapa (prompt): periodos de tarjeta, MSI, importación, CFDI, recurrentes, topes, vista de la
+  cola de correo y estado del sistema. El abono a tarjeta sin cuenta de origen (sección 9.2) va con los periodos.
+- Riesgo aceptado (D-045): capturar en el mismo instante en que el Titular mueve el inicio de una cuenta puede dejar
+  un movimiento anterior; se revisa con los periodos de tarjeta (etapa 5).
+- Dudas para el propietario (sección 5 de la etapa 3 en `AVANCE.md`): el Editor verifica saldos, «¿Aplicar a
+  futuros?» para cualquier movimiento y la fuente que propone la captura rápida de ingreso.

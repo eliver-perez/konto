@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { Link } from "react-router";
 
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
@@ -23,11 +24,13 @@ interface RequireTwoFactorCardProps {
  * cliente (sección 5.4). Con la exigencia activa, quien no la tenga no entra a ningún
  * espacio hasta activarla.
  *
- * La exigencia también alcanza al titular. Si la activa sin tener los dos pasos, lo
- * siguiente que ve es la pantalla para activarlos: por eso al terminar se vuelve a leer la
- * sesión.
+ * Solo la puede activar un titular que ya tiene los dos pasos (D-036): si no los tiene, el
+ * botón queda desactivado con la explicación y un enlace a Mi cuenta. El servidor aplica la
+ * misma regla. Al terminar se vuelve a leer la sesión, porque la exigencia cambia lo que la
+ * del titular dice de él (ya no puede desactivar sus dos pasos).
  */
 export function RequireTwoFactorCard({ client, onChanged }: RequireTwoFactorCardProps) {
+  const reasonId = useId();
   const { session, refresh } = useSession();
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -35,6 +38,8 @@ export function RequireTwoFactorCard({ client, onChanged }: RequireTwoFactorCard
 
   const required = client.require_2fa;
   const ownerHasIt = session.user?.two_factor_enabled === true;
+  // Quitarla siempre se puede; activarla, solo con los dos pasos propios.
+  const blocked = !required && !ownerHasIt;
   // Usuarios que hoy podrían entrar sin el segundo paso: a ellos les cambia algo.
   const without = client.users.filter(
     (user) => user.status !== "disabled" && !user.two_factor_enabled,
@@ -71,9 +76,16 @@ export function RequireTwoFactorCard({ client, onChanged }: RequireTwoFactorCard
           ? "Todos los usuarios de tu cliente deben entrar con su contraseña y un código de su teléfono. Quien no la tenga activa no puede abrir ningún espacio hasta activarla."
           : "Cada usuario decide si la activa. Si la exiges, nadie de tu cliente podrá abrir un espacio sin tenerla activa."}
       </p>
+      {blocked && (
+        <p id={reasonId}>
+          Para exigirla a tu equipo, primero actívala tú en <Link to="/cuenta">Mi cuenta</Link>.
+        </p>
+      )}
       <div>
         <Button
           variant={required ? "secondary" : "primary"}
+          disabled={blocked}
+          aria-describedby={blocked ? reasonId : undefined}
           onClick={() => {
             submit.clear();
             setConfirming(true);
@@ -107,12 +119,7 @@ export function RequireTwoFactorCard({ client, onChanged }: RequireTwoFactorCard
                   ? "Todos los usuarios de tu cliente ya la tienen activa: para ellos no cambia nada."
                   : `Usuarios que todavía no la tienen activa: ${without}. La próxima vez que usen Konto tendrán que activarla antes de abrir cualquier espacio.`}
               </p>
-              {!ownerHasIt && (
-                <p>
-                  <strong>También te obliga a ti.</strong> Al confirmar, lo siguiente que verás es
-                  la pantalla para activarla: ten tu teléfono a la mano.
-                </p>
-              )}
+              <p>Mientras la exijas, tampoco podrás desactivar la tuya.</p>
             </div>
           )}
         </ConfirmDialog>

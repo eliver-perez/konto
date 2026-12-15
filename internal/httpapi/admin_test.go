@@ -60,6 +60,11 @@ var adminRoutes = []struct {
 	{http.MethodPost, "/api/v1/admin/users/3f0c5e0e-0000-4000-8000-000000000001/resend-invitation"},
 	{http.MethodPost, "/api/v1/admin/users/3f0c5e0e-0000-4000-8000-000000000001/unlock"},
 	{http.MethodGet, "/api/v1/admin/audit"},
+	{http.MethodGet, "/api/v1/admin/catalog"},
+	{http.MethodPost, "/api/v1/admin/catalog/banks"},
+	{http.MethodPatch, "/api/v1/admin/catalog/banks/3f0c5e0e-0000-4000-8000-000000000001"},
+	{http.MethodPost, "/api/v1/admin/catalog/currencies"},
+	{http.MethodPatch, "/api/v1/admin/catalog/currencies/MXN"},
 }
 
 // TestAdminRequiresSuperadminWithTwoFactor comprueba que al panel solo entra un superadministrador

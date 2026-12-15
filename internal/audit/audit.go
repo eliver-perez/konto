@@ -54,6 +54,12 @@ const (
 	ActionUserUnlocked          = "user.unlocked"
 	ActionSuperadminCreated     = "superadmin.created"
 	ActionSuperadminLinkReissue = "superadmin.invitation_reissued"
+	// Catálogo global de bancos y monedas (sección 7.3). Las monedas no tienen identificador
+	// UUID: su código va en el después del registro.
+	ActionBankCreated     = "catalog.bank_created"
+	ActionBankUpdated     = "catalog.bank_updated"
+	ActionCurrencyCreated = "catalog.currency_created"
+	ActionCurrencyUpdated = "catalog.currency_updated"
 )
 
 // Acciones del titular de un cliente sobre el acceso de sus usuarios (sección 6.3). No son de
@@ -61,6 +67,9 @@ const (
 const (
 	ActionUserAccessRevoked  = "user.access_revoked"
 	ActionUserAccessRestored = "user.access_restored"
+	// ActionUserInvitationCancelled es la cancelación de una invitación pendiente: la cuenta
+	// invitada deja de existir y el registro guarda su correo y su nombre (D-036).
+	ActionUserInvitationCancelled = "user.invitation_cancelled"
 )
 
 // Acciones sobre un espacio, sus miembros y sus personas. Llevan el espacio (Entry.SpaceID) y
@@ -79,6 +88,52 @@ const (
 	ActionPersonRestored    = "person.restored"
 )
 
+// Acciones sobre la configuración financiera de un espacio (etapa 3): cuentas y tarjetas, sus
+// plásticos y las categorías. Las hace su Titular y quedan en la bitácora del espacio.
+const (
+	ActionAccountCreated   = "account.created"
+	ActionAccountUpdated   = "account.updated"
+	ActionAccountArchived  = "account.archived"
+	ActionAccountRestored  = "account.restored"
+	ActionPlasticCreated   = "plastic.created"
+	ActionPlasticUpdated   = "plastic.updated"
+	ActionPlasticArchived  = "plastic.archived"
+	ActionPlasticRestored  = "plastic.restored"
+	ActionCategoryCreated  = "category.created"
+	ActionCategoryUpdated  = "category.updated"
+	ActionCategoryArchived = "category.archived"
+	ActionCategoryRestored = "category.restored"
+)
+
+// Acciones sobre los movimientos de un espacio (etapa 3). Las hacen quienes capturan (Titular
+// y Editor); los tipos de cambio los registra el Titular. La historia de un movimiento y de su
+// transferencia la ve cualquier miembro en el detalle del movimiento.
+const (
+	ActionTransactionCreated  = "transaction.created"
+	ActionTransactionUpdated  = "transaction.updated"
+	ActionTransactionDeleted  = "transaction.deleted"
+	ActionTransactionRestored = "transaction.restored"
+	ActionTransferCreated     = "transfer.created"
+	ActionTransferUpdated     = "transfer.updated"
+	ActionTransferDeleted     = "transfer.deleted"
+	ActionTransferRestored    = "transfer.restored"
+	ActionExchangeRateSet     = "exchange_rate.set"
+	ActionExchangeRateDeleted = "exchange_rate.deleted"
+	// Reglas de categorización (sección 8.5). Las administra el Titular; una regla aprendida
+	// («¿aplicar a futuros?») se anota como alta con created_from = learned.
+	ActionRuleCreated = "rule.created"
+	ActionRuleUpdated = "rule.updated"
+	ActionRuleDeleted = "rule.deleted"
+	// Fuentes de ingreso del espacio (sección 7.5).
+	ActionIncomeSourceCreated  = "income_source.created"
+	ActionIncomeSourceUpdated  = "income_source.updated"
+	ActionIncomeSourceArchived = "income_source.archived"
+	ActionIncomeSourceRestored = "income_source.restored"
+	// Verificación de saldo de una cuenta (sección 8.4). Su ajuste, si lo hubo, se anota aparte
+	// como alta de movimiento.
+	ActionBalanceChecked = "balance_check.created"
+)
+
 // Entidades sobre las que recae una acción. En un registro de miembro, el identificador de la
 // entidad es el del usuario.
 const (
@@ -87,11 +142,38 @@ const (
 	EntitySpace  = "space"
 	EntityMember = "member"
 	EntityPerson = "person"
+	// Configuración financiera de un espacio.
+	EntityAccount  = "account"
+	EntityPlastic  = "plastic"
+	EntityCategory = "category"
+	// Movimientos, transferencias (sus dos patas) y tipos de cambio de un espacio.
+	EntityTransaction  = "transaction"
+	EntityTransfer     = "transfer"
+	EntityExchangeRate = "exchange_rate"
+	EntityRule         = "rule"
+	EntityIncomeSource = "income_source"
+	EntityBalanceCheck = "balance_check"
+	// EntityBank y EntityCurrency son las filas del catálogo global.
+	EntityBank     = "bank"
+	EntityCurrency = "currency"
 )
 
 // SpaceEntities son las entidades que pueden aparecer en la bitácora de un espacio, para el
 // filtro por tipo de entidad.
-var SpaceEntities = []string{EntitySpace, EntityMember, EntityPerson}
+var SpaceEntities = []string{
+	EntitySpace,
+	EntityMember,
+	EntityPerson,
+	EntityAccount,
+	EntityPlastic,
+	EntityCategory,
+	EntityTransaction,
+	EntityTransfer,
+	EntityExchangeRate,
+	EntityRule,
+	EntityIncomeSource,
+	EntityBalanceCheck,
+}
 
 // SpaceActions son las acciones que pueden aparecer en la bitácora de un espacio, para el
 // filtro por acción.
@@ -107,6 +189,36 @@ var SpaceActions = []string{
 	ActionPersonUpdated,
 	ActionPersonArchived,
 	ActionPersonRestored,
+	ActionAccountCreated,
+	ActionAccountUpdated,
+	ActionAccountArchived,
+	ActionAccountRestored,
+	ActionPlasticCreated,
+	ActionPlasticUpdated,
+	ActionPlasticArchived,
+	ActionPlasticRestored,
+	ActionCategoryCreated,
+	ActionCategoryUpdated,
+	ActionCategoryArchived,
+	ActionCategoryRestored,
+	ActionTransactionCreated,
+	ActionTransactionUpdated,
+	ActionTransactionDeleted,
+	ActionTransactionRestored,
+	ActionTransferCreated,
+	ActionTransferUpdated,
+	ActionTransferDeleted,
+	ActionTransferRestored,
+	ActionExchangeRateSet,
+	ActionExchangeRateDeleted,
+	ActionRuleCreated,
+	ActionRuleUpdated,
+	ActionRuleDeleted,
+	ActionIncomeSourceCreated,
+	ActionIncomeSourceUpdated,
+	ActionIncomeSourceArchived,
+	ActionIncomeSourceRestored,
+	ActionBalanceChecked,
 }
 
 // Entry es un registro de bitácora por escribir. Los campos de texto vacíos se guardan como NULL.

@@ -15,14 +15,22 @@ import (
 	"github.com/eliver-perez/konto/internal/notify"
 )
 
-// Códigos de error (SQLSTATE) de las funciones konto_owner_* de la base (migración 0002).
+// Códigos de error (SQLSTATE) de las funciones konto_owner_* de la base (migraciones 0002 y
+// 0005).
 const (
-	stateNotOwner           = "42501"
-	stateUserLimit          = "KT001"
-	stateNoSuchUser         = "KT002"
-	stateWrongStatus        = "KT003"
-	stateDisabledByPlatform = "KT004"
+	stateNotOwner              = "42501"
+	stateUserLimit             = "KT001"
+	stateNoSuchUser            = "KT002"
+	stateWrongStatus           = "KT003"
+	stateDisabledByPlatform    = "KT004"
+	stateOwnerWithoutTwoFactor = "KT005"
+	stateDailyInvitations      = "KT006"
 )
+
+// DailyInvitationLimit es cuántas invitaciones puede enviar el titular de un cliente en un
+// día de su zona horaria, contando reenvíos (D-036). La base lo hace cumplir con el mismo
+// número (konto_owner_issue_invitation, migración 0005); aquí solo se usa para el mensaje.
+const DailyInvitationLimit = 10
 
 // OwnClient es un cliente como lo ve su titular en la configuración del cliente.
 type OwnClient struct {
@@ -208,6 +216,29 @@ func userLimitError(limit int) error {
 	}
 }
 
+// ownerWithoutTwoFactorError es lo que se le dice al titular que quiere exigir la verificación
+// en dos pasos sin tenerla él mismo activa.
+func ownerWithoutTwoFactorError() error {
+	return &ConflictError{Message: "Para exigir la verificación en dos pasos a tu equipo, primero actívala en tu cuenta (Mi cuenta)."}
+}
+
+// dailyInvitationsError es lo que se le dice al titular que ya envió hoy todas las
+// invitaciones del día: cuántas son y a qué hora puede volver a enviar (la medianoche
+// siguiente en la zona horaria del cliente).
+func dailyInvitationsError(now time.Time, timezone string) error {
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		location = time.UTC
+	}
+	local := now.In(location)
+	until := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, location)
+	return &LimitError{
+		Message: fmt.Sprintf("Tu cliente ya envió hoy las %d invitaciones que se permiten al día (los reenvíos cuentan). Podrás enviar más a partir del %s.",
+			DailyInvitationLimit, notify.FormatLocalTime(until, timezone)),
+		Until: until,
+	}
+}
+
 // disabledByPlatformError es lo que se le dice al titular cuando quiere restaurar, revocar o
 // invitar de nuevo a un usuario que desactivó el superadministrador en el panel: sobre ese
 // usuario decide la plataforma, y el titular no puede deshacerlo.
@@ -254,10 +285,16 @@ func recordOwnerAction(ctx context.Context, tx pgx.Tx, caller Caller, action str
 // sendInvitation genera un enlace de invitación para un usuario del cliente que todavía no
 // tiene credenciales, lo deja en la base por medio de la función del titular y encola el
 // correo. El enlace anterior deja de valer. Devuelve el vencimiento del enlace nuevo.
+//
+// Cada envío cuenta para el tope de invitaciones del día del cliente; la base lo rechaza al
+// rebasarlo, y entonces no se crea el enlace ni se encola el correo.
 func (service *Service) sendInvitation(ctx context.Context, tx pgx.Tx, client OwnClient, user ClientUser) (time.Time, error) {
 	link, tokenHash, issued, expires := service.access.NewInvitationLink()
 	const issue = `SELECT konto_owner_issue_invitation($1, $2, $3, $4)`
 	if _, err := tx.Exec(ctx, issue, user.ID, tokenHash, expires, issued); err != nil {
+		if db.ErrorCode(err) == stateDailyInvitations {
+			return time.Time{}, dailyInvitationsError(issued, client.Timezone)
+		}
 		if code := db.ErrorCode(err); code == stateNotOwner || code == stateNoSuchUser || code == stateWrongStatus {
 			return time.Time{}, ownerFunctionError(err, client.MaxExtraUsers, "El usuario ya no tiene una invitación pendiente.")
 		}
@@ -290,15 +327,28 @@ func (service *Service) OwnClient(ctx context.Context, caller Caller) (OwnClient
 // SetRequireTwoFactor activa o desactiva la exigencia de la verificación en dos pasos para
 // todos los usuarios del cliente, su titular incluido (sección 5.4). Con la exigencia activa,
 // quien no tenga los dos pasos solo puede entrar a activarlos. Devuelve el cliente como quedó.
+//
+// Activarla exige que el titular ya tenga los dos pasos (D-036): se revisa aquí con la
+// identidad de la petición y la base lo vuelve a exigir con la de su fila.
 func (service *Service) SetRequireTwoFactor(ctx context.Context, caller Caller, required bool) (OwnClient, error) {
 	now := service.now()
 	var client OwnClient
 	err := service.inOwnClient(ctx, caller, func(tx pgx.Tx) error {
+		current, err := readOwnClient(ctx, tx, now)
+		if err != nil {
+			return err
+		}
+		if required && !current.RequireTwoFactor && !caller.Identity.TwoFactorEnabled {
+			return ownerWithoutTwoFactorError()
+		}
 		var previous bool
 		const set = `SELECT konto_owner_set_require_2fa($1)`
 		if err := tx.QueryRow(ctx, set, required).Scan(&previous); err != nil {
-			if db.ErrorCode(err) == stateNotOwner {
+			switch db.ErrorCode(err) {
+			case stateNotOwner:
 				return ErrNotClientOwner
+			case stateOwnerWithoutTwoFactor:
+				return ownerWithoutTwoFactorError()
 			}
 			return fmt.Errorf("plataforma: no se pudo cambiar la exigencia de dos pasos: %w", err)
 		}
@@ -311,7 +361,6 @@ func (service *Service) SetRequireTwoFactor(ctx context.Context, caller Caller, 
 				return err
 			}
 		}
-		var err error
 		client, err = readOwnClient(ctx, tx, now)
 		return err
 	})
@@ -495,6 +544,49 @@ func (service *Service) RestoreClientUser(ctx context.Context, caller Caller, id
 		return recordOwnerAction(ctx, tx, caller, audit.ActionUserAccessRestored, audit.EntityUser, user.ID,
 			map[string]any{"status": auth.StatusDisabled},
 			after,
+		)
+	})
+}
+
+// CancelClientInvitation cancela la invitación pendiente de un usuario del cliente (D-036): su
+// cuenta deja de existir, el enlace que recibió ya no sirve, su lugar en el límite de usuarios
+// se libera y su correo queda libre para invitarlo otra vez o para otro cliente. Sus personas
+// en los espacios se conservan sin usuario ligado.
+//
+// Solo aplica a quien todavía no acepta su invitación. El envío no se devuelve al tope de
+// invitaciones del día. La cancelación queda en la bitácora de plataforma con su correo y su
+// nombre, porque la cuenta ya no existe para mostrarlos.
+func (service *Service) CancelClientInvitation(ctx context.Context, caller Caller, id string) error {
+	now := service.now()
+	return service.inOwnClient(ctx, caller, func(tx pgx.Tx) error {
+		client, err := readOwnClient(ctx, tx, now)
+		if err != nil {
+			return err
+		}
+		user, err := findClientUser(ctx, tx, id, now)
+		if err != nil {
+			return err
+		}
+		switch {
+		case user.IsClientOwner:
+			return &ConflictError{Message: "No hay una invitación pendiente que cancelar: es el titular del cliente."}
+		case user.Status == auth.StatusActive:
+			return &ConflictError{Message: "El usuario ya aceptó su invitación: si ya no debe entrar, revoca su acceso."}
+		case user.Status == auth.StatusDisabled && !user.RevokedByOwner:
+			return disabledByPlatformError()
+		case user.Status == auth.StatusDisabled:
+			return &ConflictError{Message: "El usuario tiene el acceso revocado: no hay una invitación pendiente que cancelar."}
+		}
+		const cancel = `SELECT konto_owner_cancel_invitation($1)`
+		if _, err := tx.Exec(ctx, cancel, user.ID); err != nil {
+			if code := db.ErrorCode(err); code == stateNotOwner || code == stateNoSuchUser || code == stateWrongStatus {
+				return ownerFunctionError(err, client.MaxExtraUsers, "El usuario ya no tiene una invitación pendiente.")
+			}
+			return fmt.Errorf("plataforma: no se pudo cancelar la invitación: %w", err)
+		}
+		return recordOwnerAction(ctx, tx, caller, audit.ActionUserInvitationCancelled, audit.EntityUser, user.ID,
+			map[string]any{"email": user.Email, "name": user.Name, "status": user.Status},
+			nil,
 		)
 	})
 }

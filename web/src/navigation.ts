@@ -6,11 +6,13 @@ import {
   CardIcon,
   HomeIcon,
   type IconComponent,
+  IncomeIcon,
   ListIcon,
   LogIcon,
   PlusIcon,
   SlidersIcon,
   UsersIcon,
+  WalletIcon,
 } from "./components/icons";
 import type { SessionUser, Space } from "./lib/types";
 
@@ -34,6 +36,16 @@ export const MAIN_SECTIONS: ReadonlyArray<NavSection> = [
   { to: "/movimientos", label: "Movimientos", icon: ListIcon },
   { to: "/capturar", label: "Capturar", icon: PlusIcon, central: true },
   { to: "/tarjetas", label: "Tarjetas", icon: CardIcon },
+];
+
+/**
+ * Secciones de finanzas que no caben en la navegación inferior (sección 15.3): en el celular
+ * van en «Más» y en el escritorio, en la barra lateral debajo de las principales. Solo con un
+ * espacio abierto.
+ */
+export const FINANCE_SECTIONS: ReadonlyArray<NavSection> = [
+  { to: "/cuentas", label: "Cuentas", icon: WalletIcon },
+  { to: "/ingresos", label: "Ingresos", icon: IncomeIcon },
 ];
 
 /** Configuración y bitácora del espacio abierto: solo para su Titular (sección 6.2). */

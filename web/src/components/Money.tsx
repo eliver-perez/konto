@@ -11,6 +11,11 @@ interface MoneyProps {
   baseCurrency?: string;
   /** Pinta de verde los importes a favor y de rojo los que van en contra. */
   colored?: boolean;
+  /**
+   * Con colored, un importe positivo va en contra: así se lee una deuda, como la diferencia
+   * de una tarjeta cuando debe más de lo que Konto calculaba.
+   */
+  inverted?: boolean;
 }
 
 /**
@@ -22,13 +27,16 @@ export function Money({
   currency = DEFAULT_CURRENCY,
   baseCurrency = DEFAULT_CURRENCY,
   colored = false,
+  inverted = false,
 }: MoneyProps) {
+  const favorable = inverted ? cents < 0 : cents > 0;
+  const unfavorable = inverted ? cents > 0 : cents < 0;
   return (
     <span
       className={classNames(
         "amount",
-        colored && cents > 0 && "amount--positive",
-        colored && cents < 0 && "amount--negative",
+        colored && favorable && "amount--positive",
+        colored && unfavorable && "amount--negative",
       )}
     >
       {formatMoney(cents, currency, baseCurrency)}

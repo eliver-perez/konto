@@ -6,7 +6,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorState } from "../../components/ErrorState";
 import { Loading } from "../../components/Loading";
 import { Notice } from "../../components/Notice";
-import { type Column, Table } from "../../components/Table";
+import { DataList } from "../../components/DataList";
+import type { Column } from "../../components/Table";
 import { useLoad } from "../../hooks/useLoad";
 import { useSubmit } from "../../hooks/useSubmit";
 import * as endpoints from "../../lib/endpoints";
@@ -119,6 +120,7 @@ export function MembersPage() {
     },
     {
       key: "actions",
+      card: "actions",
       header: "Acciones",
       align: "right",
       render: (member) =>
@@ -167,7 +169,7 @@ export function MembersPage() {
           titular del cliente puede invitar a más en la configuración del cliente.
         </p>
       )}
-      <Table
+      <DataList
         caption="Miembros del espacio"
         columns={columns}
         rows={list.members}

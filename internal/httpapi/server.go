@@ -19,6 +19,7 @@ import (
 
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/db"
+	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/platform"
 	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/version"
@@ -33,6 +34,9 @@ type Options struct {
 	Platform *platform.Service
 	// Spaces es el servicio de los espacios, con su autorización por rol.
 	Spaces *spaces.Service
+	// Ledger es el servicio de lo financiero de un espacio (cuentas, categorías, movimientos).
+	// Entra a cada espacio por la autorización del servicio de espacios.
+	Ledger *ledger.Service
 	// Database es la conexión de la aplicación. Aquí solo se usa para consultar la bitácora
 	// y para comprobar que la base responde.
 	Database *db.DB
@@ -57,6 +61,7 @@ type Server struct {
 	access         *auth.Service
 	platform       *platform.Service
 	spaces         *spaces.Service
+	ledger         *ledger.Service
 	database       *db.DB
 	logger         *slog.Logger
 	origin         string
@@ -77,8 +82,9 @@ func New(options Options) (http.Handler, error) {
 
 // newServer comprueba las dependencias y arma el servidor, todavía sin registrar rutas.
 func newServer(options Options) (*Server, error) {
-	if options.Access == nil || options.Platform == nil || options.Spaces == nil || options.Database == nil || options.Logger == nil {
-		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, espacios, base o registro)")
+	if options.Access == nil || options.Platform == nil || options.Spaces == nil || options.Ledger == nil ||
+		options.Database == nil || options.Logger == nil {
+		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, espacios, finanzas, base o registro)")
 	}
 	origin, err := originOf(options.PublicURL)
 	if err != nil {
@@ -92,6 +98,7 @@ func newServer(options Options) (*Server, error) {
 		access:         options.Access,
 		platform:       options.Platform,
 		spaces:         options.Spaces,
+		ledger:         options.Ledger,
 		database:       options.Database,
 		logger:         options.Logger,
 		origin:         origin,

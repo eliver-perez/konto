@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/eliver-perez/konto/internal/auth"
+	"github.com/eliver-perez/konto/internal/db"
 	"github.com/eliver-perez/konto/internal/platform"
 )
 
@@ -374,8 +377,9 @@ func TestOwnerCannotRevokeASuperadmin(t *testing.T) {
 	}
 }
 
-// TestOwnerRequiresTwoFactor comprueba la exigencia de dos pasos: al activarla, todos los
-// usuarios del cliente que no los tengan quedan obligados a activarlos, su titular incluida.
+// TestOwnerRequiresTwoFactor comprueba la exigencia de dos pasos: solo la activa una titular
+// que ya los tiene (D-036) y, al activarla, los usuarios del cliente que no los tengan quedan
+// obligados a activarlos.
 func TestOwnerRequiresTwoFactor(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -384,18 +388,44 @@ func TestOwnerRequiresTwoFactor(t *testing.T) {
 	_, luisSession := f.joined(owner, "Luis Robles", "luis@example.test")
 	_, otherSession := f.activeClient("Familia Soto", "saul@example.test")
 
+	// Sin sus propios dos pasos, la titular no puede exigirlos: ni con el servicio ni llamando
+	// directamente a la función de la base.
+	_, err := f.platform.SetRequireTwoFactor(f.ctx, owner, true)
+	expectConflict(t, err, "exigir los dos pasos sin tenerlos")
+	if !strings.Contains(err.Error(), "Mi cuenta") {
+		t.Errorf("el rechazo debía decir dónde activarlos: %v", err)
+	}
+	err = f.database.App.InUser(f.ctx, client.ID, owner.Identity.UserID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(f.ctx, `SELECT konto_owner_set_require_2fa(true)`)
+		return err
+	})
+	if code := db.ErrorCode(err); code != "KT005" {
+		t.Errorf("la base debía rechazar la exigencia de una titular sin dos pasos con KT005, y llegó %q (%v)", code, err)
+	}
+	own, err := f.platform.OwnClient(f.ctx, owner)
+	if err != nil || own.RequireTwoFactor || f.auditCount("client.updated", client.ID) != 0 {
+		t.Fatalf("el rechazo no debía cambiar nada: %+v (error: %v)", own, err)
+	}
+	// Quitarla (aunque no esté puesta) no exige nada.
+	if _, err := f.platform.SetRequireTwoFactor(f.ctx, owner, false); err != nil {
+		t.Errorf("dejar la exigencia apagada siempre se puede: %v", err)
+	}
+
+	f.enableTwoFactor(owner.Identity)
+	owner = f.callerOf(session)
 	if f.callerOf(luisSession).Identity.MustEnableTwoFactor() {
 		t.Fatal("sin la exigencia, nadie está obligado a activar los dos pasos")
 	}
-	own, err := f.platform.SetRequireTwoFactor(f.ctx, owner, true)
+	own, err = f.platform.SetRequireTwoFactor(f.ctx, owner, true)
 	if err != nil || !own.RequireTwoFactor {
-		t.Fatalf("no se pudo exigir la verificación en dos pasos: %+v (error: %v)", own, err)
+		t.Fatalf("con sus dos pasos activos, la titular debía poder exigirlos: %+v (error: %v)", own, err)
 	}
 	// La obligación aplica desde la siguiente petición de cada sesión ya abierta.
-	for name, open := range map[string]auth.LoginResult{"la titular": session, "un usuario adicional": luisSession} {
-		if !f.callerOf(open).Identity.MustEnableTwoFactor() {
-			t.Errorf("con la exigencia activa, %s debía quedar obligada a activar los dos pasos", name)
-		}
+	if !f.callerOf(luisSession).Identity.MustEnableTwoFactor() {
+		t.Error("con la exigencia activa, un usuario sin dos pasos debía quedar obligado a activarlos")
+	}
+	if f.callerOf(session).Identity.MustEnableTwoFactor() {
+		t.Error("la titular ya los tiene: no debía quedar nada pendiente para ella")
 	}
 	if f.callerOf(otherSession).Identity.MustEnableTwoFactor() {
 		t.Error("la exigencia de un cliente no debía alcanzar a otro")
@@ -406,7 +436,7 @@ func TestOwnerRequiresTwoFactor(t *testing.T) {
 		t.Error("con los dos pasos activos ya no hay nada pendiente")
 	}
 	own, err = f.platform.OwnClient(f.ctx, owner)
-	if err != nil || !own.Users[1].TwoFactorEnabled || own.Users[0].TwoFactorEnabled {
+	if err != nil || !own.Users[1].TwoFactorEnabled || !own.Users[0].TwoFactorEnabled {
 		t.Errorf("la titular debía ver quién tiene activos los dos pasos: %+v (error: %v)", own.Users, err)
 	}
 
@@ -433,10 +463,17 @@ func TestOwnerRequiresTwoFactor(t *testing.T) {
 		t.Errorf("un usuario adicional no debía poder quitar la exigencia: %v", err)
 	}
 
-	// La exigencia alcanza también a la titular: mientras no active sus dos pasos no
-	// administra su cliente, ni siquiera para quitar la exigencia. (Hasta aquí la prueba usó
-	// la identidad que tenía antes de exigirlos; la API la vuelve a leer en cada petición.)
+	// Si después el administrador de Konto le quita los dos pasos a la titular (perdió su
+	// teléfono), la exigencia la alcanza como a los demás: mientras no los active de nuevo no
+	// administra su cliente, ni siquiera para quitar la exigencia.
+	if _, err := f.platform.ResetUserTwoFactor(f.ctx, f.admin, owner.Identity.UserID); err != nil {
+		t.Fatal(err)
+	}
+	session = f.login("rosa@example.test")
 	obliged := f.callerOf(session)
+	if !obliged.Identity.MustEnableTwoFactor() {
+		t.Fatal("sin sus dos pasos y con la exigencia activa, la titular debía quedar obligada")
+	}
 	if _, err := f.platform.OwnClient(f.ctx, obliged); !errors.Is(err, platform.ErrTwoFactorSetupRequired) {
 		t.Errorf("la titular sin dos pasos no debía ver la configuración del cliente: %v", err)
 	}

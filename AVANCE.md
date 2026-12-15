@@ -533,3 +533,306 @@ Pendientes:
   `konto maintenance` y TypeScript 7 (sección 5 de la etapa 1).
 
 Siguiente etapa: `docs/etapas/ETAPA_03_cuentas_y_movimientos.md`.
+
+---
+
+## Etapa 3 — Cuentas, tarjetas, movimientos e ingresos
+
+- Estado: terminada el 15 de diciembre de 2026. Falta solo lo que le toca al propietario (sección 4).
+- Inicio: 15 de diciembre de 2026.
+- Versión: 0.3.0.
+- Prompt: `docs/etapas/ETAPA_03_cuentas_y_movimientos_v2.md`. Decisiones de la etapa: D-036 a D-044 en
+  `docs/DECISIONS.md`.
+
+### 1. Resumen
+
+Lo construido:
+
+- **Ajustes del titular** (parte A, migración `0005`, D-036):
+  - Solo puede exigir la verificación en dos pasos si él ya la tiene activa.
+  - La configuración del cliente dice «N de M usuarios» y apaga «Invitar usuario» al llegar al límite.
+  - Una invitación pendiente se puede cancelar: libera el lugar y el correo.
+  - Hay un tope de 10 envíos de invitación al día por cliente; el 11.º responde con la hora en que se libera.
+- **Base de datos de finanzas** (migración `0006`, D-037): monedas, bancos, cuentas, plásticos, categorías,
+  fuentes de ingreso, transferencias, movimientos, reglas, tipos de cambio y verificaciones de saldo, todas con
+  seguridad por fila por espacio. Las políticas calculan una sola vez por consulta los espacios donde el
+  usuario tiene rol. Cada espacio nuevo, y los que ya existían, arranca con las categorías de la sección 7.10 y
+  la cuenta Efectivo.
+- **Catálogo de bancos y monedas** en el panel (`/admin/catalogo`). La aplicación lo lee y los formularios
+  ofrecen solo lo activo (D-038).
+- **Cuentas y tarjetas** (`/cuentas`, `/tarjetas`, `/cuentas/:id`): débito, efectivo y tarjeta de crédito, con
+  saldo inicial y saldo a hoy. Las tarjetas tienen límite, corte y regla de pago, y plásticos titular y
+  adicionales ligados a una persona. La verificación de saldo muestra la diferencia y, si se pide, crea el
+  ajuste «Sin registrar» (D-043).
+- **Movimientos** (`/movimientos` y su detalle, D-039):
+  - Captura completa y edición con todos los datos, borrado lógico con restaurar, y la historia de cada
+    movimiento.
+  - Filtros en la dirección y búsqueda por comercio, nota o importe.
+  - Compras en otra moneda, con los dos importes y el tipo de cambio que resulta.
+  - El Editor solo cambia lo que él capturó.
+  - El comercio se reconoce con `merchant_key` (sección 12.1, `internal/merchant`).
+- **Transferencias, pagos de tarjeta y retiros de efectivo**: una captura crea dos patas, que se editan, se
+  borran y se restauran juntas. La clase sale de las cuentas (D-040). No cuentan como gasto.
+- **Reglas de categorización** (`/espacio/reglas`): contiene, empieza con o es igual; se prueban antes de
+  guardarlas y se ordenan. Al corregir la categoría de un movimiento, Konto ofrece «¿Aplicar a futuros?»
+  (D-041). Las palabras de intereses y comisiones se reconocen siempre.
+- **Ingresos** (`/ingresos`): fuentes con frecuencia, importe y día esperado, y la comparación del mes entre lo
+  esperado y lo recibido (D-042).
+- **Tipos de cambio** por espacio (`/espacio/tipos-de-cambio`). Para sumar en la moneda base se usa el del día
+  o, si falta, el anterior más cercano.
+- **Tablero provisional** en el inicio:
+  - Ingresos, gastos menos devoluciones, diferencia y «Sin registrar».
+  - Gasto por categoría como barras de un solo tono, con el importe y el porcentaje escritos.
+  - Un selector de mes.
+- **Captura rápida** (`/capturar`), pensada para una mano:
+  - El gasto pide el importe, una de las 8 categorías más usadas como botón y la cuenta.
+  - El ingreso pide el importe, la fuente, la cuenta y la fecha.
+  - En el celular el botón de guardar queda al alcance del pulgar.
+- **Listas en el celular** (D-044): un solo componente, `DataList`, muestra tabla en escritorio y tarjetas bajo
+  640 px. Lo usan las pantallas nuevas, las de la etapa 2 y las del panel. En el celular, los filtros de
+  movimientos se abren en un panel aparte, con el resumen de los filtros activos sobre la lista. Se retiró la
+  pantalla «Próximamente».
+- **API**: pasó de 58 a 112 rutas, todas en la tabla de rutas y con la guardia de la etapa 2. Cada operación de
+  finanzas entra por `spaces.InSpace` con su acción de la tabla 6.2.
+- **Pruebas**:
+  - 306 funciones de prueba en Go y 309 pruebas de Vitest (23 archivos).
+  - Una tercera prueba de punta a punta, `TestLedgerAcceptance`, recorre los ajustes de la parte A y los
+    criterios de aceptación.
+
+Lo que quedó fuera y por qué (así lo marca el prompt):
+
+- Periodos de tarjeta, MSI, importación de estados de cuenta en PDF, CFDI, recurrentes y topes: son de las
+  etapas siguientes. El abono a tarjeta sin cuenta de origen (sección 9.2) llega con los periodos.
+- Vista de la cola de correo y estado del sistema en el panel: el prompt los deja para la etapa 4.
+- El ícono de una categoría no se edita: no hay juego de íconos todavía. La edición conserva el que tenga
+  (D-044).
+
+### 2. Cómo probarlo a mano
+
+Tu base local `konto_dev` sigue con la migración 0001. Antes de probar, revisa las migraciones y aplícalas:
+
+```
+scripts/dev-db.sh start
+scripts/build.sh
+bin/konto migrate      # aplica 0002 a 0006
+bin/konto api          # terminal 1: http://localhost:8720
+bin/konto worker       # terminal 2: escribe los correos en .local/mail/
+```
+
+1. **Exigir dos pasos.** Entra como titular sin la verificación en dos pasos. En «Configuración del cliente»,
+   «Exigirla a todos» se rechaza con el camino para activarla. Actívala en Mi cuenta y vuelve: ahora sí se
+   puede exigir.
+2. **Límite de usuarios.** Invita usuarios hasta el límite. La pantalla dice «2 de 2 usuarios» y el botón de
+   invitar queda apagado. Cancela una invitación pendiente: el botón se vuelve a activar y puedes invitar otra
+   vez el mismo correo. La invitación número 11 del día se rechaza con la hora en que se libera.
+3. **Catálogo.** Como superadministrador abre «Panel → Catálogo» y revisa bancos y monedas.
+4. **Cuentas.** Como titular, con el espacio «Casa» abierto:
+   - En «Cuentas», agrega una cuenta de débito con su saldo inicial. El Efectivo ya existe.
+   - En «Tarjetas», agrega una tarjeta con su plástico titular.
+   - En el detalle de la tarjeta, usa «Agregar plástico» para una adicional a nombre de otra persona.
+5. **Movimientos.** Usa «Capturar» de la barra o de «Movimientos»:
+   - Captura un ingreso a la cuenta de débito y un par de gastos.
+   - Con «Transferencia», haz un pago de la tarjeta desde el débito y un retiro de efectivo.
+   - Los saldos de «Cuentas» y «Tarjetas» cuadran.
+   - En el inicio, «Tu mes» no cuenta las transferencias como gasto.
+6. **Dólares.** Captura un gasto con la tarjeta y «Moneda de la operación» en USD, escribiendo los dos
+   importes. El detalle muestra el importe original y el tipo de cambio.
+7. **Verificar saldo.** En «Cuentas → Efectivo → Verificar saldo», escribe un saldo real distinto y marca el
+   ajuste. Aparece un movimiento «Sin registrar» y el inicio lo muestra aparte.
+8. **Reglas.** En el detalle de un movimiento con comercio, como «OXXO …», cambia la categoría: Konto ofrece
+   «¿Aplicar a futuros?». La regla aparece en «Configuración del espacio → Reglas», donde se prueba y se
+   ordena.
+9. **Ingresos.** En «Ingresos», agrega una fuente quincenal y captura un ingreso con ella: el mes muestra
+   esperado contra recibido.
+10. **Celular.** Con las herramientas del navegador a 390 px de ancho:
+    - «Movimientos» se ve como tarjetas, sin desplazamiento lateral.
+    - «Filtros» abre el panel, y los filtros activos quedan como etiquetas que se quitan con un toque.
+    - «Capturar» se usa con el pulgar.
+11. **Editor.** Entra como un usuario con rol Editor:
+    - Captura y edita lo suyo.
+    - En lo que capturó otro no ve «Editar» ni «Borrar».
+    - No ve la configuración del espacio.
+
+### 3. Resultado de las comprobaciones
+
+Todas se corrieron sobre el estado final del código el 15 de diciembre de 2026, después de incorporar la
+revisión independiente.
+
+| Comprobación | Resultado |
+| --- | --- |
+| `gofmt -l .` | Sin archivos por formatear. |
+| `go build ./...` | Correcto. |
+| `go vet ./...` | Sin avisos. |
+| `KONTO_REQUIRE_DB=1 go test -count=1 ./...` | Los 14 paquetes con pruebas pasan, incluidas las de integración y las de seguridad por fila de las tablas nuevas. |
+| `npm run lint` | ESLint y Prettier sin avisos. |
+| `npm run typecheck` | Correcto. |
+| `npm test` | 23 archivos, 309 pruebas, todas pasan. |
+| `npm run build` | Correcto: JavaScript de 459 kB (132 kB comprimido) y CSS de 26 kB. |
+| `scripts/e2e.sh` | Pasan las tres pruebas con el binario 0.3.0: etapa 1, etapa 2 y `TestLedgerAcceptance` de esta etapa. |
+
+Criterios de aceptación del prompt y dónde se comprueba cada uno:
+
+| Criterio | Dónde se comprueba |
+| --- | --- |
+| Un titular sin dos pasos no puede exigirlos. | `TestLedgerAcceptance` (409 y, tras activarlos, sí); `TestOwnerSetsRequireTwoFactor` (`internal/db`). |
+| «2 de 2 usuarios» con el botón apagado; cancelar libera el lugar y el correo. | `TestLedgerAcceptance`; pruebas de la pantalla en `client.test.tsx`; `internal/platform/invitations_test.go`. |
+| La invitación 11 del día se rechaza con un mensaje claro. | `TestLedgerAcceptance` (429 `daily_limit` con «10 invitaciones»); `invitations_test.go`. |
+| Tarjeta con una adicional de otra persona, cuenta de débito y efectivo. | `TestLedgerAcceptance`; `TestSpaceAccounts`; `accounts.test.tsx`. |
+| Gastos, un ingreso, un pago de tarjeta y un retiro: los saldos cuadran y el tablero no cuenta las transferencias como gasto. | `TestLedgerAcceptance` (Nómina, Efectivo y Oro); `TestBalancesAndDashboard` (también devoluciones que restan de su categoría); `TestTransfers`. |
+| Una compra en dólares con tarjeta en pesos guarda los dos importes y el tipo de cambio. | `TestLedgerAcceptance` (17.250000); `TestTransactionCapture`; `TestExchangeRates`; `movements.test.tsx`. |
+| Verificar el efectivo con diferencia crea el ajuste «Sin registrar». | `TestLedgerAcceptance`; `TestBalanceChecks`. |
+| En el celular, los movimientos se ven como tarjetas sin desplazamiento lateral y la captura rápida es cómoda con una mano. | `movements.test.tsx` con pantalla angosta simulada (tarjetas, panel y resumen de filtros); `capture.test.tsx`; revisión en Chrome a 390 × 844 (abajo). |
+
+Lo que pide el paso 19, además:
+
+| Tema | Dónde se prueba |
+| --- | --- |
+| Saldos de débito, efectivo y crédito | `TestBalancesAndDashboard`. |
+| Permisos del Editor | `TestTransactionPermissions`, `TestTransfers` y `TestLedgerAcceptance`. |
+| Reglas | `TestRules`, `TestRulesOnCapture`, `TestLearnedRules`, `TestMatcher` y `TestRuleHitsAndCategoryLevels`. |
+| Seguridad por fila de las tablas nuevas | `internal/db/ledger_rls_test.go`, más `TestEveryTableHasRowLevelSecurity`. |
+
+**Revisión en Chrome.** Se usó Chrome sin ventana contra una instalación temporal con datos sintéticos. Se
+revisó en escritorio (1280 × 900) y en celular (390 × 844), en tema claro y oscuro, como titular, Editor y
+superadministrador.
+
+- Pantallas recorridas:
+  - inicio con el tablero;
+  - captura rápida de gasto y de ingreso;
+  - movimientos: lista, panel de filtros, filtros activos, detalle, edición, transferencia y compra en dólares;
+  - cuentas, efectivo con su verificación, tarjeta con plásticos, y la lista de tarjetas;
+  - ingresos;
+  - categorías, reglas con su diálogo, y tipos de cambio;
+  - el catálogo del panel;
+  - las pantallas de la etapa 2 que comparten estilos.
+- Sin desplazamiento lateral y sin errores de consola. El único aviso es de Chrome: no reconoce
+  `browsing-topics` en la política de permisos de la etapa 1, y es inofensivo.
+- Correcciones que salieron de la revisión (detalle al final de D-044):
+  - Los nombres de categoría ya no se parten a la mitad en la captura rápida.
+  - El botón de guardar queda fijo sobre la barra de abajo en el celular.
+  - Los filtros activos tienen su propio renglón con el botón «Filtros».
+  - Los indicadores del tablero caben de dos en dos.
+  - Una categoría pequeña dice «<1%», no «0%».
+  - En el celular, las tarjetas dejan más ancho a las listas para que sus botones quepan en un renglón.
+  - La pestaña elegida se centra.
+  - El detalle de una transferencia ya no muestra campos que no aplican, y su historia nombra los campos en
+    español.
+  - El efectivo no muestra banco ni número.
+  - El tipo de cambio se lee 17.25.
+  - Se corrigió una regresión: un estilo nuevo pisaba la lista de datos de Mi cuenta y del panel.
+
+**Revisión independiente** (paso 19 del prompt; detalle en D-045). Dos agentes de solo lectura revisaron por
+separado el servidor (migraciones, `internal/ledger`, manejadores) y las pantallas de finanzas. Cada hallazgo se
+comprobó aquí, contra el código, antes de tocar nada:
+
+| Hallazgo | Gravedad | Qué se hizo |
+| --- | --- | --- |
+| Restaurar un movimiento no revisaba el inicio de su cuenta: si la fecha de inicio se movió mientras estaba borrado, no contaba en el saldo pero sí en el tablero. | Media. | Corregido: responde 409 con la fecha de inicio, también para transferencias. `TestRestoreRespectsTheOpeningDate`. |
+| Dos verificaciones de saldo simultáneas (doble clic, reintento) creaban dos ajustes. | Media-baja. | Corregido: candado consultivo por cuenta. `TestConcurrentBalanceChecksAdjustOnce` comprueba el resultado (la carrera no se reproduce de forma fiable en pruebas). |
+| Capturar justo cuando el Titular mueve el inicio de la cuenta puede dejar un movimiento anterior. | Baja. | Aceptado: hace falta que ocurran en el mismo instante, no se pierde nada y el Editor no puede bloquear la cuenta. Se revisa en la etapa 5. |
+| Al cambiar de espacio, los filtros de la dirección eran del espacio anterior y vaciaban la lista. | Media. | Corregido en el selector; desde un detalle se va a su lista. Prueba en `spaces.test.tsx`. |
+| «245,50» se guardaba como $24,550.00. | Media. | Corregido: la coma es de miles o decimal según su lugar; si es dudosa, se rechaza. Prueba en `helpers.test.ts`. |
+| La fuente de ingreso podía poner una cuenta archivada. | Baja. | Corregido: solo se pone una cuenta en uso. |
+| Si fallaba la carga de cuentas, categorías o personas, no había aviso. | Baja. | Corregido: error con «Reintentar». |
+| «← Movimientos» perdía los filtros. | Baja. | Corregido: el enlace lleva la búsqueda. Prueba en `helpers.test.ts`. |
+| Un día esperado mal escrito se mandaba vacío. | Baja. | Corregido: error en el campo. |
+| La historia mostraba el importe original en dólares con «$». | Baja. | Corregido: se escribe en su moneda. Prueba en `movements.test.tsx`. |
+| En una tarjeta, la diferencia en contra salía en verde. | Baja. | Corregido: en una tarjeta, positivo es deuda y va en rojo. |
+
+Los dos revisores dieron por correctos:
+
+- los saldos de débito, efectivo y tarjeta;
+- el tablero sin transferencias y con las devoluciones restando de su categoría;
+- el tipo de cambio más cercano anterior;
+- las dos patas de una transferencia, que se mueven juntas;
+- los permisos del Editor y del Lector, en el servidor y en las políticas de la base;
+- el alcance por espacio de cada consulta y la ausencia de SQL armado con texto;
+- que la edición de un movimiento conserva todos sus datos.
+
+### 4. Pasos para el propietario
+
+```
+git status
+git add --dry-run -A .  # lista lo que entraría; no debe aparecer nada de .local/, bin/, web/dist/ ni web/node_modules/
+git add -A .
+git commit              # con el mensaje de abajo
+git tag -a v0.3.0 -m "Konto 0.3.0: cuentas, tarjetas, movimientos e ingresos"
+git push origin main
+git push origin v0.3.0
+```
+
+`git add -A .` registra también tres archivos borrados:
+
+- `docs/etapas/ETAPA_03_cuentas_y_movimientos.md`: lo sustituiste tú por la versión 2 del prompt.
+- `web/src/pages/ComingSoonPage.tsx` y `web/src/components/ComingSoon.tsx`: ya no queda ninguna pantalla
+  «Próximamente».
+
+El repositorio es público. Se comprobaron dos cosas:
+
+- Con `git add --dry-run -A .`, que no entra nada de `.local/`, `bin/`, `web/dist/` ni `web/node_modules/`.
+- En los 156 archivos cambiados, que no hay correos reales, llaves, números de tarjeta, RFC ni rutas del
+  equipo. Solo hay datos sintéticos: `@ejemplo.test`, nombres y contraseñas inventados de las pruebas, y bancos
+  del catálogo público.
+
+No hay estados de cuenta, CFDI ni datos financieros reales. La prueba auxiliar de la revisión visual se borró.
+
+Archivos que conviene revisar antes del commit:
+
+- `migrations/0005_ajustes_del_titular.sql` y `migrations/0006_cuentas_y_movimientos.sql`. Mientras no se
+  publique la etiqueta se pueden corregir; después, los cambios van en migraciones nuevas.
+- `docs/DECISIONS.md`, de D-036 a D-044. En especial:
+  - D-036: cancelar una invitación borra la cuenta invitada.
+  - D-040: la clase de transferencia sale de las cuentas.
+  - D-041: «¿Aplicar a futuros?» para cualquier movimiento.
+  - D-043: el Editor también verifica saldos.
+- `internal/ledger/money.go` y `internal/ledger/balances.go`: cómo se suma en la moneda base y cómo se calcula
+  el saldo.
+- `internal/httpapi/routes.go`: las rutas nuevas y su acceso.
+
+Mensaje de commit sugerido:
+
+```
+Etapa 3: cuentas, tarjetas, movimientos e ingresos
+
+- Migración 0005: el titular solo exige dos pasos si los tiene, ve
+  "N de M usuarios", cancela invitaciones y tiene tope de 10 al día.
+- Migración 0006: catálogo, cuentas, plásticos, categorías,
+  movimientos, transferencias, reglas, fuentes de ingreso, tipos de
+  cambio y verificaciones de saldo, con seguridad por fila.
+- Catálogo de bancos y monedas en el panel.
+- Cuentas y tarjetas con plásticos, saldo a hoy y verificación de
+  saldo con ajuste "Sin registrar".
+- Movimientos con filtros, búsqueda, historia, otra moneda y borrado
+  lógico; transferencias, pagos de tarjeta y retiros en dos patas.
+- Reglas de categorización y "¿Aplicar a futuros?"; ingresos
+  esperados contra recibidos; tablero provisional del mes.
+- Captura rápida para una mano y listas como tarjetas en el celular.
+- Prueba de punta a punta de la etapa y versión 0.3.0.
+```
+
+Etiqueta sugerida: `v0.3.0`.
+
+### 5. Pendientes y dudas
+
+Dudas para ti (ninguna bloquea el commit):
+
+- **El Editor verifica saldos y crea ajustes** (D-043), porque es quien captura. Si prefieres que solo lo haga
+  el Titular, es un cambio pequeño en la tabla de permisos.
+- **«¿Aplicar a futuros?» se ofrece para cualquier movimiento con comercio reconocido**, no solo para los
+  importados, que llegan en la etapa 6 (D-044). Solo lo ve el Titular.
+- **La captura rápida de ingreso propone la primera fuente en uso**, en orden alfabético. ¿Prefieres la que
+  toca por fecha?
+- **Al ver una tarjeta**, la barra lateral marca «Cuentas», porque el detalle vive en `/cuentas/:id`, y la
+  lista de «Tarjetas» repite la columna «Clase». Son detalles menores; se pueden pulir con los periodos de la
+  etapa 5.
+
+Pendientes:
+
+- **Aplicar las migraciones a tu base local**: `bin/konto migrate` (sección 2). No se hizo aquí.
+- **Para el VPS (etapa 4)**:
+  - `konto worker` y `konto admin reset-2fa` necesitan `KONTO_DATA_KEY`.
+  - Migrar con la cola de correo vacía.
+  - Programar `konto maintenance`.
+  - Siguen abiertos Nginx con `X-Forwarded-For`, el correo con el proveedor real y TypeScript 7.
+
+Siguiente etapa: `docs/etapas/ETAPA_04_despliegue_pruebas.md` (despliegue de pruebas en el VPS, respaldos y PWA).
