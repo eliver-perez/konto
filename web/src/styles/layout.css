@@ -142,6 +142,44 @@
   margin: 0 auto;
 }
 
+/* Selector de espacio: en la barra lateral, con su etiqueta arriba; en la barra superior
+   del celular (compacto), solo la lista o el nombre, entre el logotipo y Mi cuenta. */
+.space-selector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.space-selector__label {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.space-selector__name {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.space-selector__input {
+  font-weight: 700;
+  text-overflow: ellipsis;
+}
+
+.space-selector--compact {
+  flex: 1;
+  align-items: center;
+}
+
+.space-selector--compact .space-selector__input {
+  max-width: 14rem;
+}
+
 /* Enlace para saltar la navegación con el teclado. Solo se ve al recibir el foco. */
 .skip-link {
   position: absolute;

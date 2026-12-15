@@ -9,6 +9,7 @@ import { App } from "../App";
 import type { SessionState } from "../lib/types";
 import { SessionContext, type SessionContextValue } from "../session/SessionContext";
 import { SessionProvider } from "../session/SessionProvider";
+import { SpaceContext, type SpaceContextValue } from "../spaces/SpaceContext";
 import { sessionOf } from "./fixtures";
 
 /** Muestra la dirección actual del enrutador, para comprobar a dónde llevó una navegación. */
@@ -49,16 +50,23 @@ export function renderApp(path: string): RenderResult {
 export interface SessionRender extends RenderResult {
   /** Contexto de sesión simulado: sus funciones son espías de Vitest. */
   context: SessionContextValue;
+  /** Contexto de espacios simulado: sus funciones son espías de Vitest. */
+  spaces: SpaceContextValue;
 }
 
 /**
- * Dibuja un componente suelto con una sesión simulada y un enrutador, sin pasar por el
- * proveedor real. Sirve para probar una sección sin recorrer el inicio de sesión.
+ * Dibuja un componente suelto con una sesión y unos espacios simulados y un enrutador, sin
+ * pasar por los proveedores reales. Sirve para probar una sección sin recorrer el inicio de
+ * sesión.
+ *
+ * @param space lo que cambia del contexto de espacios; por omisión, un usuario sin espacios.
+ *   Para una pantalla de un espacio se pasa `{ current: spaceOf() }`.
  */
 export function renderWithSession(
   ui: ReactNode,
   session: SessionState = sessionOf(),
   path = "/",
+  space: Partial<SpaceContextValue> = {},
 ): SessionRender {
   const context: SessionContextValue = {
     session,
@@ -69,11 +77,22 @@ export function renderWithSession(
     logout: vi.fn(async () => undefined),
     end: vi.fn(),
   };
+  const spaces: SpaceContextValue = {
+    spaces: space.current ? [space.current] : [],
+    current: null,
+    loading: false,
+    error: null,
+    select: vi.fn(),
+    reload: vi.fn(),
+    ...space,
+  };
   const result = render(
     <MemoryRouter initialEntries={[path]}>
-      <SessionContext.Provider value={context}>{ui}</SessionContext.Provider>
+      <SessionContext.Provider value={context}>
+        <SpaceContext.Provider value={spaces}>{ui}</SpaceContext.Provider>
+      </SessionContext.Provider>
       <LocationProbe />
     </MemoryRouter>,
   );
-  return { ...result, context };
+  return { ...result, context, spaces };
 }

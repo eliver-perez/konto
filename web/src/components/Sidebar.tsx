@@ -1,10 +1,12 @@
 import { Link } from "react-router";
 
-import { MAIN_SECTIONS } from "../navigation";
+import { MAIN_SECTIONS, settingsSections } from "../navigation";
 import { useSession } from "../session/SessionContext";
+import { useSpaces } from "../spaces/SpaceContext";
 import { LogoutIcon, ShieldIcon, UserIcon } from "./icons";
 import { Logo } from "./Logo";
 import { SidebarLink } from "./SidebarLink";
+import { SpaceSelector } from "./SpaceSelector";
 
 /** Propiedades de Sidebar. */
 interface SidebarProps {
@@ -13,12 +15,15 @@ interface SidebarProps {
 }
 
 /**
- * Barra lateral del escritorio: el logotipo, las secciones principales, el panel de
- * administración (solo superadministradores) y, abajo, la cuenta del usuario.
+ * Barra lateral del escritorio: el logotipo, el selector de espacio, las secciones
+ * principales, la configuración que le toca al usuario, el panel de administración (solo
+ * superadministradores) y, abajo, la cuenta del usuario.
  */
 export function Sidebar({ onLogout }: SidebarProps) {
   const { session } = useSession();
+  const { current } = useSpaces();
   const user = session.user;
+  const settings = settingsSections(user, current);
   return (
     <aside className="shell__sidebar">
       <Link
@@ -27,6 +32,7 @@ export function Sidebar({ onLogout }: SidebarProps) {
       >
         <Logo />
       </Link>
+      <SpaceSelector />
       <nav aria-label="Secciones">
         <ul className="nav-list">
           {MAIN_SECTIONS.map((section) => (
@@ -41,6 +47,22 @@ export function Sidebar({ onLogout }: SidebarProps) {
           ))}
         </ul>
       </nav>
+      {settings.length > 0 && (
+        <nav aria-label="Configuración">
+          <p className="nav-heading">Configuración</p>
+          <ul className="nav-list">
+            {settings.map((section) => (
+              <li key={section.to}>
+                <SidebarLink
+                  to={section.to}
+                  label={section.label}
+                  icon={section.icon}
+                />
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
       {user?.is_superadmin && (
         <nav aria-label="Administración">
           <p className="nav-heading">Administración</p>

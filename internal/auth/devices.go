@@ -118,7 +118,7 @@ func (service *Service) ListTrustedDevices(ctx context.Context, identity Identit
 		currentHash = hashToken(currentToken)
 	}
 	devices := []TrustedDeviceInfo{}
-	err := service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err := service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		const query = `
 			SELECT
 				id,
@@ -167,7 +167,7 @@ func (service *Service) DeleteTrustedDevice(ctx context.Context, identity Identi
 	if !db.IsUUID(deviceID) {
 		return ErrNotFound
 	}
-	return service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	return service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		const remove = `
 			DELETE FROM trusted_devices
 			WHERE id = $1

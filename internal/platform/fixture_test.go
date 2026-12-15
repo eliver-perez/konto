@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/eliver-perez/konto/internal/auth"
+	"github.com/eliver-perez/konto/internal/notify"
+	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/platform"
 	"github.com/eliver-perez/konto/internal/testdb"
 )
@@ -59,7 +61,9 @@ type fixture struct {
 	database *testdb.Database
 	access   *auth.Service
 	platform *platform.Service
-	clock    *fakeClock
+	// mail es la cola de correo de los servicios: con ella las pruebas descifran lo encolado.
+	mail  *notify.Queue
+	clock *fakeClock
 	// admin es el superadministrador que opera el panel en la prueba.
 	admin   platform.Actor
 	request auth.RequestInfo
@@ -71,9 +75,15 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	database := testdb.New(t)
 	clock := &fakeClock{current: time.Date(2026, time.December, 14, 18, 0, 0, 0, time.UTC)}
+	dataKey := bytes.Repeat([]byte{7}, 32)
+	mail, err := notify.NewQueue(dataKey)
+	if err != nil {
+		t.Fatalf("no se pudo crear la cola de correo: %v", err)
+	}
 	access, err := auth.NewService(auth.Options{
 		Database:   database.App,
-		DataKey:    bytes.Repeat([]byte{7}, 32),
+		DataKey:    dataKey,
+		Mail:       mail,
 		PublicURL:  testPublicURL,
 		HashParams: fastHash,
 		Clock:      clock.Now,
@@ -89,7 +99,8 @@ func newFixture(t *testing.T) *fixture {
 		ctx:      ctx,
 		database: database,
 		access:   access,
-		platform: platform.NewService(database.App, access, clock.Now),
+		platform: platform.NewService(database.App, access, mail, clock.Now),
+		mail:     mail,
 		clock:    clock,
 		request:  auth.RequestInfo{IP: netip.MustParseAddr("203.0.113.10"), UserAgent: testUserAgent},
 	}
@@ -239,18 +250,7 @@ func (f *fixture) mailCount(kind string, to string) int {
 // mailToken saca el token del enlace del correo más reciente de un tipo para un destinatario.
 func (f *fixture) mailToken(kind string, to string) string {
 	f.t.Helper()
-	const query = `
-		SELECT body_text
-		FROM email_outbox
-		WHERE kind = $1
-		  AND to_email = $2
-		ORDER BY created_at DESC, id DESC
-		LIMIT 1`
-	var text string
-	if err := f.database.Owner.Pool().QueryRow(f.ctx, query, kind, to).Scan(&text); err != nil {
-		f.t.Fatalf("no hay correo %s para %s: %v", kind, to, err)
-	}
-	return tokenOf(f.t, text)
+	return tokenOf(f.t, notifytest.LastText(f.ctx, f.t, f.database.Owner.Pool(), f.mail, kind, to))
 }
 
 // auditCount cuenta los registros de bitácora de una acción sobre una entidad.

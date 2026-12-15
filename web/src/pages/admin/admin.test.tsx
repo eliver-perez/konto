@@ -293,6 +293,37 @@ describe("usuarios", () => {
     expect(dialog.getByText(/Vence el/)).toBeTruthy();
   });
 
+  it("a quien le revocó el acceso su titular lo marca y deja desactivarlo o reactivarlo", async () => {
+    fakeApi({
+      "GET /admin/users": {
+        body: {
+          items: [
+            adminUserOf({
+              id: "u-luis",
+              name: "Luis Revocado",
+              email: "luis@ejemplo.test",
+              status: "disabled",
+              revoked_by_owner: true,
+              is_client_owner: false,
+              active_sessions: 0,
+            }),
+          ],
+          next_cursor: "",
+        },
+      },
+    });
+    renderAdmin(<UsersPage />);
+
+    expect(await screen.findByText("Revocado por su titular")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Administrar" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Luis Revocado" }));
+    const offered = dialog
+      .getAllByRole("button")
+      .map((button) => button.textContent)
+      .filter((text) => text !== "" && text !== "Cerrar");
+    expect(offered).toEqual(["Desactivar", "Reactivar"]);
+  });
+
   it("explica la operación, la ejecuta al confirmar y actualiza la fila", async () => {
     const locked = adminUserOf({ locked: true, locked_until: "2026-12-09T20:20:00Z" });
     const api = fakeApi({

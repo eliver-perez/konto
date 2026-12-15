@@ -3,7 +3,8 @@
 //
 // Aquí vive todo lo que protege una petición antes de llegar a la lógica: encabezados de
 // seguridad (sección 5.5), origen de la petición, sesión por cookie y token CSRF (sección
-// 5.2). Los manejadores solo traducen entre HTTP y los servicios de acceso y de plataforma.
+// 5.2). Los manejadores solo traducen entre HTTP y los servicios de acceso, de plataforma y
+// de espacios. Las rutas y lo que cada una exige están en una sola tabla (routes.go).
 package httpapi
 
 import (
@@ -19,6 +20,7 @@ import (
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/db"
 	"github.com/eliver-perez/konto/internal/platform"
+	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/version"
 )
 
@@ -26,8 +28,11 @@ import (
 type Options struct {
 	// Access es el servicio de acceso (sesiones, contraseñas, dos pasos).
 	Access *auth.Service
-	// Platform es el servicio del panel del superadministrador.
+	// Platform es el servicio del panel del superadministrador y de la configuración del
+	// cliente por su titular.
 	Platform *platform.Service
+	// Spaces es el servicio de los espacios, con su autorización por rol.
+	Spaces *spaces.Service
 	// Database es la conexión de la aplicación. Aquí solo se usa para consultar la bitácora
 	// y para comprobar que la base responde.
 	Database *db.DB
@@ -51,6 +56,7 @@ type Options struct {
 type Server struct {
 	access         *auth.Service
 	platform       *platform.Service
+	spaces         *spaces.Service
 	database       *db.DB
 	logger         *slog.Logger
 	origin         string
@@ -62,8 +68,17 @@ type Server struct {
 
 // New arma la API completa y devuelve el manejador HTTP que la sirve.
 func New(options Options) (http.Handler, error) {
-	if options.Access == nil || options.Platform == nil || options.Database == nil || options.Logger == nil {
-		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, base o registro)")
+	server, err := newServer(options)
+	if err != nil {
+		return nil, err
+	}
+	return server.handler(server.routes())
+}
+
+// newServer comprueba las dependencias y arma el servidor, todavía sin registrar rutas.
+func newServer(options Options) (*Server, error) {
+	if options.Access == nil || options.Platform == nil || options.Spaces == nil || options.Database == nil || options.Logger == nil {
+		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, espacios, base o registro)")
 	}
 	origin, err := originOf(options.PublicURL)
 	if err != nil {
@@ -76,6 +91,7 @@ func New(options Options) (http.Handler, error) {
 	server := &Server{
 		access:         options.Access,
 		platform:       options.Platform,
+		spaces:         options.Spaces,
 		database:       options.Database,
 		logger:         options.Logger,
 		origin:         origin,
@@ -84,7 +100,7 @@ func New(options Options) (http.Handler, error) {
 		static:         options.Static,
 		clock:          clock,
 	}
-	return server.handler(), nil
+	return server, nil
 }
 
 // originOf devuelve el origen (esquema, dominio y puerto) de una dirección, escrito como lo
@@ -104,55 +120,16 @@ func originOf(address string) (string, error) {
 	return parsed.Scheme + "://" + host, nil
 }
 
-// handler registra las rutas y las envuelve con el middleware.
-//
-// Cada ruta declara lo que exige con su guardia: ninguna (pública), pending (la sesión
-// intermedia de dos pasos), account (una sesión completa, para lo de la propia cuenta) o
-// admin (superadministrador con dos pasos activos).
-func (server *Server) handler() http.Handler {
+// handler registra las rutas de una tabla (la de routes.go), cada una con su guardia, y las
+// envuelve con el middleware.
+func (server *Server) handler(table []route) (http.Handler, error) {
+	if err := checkRoutes(table); err != nil {
+		return nil, err
+	}
 	api := http.NewServeMux()
-
-	api.HandleFunc("GET /api/v1/health", server.handleHealth)
-
-	// Acceso.
-	api.HandleFunc("GET /api/v1/auth/session", server.handleSession)
-	api.HandleFunc("POST /api/v1/auth/login", server.handleLogin)
-	api.HandleFunc("POST /api/v1/auth/login/2fa", server.pending(server.handleLoginTwoFactor))
-	api.HandleFunc("POST /api/v1/auth/logout", server.handleLogout)
-	api.HandleFunc("POST /api/v1/auth/password/forgot", server.handleForgotPassword)
-	api.HandleFunc("POST /api/v1/auth/password/reset", server.handleResetPassword)
-	api.HandleFunc("POST /api/v1/auth/link/check", server.handleCheckLink)
-	api.HandleFunc("POST /api/v1/auth/invitation/accept", server.handleAcceptInvitation)
-
-	// Mi cuenta.
-	api.HandleFunc("GET /api/v1/account", server.account(server.handleAccount))
-	api.HandleFunc("POST /api/v1/account/password", server.account(server.handleChangePassword))
-	api.HandleFunc("POST /api/v1/account/2fa/setup", server.account(server.handleTwoFactorSetup))
-	api.HandleFunc("POST /api/v1/account/2fa/enable", server.account(server.handleTwoFactorEnable))
-	api.HandleFunc("POST /api/v1/account/2fa/disable", server.account(server.handleTwoFactorDisable))
-	api.HandleFunc("POST /api/v1/account/2fa/recovery-codes", server.account(server.handleRecoveryCodes))
-	api.HandleFunc("GET /api/v1/account/sessions", server.account(server.handleListSessions))
-	api.HandleFunc("DELETE /api/v1/account/sessions/{id}", server.account(server.handleRevokeSession))
-	api.HandleFunc("POST /api/v1/account/sessions/revoke-others", server.account(server.handleRevokeOtherSessions))
-	api.HandleFunc("GET /api/v1/account/trusted-devices", server.account(server.handleListTrustedDevices))
-	api.HandleFunc("DELETE /api/v1/account/trusted-devices/{id}", server.account(server.handleDeleteTrustedDevice))
-
-	// Panel del superadministrador.
-	api.HandleFunc("GET /api/v1/admin/clients", server.admin(server.handleListClients))
-	api.HandleFunc("POST /api/v1/admin/clients", server.admin(server.handleCreateClient))
-	api.HandleFunc("GET /api/v1/admin/clients/{id}", server.admin(server.handleGetClient))
-	api.HandleFunc("PATCH /api/v1/admin/clients/{id}", server.admin(server.handleUpdateClient))
-	api.HandleFunc("POST /api/v1/admin/clients/{id}/suspend", server.admin(server.handleClientAction(server.platform.SuspendClient)))
-	api.HandleFunc("POST /api/v1/admin/clients/{id}/reactivate", server.admin(server.handleClientAction(server.platform.ReactivateClient)))
-	api.HandleFunc("GET /api/v1/admin/users", server.admin(server.handleListUsers))
-	api.HandleFunc("POST /api/v1/admin/users/{id}/disable", server.admin(server.handleUserAction(server.platform.DisableUser)))
-	api.HandleFunc("POST /api/v1/admin/users/{id}/enable", server.admin(server.handleUserAction(server.platform.EnableUser)))
-	api.HandleFunc("POST /api/v1/admin/users/{id}/revoke-sessions", server.admin(server.handleUserAction(server.platform.RevokeUserSessions)))
-	api.HandleFunc("POST /api/v1/admin/users/{id}/reset-2fa", server.admin(server.handleUserAction(server.platform.ResetUserTwoFactor)))
-	api.HandleFunc("POST /api/v1/admin/users/{id}/resend-invitation", server.admin(server.handleUserAction(server.platform.ResendInvitation)))
-	api.HandleFunc("POST /api/v1/admin/users/{id}/unlock", server.admin(server.handleUserAction(server.platform.UnlockUser)))
-	api.HandleFunc("GET /api/v1/admin/audit", server.admin(server.handleListAudit))
-
+	for _, entry := range table {
+		api.HandleFunc(entry.method+" "+entry.path, server.guard(entry))
+	}
 	// Cualquier otra ruta bajo /api/ es un error en JSON, nunca la página del frontend.
 	api.HandleFunc("/api/", server.handleUnknownRoute)
 
@@ -163,7 +140,7 @@ func (server *Server) handler() http.Handler {
 	} else {
 		root.HandleFunc("/", http.NotFound)
 	}
-	return server.requestLog(server.securityHeaders(server.recoverer(root)))
+	return server.requestLog(server.securityHeaders(server.recoverer(root))), nil
 }
 
 // handleHealth dice si el servidor está en pie y la base responde. Lo usan scripts/dev.sh y

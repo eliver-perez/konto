@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/platform"
 )
 
@@ -128,6 +129,13 @@ func (run *runner) adminResetTwoFactor(ctx context.Context, arguments []string) 
 	if err := loaded.RequireOwner(); err != nil {
 		return fmt.Errorf("configuración: %w", err)
 	}
+	if err := loaded.RequireDataKey(); err != nil {
+		return fmt.Errorf("configuración: %w (el aviso al usuario se guarda cifrado en la cola de correo)", err)
+	}
+	mail, err := notify.NewQueue(loaded.DataKey)
+	if err != nil {
+		return fmt.Errorf("configuración: %w", err)
+	}
 	database, err := openOwnerDatabase(ctx, loaded, "konto-admin")
 	if err != nil {
 		return err
@@ -137,7 +145,7 @@ func (run *runner) adminResetTwoFactor(ctx context.Context, arguments []string) 
 	var user platform.User
 	err = database.InPlatform(ctx, func(tx pgx.Tx) error {
 		var err error
-		user, err = platform.ResetTwoFactorByEmail(ctx, tx, *email, run.env.Operator, time.Now())
+		user, err = platform.ResetTwoFactorByEmail(ctx, tx, mail, *email, run.env.Operator, time.Now())
 		return err
 	})
 	if errors.Is(err, platform.ErrNotFound) {

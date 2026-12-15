@@ -206,6 +206,142 @@ describe("verificación en dos pasos en Mi cuenta", () => {
   });
 });
 
+describe("cambiar de app autenticadora", () => {
+  /** Cuenta con la verificación en dos pasos activa y obligatoria. */
+  const ACCOUNT = {
+    body: {
+      two_factor_enabled: true,
+      two_factor_required: true,
+      recovery_codes_remaining: 10,
+      password_changed_at: null,
+    },
+  };
+
+  /** Lo que el servidor entrega para registrar la cuenta en la app nueva. */
+  const SETUP = {
+    body: { secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/Konto:ana", qr_png: "aGVsbG8=" },
+  };
+
+  it("pide la contraseña y un código vigente, muestra el QR nuevo y lo confirma", async () => {
+    const api = fakeApi({
+      "GET /account": ACCOUNT,
+      "POST /account/2fa/setup": SETUP,
+      "POST /account/2fa/enable": { body: { recovery_codes: ["nuev-ocod-igo1-aaaa"] } },
+    });
+    const onChanged = vi.fn();
+    const { context } = renderWithSession(<TwoFactorSection onChanged={onChanged} />);
+
+    // Se ofrece también a quien no puede desactivarla: es el único camino para cambiar de app.
+    expect(await screen.findByText(/no se puede desactivar/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cambiar de app autenticadora" }));
+
+    let dialog = within(screen.getByRole("dialog", { name: "Cambiar de app autenticadora" }));
+    expect(
+      dialog.getByText(/Tu app actual sigue funcionando hasta que confirmes la nueva/),
+    ).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText("Tu contraseña"), { target: { value: PASSWORD } });
+    fireEvent.change(dialog.getByLabelText("Código de verificación"), {
+      target: { value: " 123456 " },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Continuar" }));
+
+    // Segundo paso: el QR y la clave de la app nueva.
+    const qr = await screen.findByAltText(
+      "Código QR para registrar tu cuenta en la app autenticadora",
+    );
+    expect(qr.getAttribute("src")).toBe("data:image/png;base64,aGVsbG8=");
+    expect(api.lastCall("POST /account/2fa/setup").body).toEqual({
+      password: PASSWORD,
+      code: "123456",
+    });
+    // Todavía no cambia nada: falta confirmar con la app nueva.
+    expect(api.callsTo("POST /account/2fa/enable")).toHaveLength(0);
+    dialog = within(screen.getByRole("dialog", { name: "Cambiar de app autenticadora" }));
+    expect(dialog.getByText("JBSW Y3DP EHPK 3PXP")).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText("Código de 6 dígitos que muestra la app"), {
+      target: { value: "654321" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Confirmar el cambio" }));
+
+    // Tercer paso: los códigos de recuperación nuevos.
+    const list = await screen.findByRole("list", { name: "Códigos de recuperación" });
+    expect(list.textContent).toContain("nuev-ocod-igo1-aaaa");
+    expect(api.lastCall("POST /account/2fa/enable").body).toEqual({ code: "654321" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Ya guardé mis códigos" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Al terminar se vuelve a leer la cuenta y se avisa a la página: los dispositivos
+    // recordados se olvidaron.
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(context.refresh).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api.callsTo("GET /account").length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("un código vigente incorrecto se marca en el campo y no avanza", async () => {
+    fakeApi({
+      "GET /account": ACCOUNT,
+      "POST /account/2fa/setup": apiError(400, "invalid_code", "El código no es correcto.", {
+        fields: { code: "El código no es correcto." },
+      }),
+    });
+    renderWithSession(<TwoFactorSection onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cambiar de app autenticadora" }));
+
+    const dialog = within(screen.getByRole("dialog", { name: "Cambiar de app autenticadora" }));
+    fireEvent.change(dialog.getByLabelText("Tu contraseña"), { target: { value: PASSWORD } });
+    fireEvent.change(dialog.getByLabelText("Código de verificación"), {
+      target: { value: "000000" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Continuar" }));
+
+    await dialog.findByRole("alert");
+    expect(dialog.getByLabelText("Código de verificación").getAttribute("aria-invalid")).toBe(
+      "true",
+    );
+    expect(screen.queryByAltText(/Código QR/)).toBeNull();
+  });
+
+  it("cancelar a la mitad no confirma nada: la app anterior sigue valiendo", async () => {
+    const api = fakeApi({
+      "GET /account": ACCOUNT,
+      "POST /account/2fa/setup": SETUP,
+    });
+    renderWithSession(<TwoFactorSection onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cambiar de app autenticadora" }));
+
+    let dialog = within(screen.getByRole("dialog", { name: "Cambiar de app autenticadora" }));
+    fireEvent.change(dialog.getByLabelText("Tu contraseña"), { target: { value: PASSWORD } });
+    fireEvent.change(dialog.getByLabelText("Código de verificación"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Continuar" }));
+    await screen.findByAltText(/Código QR/);
+
+    dialog = within(screen.getByRole("dialog", { name: "Cambiar de app autenticadora" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Cancelar" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.callsTo("POST /account/2fa/enable")).toHaveLength(0);
+  });
+
+  it("no se ofrece a quien todavía no tiene la verificación en dos pasos", async () => {
+    fakeApi({
+      "GET /account": {
+        body: {
+          two_factor_enabled: false,
+          two_factor_required: false,
+          recovery_codes_remaining: 0,
+          password_changed_at: null,
+        },
+      },
+    });
+    renderWithSession(<TwoFactorSection onChanged={() => undefined} />);
+
+    await screen.findByText("Desactivada");
+    expect(screen.queryByRole("button", { name: "Cambiar de app autenticadora" })).toBeNull();
+  });
+});
+
 describe("sesiones abiertas", () => {
   const SESSIONS = {
     items: [

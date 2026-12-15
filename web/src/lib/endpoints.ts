@@ -1,5 +1,5 @@
 // Una función por cada operación de la API. Las pantallas llaman a estas funciones y nunca
-// arman las rutas a mano. El contrato está en internal/httpapi/server.go.
+// arman las rutas a mano. El contrato está en internal/httpapi/routes.go.
 
 import { queryString, request } from "./api";
 import type {
@@ -11,19 +11,39 @@ import type {
   ClientDetail,
   ClientFilter,
   ClientInput,
+  ClientSpace,
   ClientUpdate,
+  ClientUser,
+  ClientUserAction,
   ItemList,
   LinkInfo,
   LinkKind,
+  MemberInput,
+  MemberList,
+  OwnClient,
   Page,
+  PeopleList,
+  Person,
+  PersonInput,
+  PersonUpdate,
   RecoveryCodes,
   SessionInfo,
   SessionState,
+  Space,
+  SpaceAuditFilter,
+  SpaceInput,
+  SpaceMember,
+  SpaceOverview,
   TrustedDevice,
   TwoFactorSetupData,
   UserAction,
   UserFilter,
 } from "./types";
+
+/** Escribe un identificador dentro de una ruta. */
+function segment(id: string): string {
+  return encodeURIComponent(id);
+}
 
 // --- Acceso ------------------------------------------------------------------------------
 
@@ -82,9 +102,17 @@ export function changePassword(currentPassword: string, newPassword: string): Pr
   });
 }
 
-/** Inicia la activación de la verificación en dos pasos. */
-export function beginTwoFactorSetup(password: string): Promise<TwoFactorSetupData> {
-  return request("POST", "/account/2fa/setup", { password });
+/**
+ * Inicia la activación de la verificación en dos pasos, o el cambio de app autenticadora si
+ * la cuenta ya la tiene activa. En el cambio el servidor pide además un código vigente (de
+ * la app actual o de recuperación); la app anterior sigue valiendo hasta confirmar la nueva.
+ */
+export function beginTwoFactorSetup(password: string, code?: string): Promise<TwoFactorSetupData> {
+  return request(
+    "POST",
+    "/account/2fa/setup",
+    code === undefined ? { password } : { password, code },
+  );
 }
 
 /** Confirma la activación con un código de la app. Devuelve los códigos de recuperación. */
@@ -172,4 +200,125 @@ export function runUserAction(id: string, action: UserAction): Promise<AdminUser
 /** Una página de la bitácora de plataforma, de lo más reciente a lo más antiguo. */
 export function listAudit(filter: AuditFilter, cursor: string): Promise<Page<AuditItem>> {
   return request("GET", `/admin/audit${queryString({ ...filter, cursor })}`);
+}
+
+// --- Configuración del cliente (su titular) ----------------------------------------------
+
+/** El cliente de la sesión con sus usuarios. Solo para su titular. */
+export function fetchOwnClient(): Promise<OwnClient> {
+  return request("GET", "/client");
+}
+
+/** Exige, o deja de exigir, la verificación en dos pasos a todos los usuarios del cliente. */
+export function setRequireTwoFactor(required: boolean): Promise<OwnClient> {
+  return request("PATCH", "/client", { require_2fa: required });
+}
+
+/** Invita a un usuario adicional al cliente. Recibe la invitación por correo. */
+export function inviteClientUser(name: string, email: string): Promise<ClientUser> {
+  return request("POST", "/client/users", { name, email });
+}
+
+/** Ejecuta una operación del titular sobre un usuario de su cliente y devuelve cómo quedó. */
+export function runClientUserAction(id: string, action: ClientUserAction): Promise<ClientUser> {
+  return request("POST", `/client/users/${segment(id)}/${action}`);
+}
+
+/** Todos los espacios del cliente, archivados incluidos. */
+export function listClientSpaces(): Promise<ItemList<ClientSpace>> {
+  return request("GET", "/client/spaces");
+}
+
+/** Crea un espacio en el cliente. */
+export function createSpace(input: SpaceInput): Promise<Space> {
+  return request("POST", "/client/spaces", input);
+}
+
+/** Cambia el nombre de un espacio. */
+export function renameSpace(id: string, name: string): Promise<Space> {
+  return request("PATCH", `/client/spaces/${segment(id)}`, { name });
+}
+
+/** Archiva un espacio: deja de usarse, sin borrar nada. */
+export function archiveSpace(id: string): Promise<Space> {
+  return request("POST", `/client/spaces/${segment(id)}/archive`);
+}
+
+/** Restaura un espacio archivado. */
+export function restoreSpace(id: string): Promise<Space> {
+  return request("POST", `/client/spaces/${segment(id)}/restore`);
+}
+
+// --- Espacios ----------------------------------------------------------------------------
+
+/** Los espacios donde el usuario tiene rol y el último que usó. */
+export function fetchSpaces(): Promise<SpaceOverview> {
+  return request("GET", "/spaces");
+}
+
+/** Avisa al servidor qué espacio está usando el usuario, para abrirle ese la siguiente vez. */
+export function selectSpace(id: string): Promise<void> {
+  return request("POST", `/spaces/${segment(id)}/select`);
+}
+
+/** Cambia la zona horaria de un espacio. */
+export function setSpaceTimezone(id: string, timezone: string): Promise<Space> {
+  return request("PATCH", `/spaces/${segment(id)}`, { timezone });
+}
+
+/** Miembros de un espacio y los usuarios del cliente que todavía no tienen rol en él. */
+export function listMembers(spaceId: string): Promise<MemberList> {
+  return request("GET", `/spaces/${segment(spaceId)}/members`);
+}
+
+/** Da a un usuario un rol en el espacio, o le cambia el que tiene. */
+export function setMember(
+  spaceId: string,
+  userId: string,
+  input: MemberInput,
+): Promise<SpaceMember> {
+  return request("PUT", `/spaces/${segment(spaceId)}/members/${segment(userId)}`, input);
+}
+
+/** Le quita a un usuario su rol en el espacio. */
+export function removeMember(spaceId: string, userId: string): Promise<void> {
+  return request("DELETE", `/spaces/${segment(spaceId)}/members/${segment(userId)}`);
+}
+
+/** Personas de un espacio, archivadas incluidas, y los colores que se pueden elegir. */
+export function listPeople(spaceId: string): Promise<PeopleList> {
+  return request("GET", `/spaces/${segment(spaceId)}/people`);
+}
+
+/** Crea una persona en el espacio. */
+export function createPerson(spaceId: string, input: PersonInput): Promise<Person> {
+  return request("POST", `/spaces/${segment(spaceId)}/people`, input);
+}
+
+/** Cambia el nombre, el color o el usuario ligado de una persona. */
+export function updatePerson(
+  spaceId: string,
+  personId: string,
+  changes: PersonUpdate,
+): Promise<Person> {
+  return request("PATCH", `/spaces/${segment(spaceId)}/people/${segment(personId)}`, changes);
+}
+
+/** Archiva una persona: deja de ofrecerse, sin borrar nada. */
+export function archivePerson(spaceId: string, personId: string): Promise<Person> {
+  return request("POST", `/spaces/${segment(spaceId)}/people/${segment(personId)}/archive`);
+}
+
+/** Restaura una persona archivada. */
+export function restorePerson(spaceId: string, personId: string): Promise<Person> {
+  return request("POST", `/spaces/${segment(spaceId)}/people/${segment(personId)}/restore`);
+}
+
+/** Una página de la bitácora de un espacio, de lo más reciente a lo más antiguo. */
+export function listSpaceAudit(
+  spaceId: string,
+  filter: SpaceAuditFilter,
+  cursor: string,
+): Promise<Page<AuditItem>> {
+  return request("GET", `/spaces/${segment(spaceId)}/audit${queryString({ ...filter, cursor })}`);
 }

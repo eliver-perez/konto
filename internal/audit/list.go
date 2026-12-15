@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/eliver-perez/konto/internal/db"
 )
 
 // Límites del tamaño de página de la consulta de bitácora.
@@ -229,14 +231,16 @@ func encodeCursor(at time.Time, id string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
-// decodeCursor interpreta un cursor producido por encodeCursor.
+// decodeCursor interpreta un cursor producido por encodeCursor. El identificador tiene que
+// tener la forma de un UUID: si no, la consulta fallaría al convertirlo y respondería con un
+// error interno en lugar de decir que el cursor no es válido.
 func decodeCursor(cursor string) (time.Time, string, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
 		return time.Time{}, "", ErrInvalidCursor
 	}
 	stamp, id, found := strings.Cut(string(raw), "|")
-	if !found || len(id) != 36 {
+	if !found || !db.IsUUID(id) {
 		return time.Time{}, "", ErrInvalidCursor
 	}
 	at, err := time.Parse(time.RFC3339Nano, stamp)
@@ -244,4 +248,136 @@ func decodeCursor(cursor string) (time.Time, string, error) {
 		return time.Time{}, "", ErrInvalidCursor
 	}
 	return at, id, nil
+}
+
+// SpaceFilter son los filtros de la bitácora de un espacio (sección 14): fecha, usuario, tipo
+// de entidad y acción.
+type SpaceFilter struct {
+	// UserID deja solo lo que hizo ese usuario. Vacío no filtra.
+	UserID string
+	// Entity deja solo los registros de ese tipo de entidad (una de SpaceEntities). Vacío no filtra.
+	Entity string
+	// Action deja solo los registros de esa acción (una de SpaceActions). Vacío no filtra.
+	Action string
+	// From y To acotan la fecha: desde From (incluido) hasta To (excluido). El valor cero no acota.
+	From time.Time
+	To   time.Time
+	// Cursor es el valor de NextCursor de la página anterior. Vacío pide la primera página.
+	Cursor string
+	// Limit es el tamaño de página. Cero usa el tamaño por omisión.
+	Limit int
+}
+
+// ListSpace devuelve una página de la bitácora de un espacio, de lo más reciente a lo más
+// antiguo. La transacción debe tener el alcance de un usuario que sea Titular del espacio: la
+// política de la tabla no deja leerla a nadie más, y quien llama ya lo comprobó con el
+// servicio de autorización.
+//
+// Los nombres de quien hizo cada cosa y del usuario afectado salen del directorio del cliente
+// (la vista client_directory), no de la tabla users, que con alcance de usuario solo deja ver
+// la fila propia.
+func ListSpace(ctx context.Context, tx pgx.Tx, spaceID string, filter SpaceFilter) (Page, error) {
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = defaultPageSize
+	}
+	if limit > maxPageSize {
+		limit = maxPageSize
+	}
+
+	var cursorTime any
+	var cursorID any
+	if filter.Cursor != "" {
+		at, id, err := decodeCursor(filter.Cursor)
+		if err != nil {
+			return Page{}, err
+		}
+		cursorTime, cursorID = at, id
+	}
+
+	const query = `
+		SELECT
+			a.id,
+			a.created_at,
+			a.action,
+			a.entity,
+			coalesce(a.entity_id::text, ''),
+			coalesce(a.user_id::text, ''),
+			coalesce(actor.name, ''),
+			coalesce(actor.email, ''),
+			coalesce(target_person.name, target_member.name, target_space.name, ''),
+			coalesce(host(a.ip), ''),
+			a.before,
+			a.after
+		FROM audit_log a
+		LEFT JOIN client_directory actor
+			ON actor.id = a.user_id
+		LEFT JOIN people target_person
+			ON a.entity = 'person' AND target_person.id = a.entity_id
+		LEFT JOIN client_directory target_member
+			ON a.entity = 'member' AND target_member.id = a.entity_id
+		LEFT JOIN spaces target_space
+			ON a.entity = 'space' AND target_space.id = a.entity_id
+		WHERE a.space_id = $1
+		  AND ($2::uuid IS NULL OR a.user_id = $2)
+		  AND ($3::text IS NULL OR a.entity = $3)
+		  AND ($4::text IS NULL OR a.action = $4)
+		  AND ($5::timestamptz IS NULL OR a.created_at >= $5)
+		  AND ($6::timestamptz IS NULL OR a.created_at < $6)
+		  AND ($7::timestamptz IS NULL OR (a.created_at, a.id) < ($7, $8::uuid))
+		ORDER BY a.created_at DESC, a.id DESC
+		LIMIT $9`
+
+	// Se pide una fila de más para saber si hay página siguiente.
+	rows, err := tx.Query(ctx, query,
+		spaceID,
+		nullable(filter.UserID),
+		nullable(filter.Entity),
+		nullable(filter.Action),
+		timeOrNull(filter.From),
+		timeOrNull(filter.To),
+		cursorTime,
+		cursorID,
+		limit+1,
+	)
+	if err != nil {
+		return Page{}, fmt.Errorf("bitácora: no se pudo consultar la del espacio: %w", err)
+	}
+	defer rows.Close()
+
+	page := Page{Items: []Item{}}
+	for rows.Next() {
+		var item Item
+		var before, after []byte
+		err := rows.Scan(
+			&item.ID,
+			&item.CreatedAt,
+			&item.Action,
+			&item.Entity,
+			&item.EntityID,
+			&item.ActorID,
+			&item.ActorName,
+			&item.ActorEmail,
+			&item.Target,
+			&item.IP,
+			&before,
+			&after,
+		)
+		if err != nil {
+			return Page{}, fmt.Errorf("bitácora: no se pudo leer un registro: %w", err)
+		}
+		item.Before = rawOrNull(before)
+		item.After = rawOrNull(after)
+		page.Items = append(page.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return Page{}, fmt.Errorf("bitácora: no se pudo leer la consulta: %w", err)
+	}
+
+	if len(page.Items) > limit {
+		page.Items = page.Items[:limit]
+		last := page.Items[limit-1]
+		page.NextCursor = encodeCursor(last.CreatedAt, last.ID)
+	}
+	return page, nil
 }

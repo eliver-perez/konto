@@ -39,7 +39,7 @@ type TwoFactorSetup struct {
 // Summary devuelve el estado de la cuenta del usuario.
 func (service *Service) Summary(ctx context.Context, identity Identity) (AccountSummary, error) {
 	var summary AccountSummary
-	err := service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err := service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		const query = `
 			SELECT
 				u.totp_enabled,
@@ -88,7 +88,7 @@ func (service *Service) confirmPassword(ctx context.Context, identity Identity, 
 
 	var hash string
 	var failure error
-	err := service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err := service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		hash, failure = "", nil
 		const query = `
 			SELECT
@@ -131,7 +131,7 @@ func (service *Service) confirmPassword(ctx context.Context, identity Identity, 
 		return hash, nil
 	}
 
-	err = service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err = service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		failure = nil
 		// Mientras se verificaba pudieron pasar otras peticiones: si alguna ya bloqueó la
 		// cuenta o cerró la sesión, este fallo no se cuenta otra vez.
@@ -243,7 +243,7 @@ func (service *Service) ChangePassword(ctx context.Context, identity Identity, c
 
 	now := service.now()
 	var failure error
-	err = service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err = service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		failure = nil
 		user, stop, err := lockConfirmedUser(ctx, tx, identity, confirmed, now)
 		if err != nil || stop != nil {
@@ -273,7 +273,7 @@ func (service *Service) ChangePassword(ctx context.Context, identity Identity, c
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.PasswordChanged(user.recipient(), now, info.ipText(), false))
+		return service.mail.Enqueue(ctx, tx, notify.PasswordChanged(user.recipient(), now, info.ipText(), false))
 	})
 	if err != nil {
 		return err
@@ -330,7 +330,7 @@ func (service *Service) BeginTwoFactorSetup(ctx context.Context, identity Identi
 
 	now := service.now()
 	var failure error
-	err = service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err = service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		failure = nil
 		user, stop, err := lockConfirmedUser(ctx, tx, identity, confirmed, now)
 		if err != nil || stop != nil {
@@ -378,7 +378,7 @@ func (service *Service) ConfirmTwoFactorSetup(ctx context.Context, identity Iden
 	var codes []string
 	var failure error
 
-	err := service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err := service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		codes, failure = nil, nil
 		user, stop, err := lockSessionUser(ctx, tx, identity, now)
 		if err != nil || stop != nil {
@@ -440,7 +440,7 @@ func (service *Service) ConfirmTwoFactorSetup(ctx context.Context, identity Iden
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.TwoFactorEnabled(user.recipient(), now, replaced))
+		return service.mail.Enqueue(ctx, tx, notify.TwoFactorEnabled(user.recipient(), now, replaced))
 	})
 	if err != nil {
 		return nil, err
@@ -538,7 +538,7 @@ func (service *Service) DisableTwoFactor(ctx context.Context, identity Identity,
 	}
 	now := service.now()
 	var failure error
-	err = service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err = service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		failure = nil
 		user, stop, err := lockConfirmedUser(ctx, tx, identity, confirmed, now)
 		if err != nil || stop != nil {
@@ -571,7 +571,7 @@ func (service *Service) DisableTwoFactor(ctx context.Context, identity Identity,
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.TwoFactorDisabled(user.recipient(), now))
+		return service.mail.Enqueue(ctx, tx, notify.TwoFactorDisabled(user.recipient(), now))
 	})
 	if err != nil {
 		return err
@@ -613,7 +613,7 @@ func (service *Service) RegenerateRecoveryCodes(ctx context.Context, identity Id
 	now := service.now()
 	var codes []string
 	var failure error
-	err = service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err = service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		codes, failure = nil, nil
 		user, stop, err := lockConfirmedUser(ctx, tx, identity, confirmed, now)
 		if err != nil || stop != nil {
@@ -643,7 +643,7 @@ func (service *Service) RegenerateRecoveryCodes(ctx context.Context, identity Id
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.RecoveryCodesRegenerated(user.recipient(), now))
+		return service.mail.Enqueue(ctx, tx, notify.RecoveryCodesRegenerated(user.recipient(), now))
 	})
 	if err != nil {
 		return nil, err

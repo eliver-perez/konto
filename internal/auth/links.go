@@ -67,6 +67,20 @@ func (service *Service) IssueInvitationTx(ctx context.Context, tx pgx.Tx, userID
 	return IssueInvitation(ctx, tx, userID, service.publicURL, service.now())
 }
 
+// NewInvitationLink genera un enlace de invitación sin guardarlo: devuelve la dirección
+// completa, el hash del token (lo único que llega a la base), el momento de emisión y el
+// vencimiento.
+//
+// Lo usa el titular de un cliente al invitar a sus usuarios: con su alcance no puede escribir
+// en auth_tokens, así que le pasa el hash a la función konto_owner_issue_invitation de la
+// base, que comprueba que quien llama es el titular y que la cuenta todavía no tiene
+// credenciales (D-029).
+func (service *Service) NewInvitationLink() (link string, tokenHash []byte, issued time.Time, expires time.Time) {
+	token, hash := newToken()
+	issued = service.now()
+	return InvitationLink(service.publicURL, token), hash, issued, issued.Add(InvitationLifetime)
+}
+
 // lockToken busca un enlace vigente por su token y bloquea su fila hasta el final de la
 // transacción, para que no se pueda usar dos veces a la vez. Devuelve el identificador del
 // enlace y el de su usuario, o ErrInvalidToken si no existe, ya se usó o venció.
@@ -293,7 +307,7 @@ func (service *Service) RequestPasswordReset(ctx context.Context, email string, 
 			return err
 		}
 		message := notify.PasswordReset(user.recipient(), PasswordResetLink(service.publicURL, token), PasswordResetLifetime)
-		return notify.Enqueue(ctx, tx, message)
+		return service.mail.Enqueue(ctx, tx, message)
 	})
 	if err != nil {
 		return err
@@ -366,7 +380,7 @@ func (service *Service) ResetPassword(ctx context.Context, token string, passwor
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.PasswordChanged(user.recipient(), now, info.ipText(), true))
+		return service.mail.Enqueue(ctx, tx, notify.PasswordChanged(user.recipient(), now, info.ipText(), true))
 	})
 }
 

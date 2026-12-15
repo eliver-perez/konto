@@ -317,6 +317,12 @@ type sessionState struct {
 // sessionHandler es un manejador que exige sesión: recibe la sesión ya comprobada por su guardia.
 type sessionHandler func(w http.ResponseWriter, r *http.Request, session sessionState)
 
+// panelHandler es un manejador del panel del superadministrador. No recibe la sesión sino al
+// superadministrador como autor de la operación (platform.Actor), que solo arma la guardia
+// después de comprobar que lo es. Al ser de otro tipo, un manejador del panel no se puede
+// declarar como ruta de la aplicación ni de Mi cuenta: no compilaría.
+type panelHandler func(w http.ResponseWriter, r *http.Request, actor platform.Actor)
+
 // requestInfo junta los datos de la petición que le interesan al servicio de acceso.
 func (server *Server) requestInfo(r *http.Request) auth.RequestInfo {
 	return auth.RequestInfo{
@@ -328,10 +334,21 @@ func (server *Server) requestInfo(r *http.Request) auth.RequestInfo {
 }
 
 // actor devuelve al superadministrador de la sesión como autor de una operación del panel.
+// Solo lo llama la guardia, después de comprobar que la sesión es de un superadministrador
+// con los dos pasos activos.
 func (server *Server) actor(r *http.Request, session sessionState) platform.Actor {
 	return platform.Actor{
 		UserID: session.identity.UserID,
 		IP:     clientIPFrom(r.Context()),
+	}
+}
+
+// caller devuelve al usuario de la sesión como quien hace una operación sobre su cliente o
+// sobre un espacio: su identidad completa, con la que los servicios deciden qué puede hacer.
+func (server *Server) caller(r *http.Request, session sessionState) platform.Caller {
+	return platform.Caller{
+		Identity: session.identity,
+		IP:       clientIPFrom(r.Context()),
 	}
 }
 
@@ -363,7 +380,8 @@ func validCSRF(r *http.Request, token string) bool {
 }
 
 // requireSession comprueba que la petición trae una sesión del tipo pedido (intermedia o
-// completa) y, si modifica datos, el token CSRF. Si algo falta escribe el error y devuelve false.
+// completa) y, si modifica datos, el token CSRF. Si algo falta escribe el error y devuelve
+// false. Solo la llama guard (routes.go), que decide lo demás según el tipo de ruta.
 func (server *Server) requireSession(w http.ResponseWriter, r *http.Request, wantPending bool) (sessionState, bool) {
 	session, err := server.readSession(r)
 	if err != nil {
@@ -385,52 +403,4 @@ func (server *Server) requireSession(w http.ResponseWriter, r *http.Request, wan
 		return sessionState{}, false
 	}
 	return *session, true
-}
-
-// pending es la guardia del segundo paso del inicio de sesión: exige la sesión intermedia
-// que se entrega después de la contraseña correcta.
-func (server *Server) pending(next sessionHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		session, ok := server.requireSession(w, r, true)
-		if !ok {
-			return
-		}
-		next(w, r, session)
-	}
-}
-
-// account es la guardia de Mi cuenta: exige una sesión completa.
-//
-// Deja pasar a quien está obligado a activar la verificación en dos pasos y todavía no lo
-// hace, porque es aquí donde se activa. Las rutas de la aplicación (espacios, movimientos y
-// lo demás de las siguientes etapas) NO deben usar esta guardia: necesitan una que además
-// niegue el paso con two_factor_setup_required mientras identity.MustEnableTwoFactor().
-func (server *Server) account(next sessionHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		session, ok := server.requireSession(w, r, false)
-		if !ok {
-			return
-		}
-		next(w, r, session)
-	}
-}
-
-// admin es la guardia del panel: exige ser superadministrador y tener activa la
-// verificación en dos pasos (sección 5.4).
-func (server *Server) admin(next sessionHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		session, ok := server.requireSession(w, r, false)
-		if !ok {
-			return
-		}
-		if !session.identity.IsSuperadmin {
-			writeError(w, http.StatusForbidden, codeForbidden, "No tienes permiso para entrar a esta sección.")
-			return
-		}
-		if !session.identity.TwoFactorEnabled {
-			writeError(w, http.StatusForbidden, codeTwoFactorSetup, "Activa la verificación en dos pasos para usar el panel.")
-			return
-		}
-		next(w, r, session)
-	}
 }

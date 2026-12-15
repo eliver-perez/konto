@@ -16,6 +16,8 @@ interface TwoFactorSetupScanProps {
   /** Se llama con el código que muestra la app autenticadora. */
   onCode: (code: string) => void;
   onCancel?: () => void;
+  /** Texto del botón que confirma. Por omisión, «Activar». */
+  submitLabel?: string;
 }
 
 /** Separa la clave en grupos de cuatro caracteres para leerla y escribirla más fácil. */
@@ -26,8 +28,15 @@ function groupSecret(secret: string): string {
 /**
  * Segundo paso de la activación de dos pasos: registrar la cuenta en la app autenticadora,
  * con el código QR o escribiendo la clave, y confirmar con el código que muestra la app.
+ * También es el segundo paso de cambiar de app autenticadora.
  */
-export function TwoFactorSetupScan({ setup, submit, onCode, onCancel }: TwoFactorSetupScanProps) {
+export function TwoFactorSetupScan({
+  setup,
+  submit,
+  onCode,
+  onCancel,
+  submitLabel = "Activar",
+}: TwoFactorSetupScanProps) {
   const [code, setCode] = useState("");
   return (
     <Form onSubmit={() => onCode(code.trim())}>
@@ -71,7 +80,7 @@ export function TwoFactorSetupScan({ setup, submit, onCode, onCancel }: TwoFacto
           type="submit"
           busy={submit.busy}
         >
-          Activar
+          {submitLabel}
         </Button>
       </div>
     </Form>

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDate, formatDateTime, formatInstantDay, startOfLocalDay } from "./dates";
+import {
+  formatDate,
+  formatDateTime,
+  formatInstantDay,
+  startOfDayInZone,
+  startOfLocalDay,
+} from "./dates";
 
 describe("formatDate", () => {
   it("escribe los días del calendario al estilo es-MX", () => {
@@ -84,5 +90,46 @@ describe("startOfLocalDay", () => {
     expect(startOfLocalDay("")).toBe("");
     expect(startOfLocalDay("ayer")).toBe("");
     expect(startOfLocalDay("2026-02-40")).toBe("");
+  });
+});
+
+describe("startOfDayInZone", () => {
+  it("devuelve el instante en que empieza el día en la zona del espacio", () => {
+    // Monterrey va seis horas detrás de UTC todo el año.
+    expect(startOfDayInZone("2026-12-09", "America/Monterrey")).toBe("2026-12-09T06:00:00.000Z");
+    expect(startOfDayInZone("2026-07-01", "America/Monterrey")).toBe("2026-07-01T06:00:00.000Z");
+    expect(startOfDayInZone("2026-12-09", "UTC")).toBe("2026-12-09T00:00:00.000Z");
+  });
+
+  it("no depende de la zona del navegador: el mismo día empieza distinto en cada zona", () => {
+    expect(startOfDayInZone("2026-12-09", "America/Cancun")).toBe("2026-12-09T05:00:00.000Z");
+    expect(startOfDayInZone("2026-12-09", "America/Tijuana")).toBe("2026-12-09T08:00:00.000Z");
+  });
+
+  it("sigue el horario de verano de las zonas que lo tienen", () => {
+    // Tijuana cambia de horario con Estados Unidos: en julio va siete horas detrás de UTC.
+    expect(startOfDayInZone("2026-07-01", "America/Tijuana")).toBe("2026-07-01T07:00:00.000Z");
+    // El día del cambio (8 de marzo de 2026) empieza con el horario de invierno y el
+    // siguiente ya con el de verano.
+    expect(startOfDayInZone("2026-03-08", "America/Tijuana")).toBe("2026-03-08T08:00:00.000Z");
+    expect(startOfDayInZone("2026-03-08", "America/Tijuana", 1)).toBe("2026-03-09T07:00:00.000Z");
+  });
+
+  it("con un día de más da el límite final de un rango, también al cambiar de año", () => {
+    expect(startOfDayInZone("2026-12-31", "America/Monterrey", 1)).toBe("2027-01-01T06:00:00.000Z");
+  });
+
+  it("el día que muestra formatDateTime es el mismo que se pidió", () => {
+    const start = startOfDayInZone("2026-12-09", "America/Hermosillo");
+    expect(formatDateTime(start, "America/Hermosillo")).toBe("09 dic 2026, 00:00");
+  });
+
+  it("sin un día válido no filtra", () => {
+    expect(startOfDayInZone("", "America/Monterrey")).toBe("");
+    expect(startOfDayInZone("ayer", "America/Monterrey")).toBe("");
+  });
+
+  it("usa la zona del navegador si no conoce la que se pide", () => {
+    expect(startOfDayInZone("2026-12-09", "Marte/Olimpo")).toBe(startOfLocalDay("2026-12-09"));
   });
 });

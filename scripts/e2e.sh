@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 #
-# Prueba de punta a punta de Konto: compila el binario único (scripts/build.sh) y recorre con
-# él, por HTTP y contra una base temporal vacía del clúster local, los criterios de aceptación:
-# migrar, dar de alta al superadministrador, activar la verificación en dos pasos, dar de alta
-# un cliente, aceptar la invitación que llega por correo, recordar el dispositivo, bloquear
-# una cuenta por intentos fallidos y recuperar una contraseña.
+# Pruebas de punta a punta de Konto: compila el binario único (scripts/build.sh) y recorre con
+# él, por HTTP y contra bases temporales vacías del clúster local, los criterios de aceptación
+# de cada etapa:
+#
+#   Etapa 1: migrar, dar de alta al superadministrador, activar la verificación en dos pasos,
+#            dar de alta un cliente, aceptar la invitación que llega por correo, recordar el
+#            dispositivo, bloquear una cuenta por intentos fallidos y recuperar una contraseña.
+#   Etapa 2: crear espacios, invitar usuarios hasta el límite, asignar roles por espacio,
+#            revocar un acceso, exigir la verificación en dos pasos, cambiar de app
+#            autenticadora, y revisar la cola de correo cifrada y la bitácora del espacio.
 #
 # Uso:
-#   scripts/e2e.sh                compila el binario y corre la prueba
-#   scripts/e2e.sh --skip-build   corre la prueba con el bin/konto que ya exista
+#   scripts/e2e.sh                compila el binario y corre las pruebas
+#   scripts/e2e.sh --skip-build   corre las pruebas con el bin/konto que ya exista
 #
-# La prueba vive en internal/e2e. No toca konto_dev: crea su propia base (konto_t_...) y la
-# borra al terminar. Los correos de la corrida se escriben en una carpeta temporal.
+# Las pruebas viven en internal/e2e. No tocan konto_dev: cada una crea su propia base
+# (konto_t_...) y la borra al terminar. Los correos de la corrida se escriben en una carpeta
+# temporal.
 
 set -euo pipefail
 
@@ -40,5 +46,5 @@ fi
 # La prueba necesita el clúster local; arrancarlo otra vez no hace daño si ya corre.
 scripts/dev-db.sh start
 
-echo "Corriendo la prueba de punta a punta ..."
+echo "Corriendo las pruebas de punta a punta ..."
 KONTO_REQUIRE_DB=1 KONTO_E2E_BIN="$REPO_DIR/bin/konto" go test -count=1 -v ./internal/e2e/

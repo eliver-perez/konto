@@ -240,6 +240,128 @@
   flex-grow: 2;
 }
 
+/* Fila de filtros sin campo de búsqueda: todos los campos del mismo ancho, en los renglones
+   que hagan falta. */
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  align-items: end;
+  gap: var(--space-3);
+}
+
+/* --- Colores de persona -------------------------------------------------------------- */
+
+/* Punto con el color de una persona. Sin una clave conocida queda en gris. */
+.person-color {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  background: var(--color-border-strong);
+}
+
+.person-color--blue {
+  background: var(--person-blue);
+}
+
+.person-color--green {
+  background: var(--person-green);
+}
+
+.person-color--orange {
+  background: var(--person-orange);
+}
+
+.person-color--purple {
+  background: var(--person-purple);
+}
+
+.person-color--teal {
+  background: var(--person-teal);
+}
+
+.person-color--pink {
+  background: var(--person-pink);
+}
+
+.person-color--amber {
+  background: var(--person-amber);
+}
+
+.person-color--red {
+  background: var(--person-red);
+}
+
+.person-color--indigo {
+  background: var(--person-indigo);
+}
+
+.person-color--slate {
+  background: var(--person-slate);
+}
+
+/* El nombre de una persona con su punto de color. En una celda angosta el nombre puede
+   partirse en varios renglones, pero el punto se queda junto al primero. */
+.person-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+/* Selector de color: un grupo de botones de radio dibujados como fichas con su punto y su
+   nombre. El botón de radio sigue ahí para el teclado y los lectores de pantalla. */
+.color-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.color-field .field__label {
+  padding: 0;
+}
+
+.color-field__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.color-field__option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.color-field__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+/* La ficha elegida se marca con el borde y el peso del texto, no con el fondo: los puntos
+   de color solo contrastan lo suficiente sobre la superficie normal. */
+.color-field__option:has(.color-field__input:checked) {
+  border-color: var(--color-link);
+  box-shadow: inset 0 0 0 1px var(--color-link);
+  font-weight: 700;
+}
+
+.color-field__option:has(.color-field__input:focus-visible) {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 /* --- Aviso --------------------------------------------------------------------------- */
 
 .notice {

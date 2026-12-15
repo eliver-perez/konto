@@ -1,6 +1,6 @@
 // Tipos de los datos que entrega la API (/api/v1). Los nombres de los campos son los del
 // JSON, tal como los escribe el servidor en internal/httpapi, internal/auth,
-// internal/platform e internal/audit.
+// internal/platform, internal/spaces e internal/audit.
 
 /** Usuario de la sesión. */
 export interface SessionUser {
@@ -137,6 +137,8 @@ export interface AdminUser {
   is_superadmin: boolean;
   is_client_owner: boolean;
   two_factor_enabled: boolean;
+  /** De un usuario desactivado: si fue el titular de su cliente quien le revocó el acceso. */
+  revoked_by_owner: boolean;
   locked: boolean;
   locked_until: string | null;
   last_login_at: string | null;
@@ -198,7 +200,7 @@ export interface AuditFilter {
 /** Valores de los campos que cambiaron en un registro de la bitácora. */
 export type AuditValues = Record<string, unknown> | null;
 
-/** Un registro de la bitácora de plataforma. */
+/** Un registro de la bitácora: de la de plataforma o de la de un espacio. */
 export interface AuditItem {
   id: string;
   created_at: string;
@@ -214,4 +216,158 @@ export interface AuditItem {
   ip: string;
   before: AuditValues;
   after: AuditValues;
+}
+
+// --- Configuración del cliente (titular del cliente) -------------------------------------
+
+/** Un usuario del cliente, como lo ve su titular. */
+export interface ClientUser {
+  id: string;
+  name: string;
+  email: string;
+  status: UserStatus;
+  is_client_owner: boolean;
+  two_factor_enabled: boolean;
+  created_at: string;
+  /**
+   * De un usuario desactivado: si fue el titular quien le revocó el acceso. Solo a esos se lo
+   * puede restaurar; a quien desactivó el administrador de Konto solo lo reactiva él.
+   */
+  revoked_by_owner: boolean;
+  /** Cuándo vence su invitación; null si ya la aceptó o no tiene una vigente. */
+  invitation_expires_at: string | null;
+}
+
+/** El cliente de la sesión, con sus usuarios, como lo ve su titular. */
+export interface OwnClient {
+  id: string;
+  name: string;
+  timezone: string;
+  /** Todos los usuarios del cliente deben tener la verificación en dos pasos. */
+  require_2fa: boolean;
+  /** Cuántos usuarios adicionales al titular puede tener el cliente. */
+  max_extra_users: number;
+  /** Cuántos tiene ahora (los que tienen el acceso revocado no cuentan). */
+  extra_users: number;
+  users: ClientUser[];
+}
+
+/** Operaciones del titular sobre un usuario de su cliente. Es el último tramo de la ruta. */
+export type ClientUserAction = "resend-invitation" | "revoke" | "restore";
+
+// --- Espacios ----------------------------------------------------------------------------
+
+/** Rol de un usuario en un espacio (sección 6.2). */
+export type SpaceRole = "owner" | "editor" | "viewer";
+
+/** Un espacio, con el rol que tiene en él quien lo consulta. */
+export interface Space {
+  id: string;
+  name: string;
+  timezone: string;
+  base_currency: string;
+  role: SpaceRole;
+  /** Cuándo se archivó; null mientras está en uso. */
+  archived_at: string | null;
+}
+
+/** Lo que necesita el selector de espacio: los espacios del usuario y el último que usó. */
+export interface SpaceOverview {
+  /** Espacios en uso donde el usuario tiene rol, por nombre. */
+  spaces: Space[];
+  /** Último espacio que usó, si todavía tiene rol en él. Vacío si no. */
+  last_space_id: string;
+}
+
+/** Un espacio en la configuración del cliente, con cuántos miembros tiene. */
+export interface ClientSpace extends Space {
+  members: number;
+}
+
+/** Datos para crear un espacio. Sin zona horaria se usa la del cliente. */
+export interface SpaceInput {
+  name: string;
+  timezone?: string;
+}
+
+/** Un usuario con rol en un espacio. */
+export interface SpaceMember {
+  user_id: string;
+  name: string;
+  email: string;
+  status: UserStatus;
+  role: SpaceRole;
+  /** Es el titular del cliente: siempre es Titular del espacio y su rol no se cambia. */
+  is_client_owner: boolean;
+  /** Persona del espacio ligada a este usuario. Vacío si no tiene. */
+  person_id: string;
+  person_name: string;
+}
+
+/** Un usuario del cliente que todavía no tiene rol en el espacio. */
+export interface MemberCandidate {
+  user_id: string;
+  name: string;
+  email: string;
+  status: UserStatus;
+}
+
+/** Miembros de un espacio y a quién más se le puede dar un rol. */
+export interface MemberList {
+  members: SpaceMember[];
+  candidates: MemberCandidate[];
+  /** Quien consulta puede dar y quitar el rol Titular: solo el titular del cliente. */
+  can_grant_owner: boolean;
+}
+
+/** Datos para dar un rol en un espacio. person_id solo cuenta al agregar al usuario. */
+export interface MemberInput {
+  role: SpaceRole;
+  /** Persona que ya existe en el espacio y que pasa a ser la de este usuario. */
+  person_id?: string;
+}
+
+/** Una persona de un espacio: a quién se le atribuye un movimiento. */
+export interface Person {
+  id: string;
+  name: string;
+  /** Clave del color, una de las de PeopleList.colors. */
+  color: string;
+  /** Usuario ligado a la persona. Vacío si no tiene. */
+  user_id: string;
+  user_name: string;
+  /** Cuándo se archivó; null mientras está en uso. */
+  archived_at: string | null;
+}
+
+/** Personas de un espacio y las claves de color que se pueden elegir. */
+export interface PeopleList {
+  items: Person[];
+  colors: string[];
+}
+
+/** Datos para crear una persona. Sin color, el servidor elige el menos usado. */
+export interface PersonInput {
+  name: string;
+  color?: string;
+  user_id?: string;
+}
+
+/** Cambios a una persona. Solo se modifican los campos presentes; user_id vacío la desliga. */
+export interface PersonUpdate {
+  name?: string;
+  color?: string;
+  user_id?: string;
+}
+
+/**
+ * Filtros de la bitácora de un espacio (sección 14). from y to son instantes RFC 3339: desde
+ * from hasta antes de to. Un filtro vacío no filtra.
+ */
+export interface SpaceAuditFilter {
+  from: string;
+  to: string;
+  user_id: string;
+  entity: string;
+  action: string;
 }

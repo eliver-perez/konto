@@ -691,7 +691,7 @@ func TestResetUserTwoFactor(t *testing.T) {
 	var reset platform.User
 	err = f.database.Owner.InPlatform(f.ctx, func(tx pgx.Tx) error {
 		var err error
-		reset, err = platform.ResetTwoFactorByEmail(f.ctx, tx, " RAIZ@example.test ", "pruebas", f.clock.Now())
+		reset, err = platform.ResetTwoFactorByEmail(f.ctx, tx, f.mail, " RAIZ@example.test ", "pruebas", f.clock.Now())
 		return err
 	})
 	if err != nil || reset.TwoFactorEnabled {
@@ -704,7 +704,7 @@ func TestResetUserTwoFactor(t *testing.T) {
 		t.Error("el restablecimiento por consola también se avisa por correo")
 	}
 	err = f.database.Owner.InPlatform(f.ctx, func(tx pgx.Tx) error {
-		_, err := platform.ResetTwoFactorByEmail(f.ctx, tx, "nadie@example.test", "pruebas", f.clock.Now())
+		_, err := platform.ResetTwoFactorByEmail(f.ctx, tx, f.mail, "nadie@example.test", "pruebas", f.clock.Now())
 		return err
 	})
 	if !errors.Is(err, platform.ErrNotFound) {

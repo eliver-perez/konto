@@ -1,16 +1,24 @@
 import { ButtonLink } from "../components/ButtonLink";
 import { Card } from "../components/Card";
+import { ErrorState } from "../components/ErrorState";
+import { NoSpace } from "../components/NoSpace";
 import { PageHeader } from "../components/PageHeader";
+import { spaceRoleLabel } from "../lib/labels";
+import { settingsSections } from "../navigation";
 import { useSession } from "../session/SessionContext";
+import { useSpaces } from "../spaces/SpaceContext";
 
 /**
- * Inicio. En esta etapa todavía no hay cuentas ni movimientos: la pantalla da la bienvenida
- * y dice qué ya se puede hacer. El tablero llega con las etapas financieras.
+ * Inicio. En esta etapa todavía no hay cuentas ni movimientos: la pantalla da la bienvenida,
+ * dice en qué espacio está el usuario y con qué rol, y le deja a la mano la configuración
+ * que le toca. El tablero llega con las etapas financieras.
  */
 export function HomePage() {
   const { session } = useSession();
+  const { current, loading, error, reload } = useSpaces();
   const user = session.user;
   const firstName = user?.name.split(" ")[0] ?? "";
+  const settings = settingsSections(user, current);
 
   return (
     <div className="page">
@@ -19,9 +27,22 @@ export function HomePage() {
         lead={session.client?.name}
       />
       <Card title={firstName === "" ? "Te damos la bienvenida" : `Hola, ${firstName}`}>
+        {current !== null && (
+          <p>
+            Estás en el espacio <strong>{current.name}</strong>, con el rol de{" "}
+            <strong>{spaceRoleLabel(current.role)}</strong>.
+          </p>
+        )}
+        {current === null && error !== null && (
+          <ErrorState
+            message={error.message}
+            onRetry={reload}
+          />
+        )}
+        {current === null && error === null && !loading && session.client !== null && <NoSpace />}
         <p>
-          Tu cuenta está lista. Aquí verás tu tablero con cuentas, tarjetas y fugas de dinero cuando
-          esas secciones estén disponibles.
+          Aquí verás tu tablero con cuentas, tarjetas y fugas de dinero cuando esas secciones estén
+          disponibles.
         </p>
         <p className="muted">
           Por ahora puedes cuidar tu acceso: cambia tu contraseña, activa la verificación en dos
@@ -39,6 +60,24 @@ export function HomePage() {
           )}
         </div>
       </Card>
+      {settings.length > 0 && (
+        <Card title="Configuración">
+          <p className="muted">
+            Desde aquí administras quién entra, con qué rol, y revisas lo que se ha cambiado.
+          </p>
+          <div className="cluster">
+            {settings.map((section) => (
+              <ButtonLink
+                key={section.to}
+                to={section.to}
+                variant="secondary"
+              >
+                {section.label}
+              </ButtonLink>
+            ))}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

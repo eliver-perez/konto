@@ -140,3 +140,45 @@ export function startOfLocalDay(day: string, offsetDays = 0): string {
   const date = new Date(parts.year, parts.month - 1, parts.day + offsetDays);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
+
+/**
+ * Calcula cuántos milisegundos va adelantada una zona horaria respecto a UTC en un instante
+ * (negativo en América). Lanza un error si el navegador no conoce la zona.
+ */
+function zoneOffset(instant: number, timeZone: string): number {
+  // La comparación se hace al minuto: las zonas horarias no tienen desfases con segundos.
+  const minute = Math.floor(instant / 60_000) * 60_000;
+  const parts = partsInZone(new Date(minute), timeZone);
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - minute;
+}
+
+/**
+ * Devuelve el instante en que empieza un día en una zona horaria, en formato RFC 3339. Es
+ * startOfLocalDay para las vistas de un espacio, cuyos días son los de la zona del espacio
+ * y no los del navegador (sección 3.5). Con un día vacío o mal escrito devuelve una cadena
+ * vacía (sin filtro); si el navegador no conoce la zona, usa la suya.
+ *
+ * @param day día «AAAA-MM-DD», como lo entrega un campo de fecha.
+ * @param timeZone zona horaria del espacio.
+ * @param offsetDays días que se suman; con 1 se obtiene el límite (excluido) de un rango
+ *   que termina en ese día.
+ */
+export function startOfDayInZone(day: string, timeZone: string, offsetDays = 0): string {
+  const parts = parseDay(day);
+  if (parts === null) {
+    return "";
+  }
+  // La medianoche de ese día como si la zona fuera UTC; falta restarle el desfase de la zona.
+  const wall = Date.UTC(parts.year, parts.month - 1, parts.day + offsetDays);
+  if (Number.isNaN(wall)) {
+    return "";
+  }
+  try {
+    const first = wall - zoneOffset(wall, timeZone);
+    // Segunda vuelta: cerca de un cambio de horario, el desfase en la primera aproximación
+    // puede no ser el del instante buscado.
+    return new Date(wall - zoneOffset(first, timeZone)).toISOString();
+  } catch {
+    return startOfLocalDay(day, offsetDays);
+  }
+}

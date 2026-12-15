@@ -103,6 +103,17 @@ func RoleFromURL(url string) (string, error) {
 //
 // Devuelve las migraciones que aplicó en esta llamada.
 func Migrate(ctx context.Context, ownerURL string, appRole string) ([]Migration, error) {
+	return migrateUpTo(ctx, ownerURL, appRole, allMigrations)
+}
+
+// allMigrations le dice a migrateUpTo que aplique todas las migraciones del binario.
+const allMigrations = 0
+
+// migrateUpTo hace el trabajo de Migrate y se detiene al llegar a la versión indicada
+// (allMigrations: sin límite). El límite existe para probar las migraciones que transforman
+// datos: la prueba aplica hasta la versión anterior, siembra datos con el esquema viejo y
+// comprueba qué queda de ellos al aplicar la siguiente. El programa siempre migra completo.
+func migrateUpTo(ctx context.Context, ownerURL string, appRole string, limit int) ([]Migration, error) {
 	if !roleNamePattern.MatchString(appRole) {
 		return nil, fmt.Errorf("el rol de la aplicación %q no tiene un nombre admitido", appRole)
 	}
@@ -151,6 +162,9 @@ func Migrate(ctx context.Context, ownerURL string, appRole string) ([]Migration,
 
 	var done []Migration
 	for _, migration := range list[len(applied):] {
+		if limit != allMigrations && migration.Version > limit {
+			break
+		}
 		if err := applyMigration(ctx, connection, migration, appRole); err != nil {
 			return done, err
 		}

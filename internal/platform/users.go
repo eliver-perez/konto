@@ -26,6 +26,9 @@ type User struct {
 	IsSuperadmin     bool   `json:"is_superadmin"`
 	IsClientOwner    bool   `json:"is_client_owner"`
 	TwoFactorEnabled bool   `json:"two_factor_enabled"`
+	// RevokedByOwner dice, de un usuario desactivado, si fue el titular de su cliente quien le
+	// revocó el acceso (y por eso puede restaurárselo). Falso si lo desactivó el panel.
+	RevokedByOwner bool `json:"revoked_by_owner"`
 	// Locked dice si la cuenta está bloqueada ahora por intentos fallidos, y hasta cuándo.
 	Locked      bool       `json:"locked"`
 	LockedUntil *time.Time `json:"locked_until"`
@@ -71,6 +74,7 @@ const userColumns = `
 	u.is_superadmin,
 	u.is_client_owner,
 	u.totp_enabled,
+	u.revoked_by_owner,
 	u.locked_until,
 	u.last_login_at,
 	u.created_at,
@@ -112,6 +116,7 @@ func scanUser(row pgx.Row, now time.Time) (User, error) {
 		&user.IsSuperadmin,
 		&user.IsClientOwner,
 		&user.TwoFactorEnabled,
+		&user.RevokedByOwner,
 		&user.LockedUntil,
 		&user.LastLoginAt,
 		&user.CreatedAt,
@@ -261,9 +266,37 @@ func recipient(ctx context.Context, tx pgx.Tx, user User) (notify.Recipient, err
 // transacción, bloquea la fila del usuario, corre la operación y devuelve al usuario como
 // quedó. work recibe al usuario como estaba y la hora de la operación.
 func (service *Service) changeUser(ctx context.Context, id string, work func(tx pgx.Tx, user User, now time.Time) error) (User, error) {
+	return service.changeUserLocking(ctx, id, false, work)
+}
+
+// changeUserHoldingClient es changeUser para las operaciones que cuentan a los usuarios del
+// cliente (reactivar): antes de bloquear la fila del usuario bloquea la de su cliente. Es el
+// mismo orden que usan las funciones del titular (konto_owner_*), así que una reactivación y
+// una invitación simultáneas se ordenan en lugar de bloquearse entre sí, y las dos cuentan
+// bien contra el límite.
+func (service *Service) changeUserHoldingClient(ctx context.Context, id string, work func(tx pgx.Tx, user User, now time.Time) error) (User, error) {
+	return service.changeUserLocking(ctx, id, true, work)
+}
+
+// changeUserLocking es el cuerpo de changeUser y de changeUserHoldingClient. holdClient dice
+// si antes de bloquear al usuario se bloquea la fila de su cliente.
+func (service *Service) changeUserLocking(ctx context.Context, id string, holdClient bool, work func(tx pgx.Tx, user User, now time.Time) error) (User, error) {
 	now := service.now()
 	var updated User
 	err := service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+		if holdClient && db.IsUUID(id) {
+			// Un usuario sin cliente (un superadministrador) no bloquea nada.
+			const lock = `
+				SELECT c.id
+				FROM clients c
+				JOIN users u
+					ON u.client_id = c.id
+				WHERE u.id = $1
+				FOR UPDATE OF c`
+			if _, err := tx.Exec(ctx, lock, id); err != nil {
+				return fmt.Errorf("plataforma: no se pudo bloquear el cliente del usuario: %w", err)
+			}
+		}
 		user, err := findUser(ctx, tx, id, now, true)
 		if err != nil {
 			return err
@@ -297,17 +330,23 @@ func recordUserAction(ctx context.Context, tx pgx.Tx, actor Actor, user User, ac
 // DisableUser desactiva a un usuario: deja de poder entrar, se cierran sus sesiones, se
 // olvidan sus dispositivos recordados y se anulan sus enlaces pendientes. Sus datos no se
 // tocan. Un superadministrador no puede desactivarse a sí mismo.
+//
+// Es una decisión de la plataforma: el titular de su cliente no puede restaurarle el acceso.
+// Por eso también aplica a quien su titular ya se lo había revocado: sigue sin poder entrar,
+// pero desde ese momento solo lo reactiva el panel.
 func (service *Service) DisableUser(ctx context.Context, actor Actor, id string) (User, error) {
 	return service.changeUser(ctx, id, func(tx pgx.Tx, user User, now time.Time) error {
 		if user.ID == actor.UserID {
 			return ErrSelf
 		}
-		if user.Status == auth.StatusDisabled {
+		if user.Status == auth.StatusDisabled && !user.RevokedByOwner {
 			return &ConflictError{Message: "El usuario ya está desactivado."}
 		}
 		const disable = `
 			UPDATE users
-			SET status = 'disabled'
+			SET
+				status = 'disabled',
+				revoked_by_owner = false
 			WHERE id = $1`
 		if _, err := tx.Exec(ctx, disable, user.ID); err != nil {
 			return fmt.Errorf("plataforma: no se pudo desactivar al usuario: %w", err)
@@ -322,34 +361,82 @@ func (service *Service) DisableUser(ctx context.Context, actor Actor, id string)
 		if err := auth.RevokeLinksTx(ctx, tx, user.ID); err != nil {
 			return err
 		}
-		return recordUserAction(ctx, tx, actor, user, audit.ActionUserDisabled,
-			map[string]any{"status": user.Status},
-			map[string]any{"status": auth.StatusDisabled, "sessions_closed": closed},
-		)
+		before := map[string]any{"status": user.Status}
+		after := map[string]any{"status": auth.StatusDisabled, "sessions_closed": closed}
+		markOwnerRevocationUndone(user, before, after)
+		return recordUserAction(ctx, tx, actor, user, audit.ActionUserDisabled, before, after)
 	})
 }
 
-// EnableUser reactiva a un usuario desactivado. Vuelve a «activo» si ya tenía contraseña; si
+// markOwnerRevocationUndone anota en un registro de bitácora que la operación del panel pasó
+// por encima de una revocación del titular: el estado puede no cambiar (desactivar a quien ya
+// estaba revocado) y aun así cambia quién puede devolverle el acceso.
+func markOwnerRevocationUndone(user User, before map[string]any, after map[string]any) {
+	if user.RevokedByOwner {
+		before["revoked_by_owner"] = true
+		after["revoked_by_owner"] = false
+	}
+}
+
+// EnableUser reactiva a un usuario desactivado, lo haya desactivado el panel o le haya
+// revocado el acceso el titular de su cliente. Vuelve a «activo» si ya tenía contraseña; si
 // nunca aceptó su invitación vuelve a «invitado» y hay que reenviársela.
+//
+// Un usuario adicional vuelve a contar para el límite de su cliente: si ya no cabe se
+// rechaza, igual que cuando lo restaura su titular. Así el límite vale por cualquier camino.
 func (service *Service) EnableUser(ctx context.Context, actor Actor, id string) (User, error) {
-	return service.changeUser(ctx, id, func(tx pgx.Tx, user User, now time.Time) error {
+	return service.changeUserHoldingClient(ctx, id, func(tx pgx.Tx, user User, now time.Time) error {
 		if user.Status != auth.StatusDisabled {
 			return &ConflictError{Message: "El usuario no está desactivado."}
 		}
+		if err := checkRoomForUser(ctx, tx, user); err != nil {
+			return err
+		}
 		const enable = `
 			UPDATE users
-			SET status = CASE WHEN password_hash IS NULL THEN 'invited' ELSE 'active' END
+			SET
+				status = CASE WHEN password_hash IS NULL THEN 'invited' ELSE 'active' END,
+				revoked_by_owner = false
 			WHERE id = $1
 			RETURNING status`
 		var status string
 		if err := tx.QueryRow(ctx, enable, user.ID).Scan(&status); err != nil {
 			return fmt.Errorf("plataforma: no se pudo reactivar al usuario: %w", err)
 		}
-		return recordUserAction(ctx, tx, actor, user, audit.ActionUserEnabled,
-			map[string]any{"status": user.Status},
-			map[string]any{"status": status},
-		)
+		before := map[string]any{"status": user.Status}
+		after := map[string]any{"status": status}
+		markOwnerRevocationUndone(user, before, after)
+		return recordUserAction(ctx, tx, actor, user, audit.ActionUserEnabled, before, after)
 	})
+}
+
+// checkRoomForUser comprueba que un usuario que va a volver a contar para el límite de
+// usuarios adicionales de su cliente todavía cabe. El titular no cuenta, y quien no pertenece
+// a ningún cliente tampoco. Quien llama ya tiene bloqueada la fila del cliente.
+func checkRoomForUser(ctx context.Context, tx pgx.Tx, user User) error {
+	if user.ClientID == "" || user.IsClientOwner {
+		return nil
+	}
+	const room = `
+		SELECT
+			c.max_extra_users,
+			(
+				SELECT count(*)
+				FROM users u
+				WHERE u.client_id = c.id
+				  AND NOT u.is_client_owner
+				  AND u.status <> 'disabled'
+			)
+		FROM clients c
+		WHERE c.id = $1`
+	var allowed, extra int
+	if err := tx.QueryRow(ctx, room, user.ClientID).Scan(&allowed, &extra); err != nil {
+		return fmt.Errorf("plataforma: no se pudo revisar el límite de usuarios del cliente: %w", err)
+	}
+	if extra >= allowed {
+		return &ConflictError{Message: fmt.Sprintf("El cliente ya tiene completos sus usuarios adicionales (%d de %d). Aumenta su límite o pide a su titular que revoque el acceso de otro usuario.", extra, allowed)}
+	}
+	return nil
 }
 
 // RevokeUserSessions cierra todas las sesiones de un usuario, olvida sus dispositivos
@@ -397,7 +484,7 @@ func (service *Service) ResetUserTwoFactor(ctx context.Context, actor Actor, id 
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.TwoFactorReset(target, now))
+		return service.mail.Enqueue(ctx, tx, notify.TwoFactorReset(target, now))
 	})
 }
 
@@ -426,7 +513,7 @@ func (service *Service) ResendInvitation(ctx context.Context, actor Actor, id st
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.Invitation(target, link, auth.InvitationLifetime, user.ClientName))
+		return service.mail.Enqueue(ctx, tx, notify.Invitation(target, link, auth.InvitationLifetime, user.ClientName))
 	})
 }
 
@@ -455,6 +542,6 @@ func (service *Service) UnlockUser(ctx context.Context, actor Actor, id string) 
 		if err != nil {
 			return err
 		}
-		return notify.Enqueue(ctx, tx, notify.AccountUnlocked(target))
+		return service.mail.Enqueue(ctx, tx, notify.AccountUnlocked(target))
 	})
 }

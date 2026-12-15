@@ -50,6 +50,20 @@
   --content-width: 68rem;
   --control-height: 2.75rem;
 
+  /* Colores de las personas de un espacio. Son puntos decorativos junto a un nombre y se
+     ven igual en los dos modos: cada uno contrasta 3:1 o más con las superficies clara y
+     oscura (D-033). Las claves son las de internal/spaces/people.go. */
+  --person-blue: #2f7fd6;
+  --person-green: #1f9254;
+  --person-orange: #d9661a;
+  --person-purple: #9a5fd0;
+  --person-teal: #108c8c;
+  --person-pink: #d4558f;
+  --person-amber: #a87b0c;
+  --person-red: #dc4f47;
+  --person-indigo: #6470dc;
+  --person-slate: #6e819b;
+
   /* Colores del modo claro */
   color-scheme: light;
   --color-bg: #f4f8ff;

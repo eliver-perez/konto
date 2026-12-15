@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/eliver-perez/konto/internal/notify"
+	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/testdb"
 	"github.com/eliver-perez/konto/internal/version"
 	"github.com/eliver-perez/konto/web"
@@ -290,6 +291,24 @@ func TestResetTwoFactorCommand(t *testing.T) {
 	if _, err := database.Owner.Pool().Exec(ctx, insert, true, []byte{1, 2, 3}); err != nil {
 		t.Fatal(err)
 	}
+	// El aviso al usuario se guarda cifrado en la cola: sin la llave maestra el comando no
+	// hace nada, en lugar de quitar los dos pasos sin avisar.
+	withoutKey := testEnvironment(t, database)
+	delete(withoutKey, "KONTO_DATA_KEY")
+	refused := runCLI(t, ctx, withoutKey, "admin", "reset-2fa", "--email", "raiz@example.test")
+	if refused.code != exitError || !strings.Contains(refused.stderr, "KONTO_DATA_KEY") {
+		t.Errorf("sin la llave maestra debía decirse qué variable falta: %+v", refused)
+	}
+	const untouched = `
+		SELECT count(*)
+		FROM users
+		WHERE email = 'raiz@example.test'
+		  AND totp_enabled
+		  AND totp_secret_enc IS NOT NULL`
+	if count(t, database, untouched) != 1 {
+		t.Fatal("sin la llave maestra no debía cambiarse nada")
+	}
+
 	done := runCLI(t, ctx, environment, "admin", "reset-2fa", "--email", "raiz@example.test")
 	if done.code != exitOK || !strings.Contains(done.stdout, "Raíz Admin <raiz@example.test>") {
 		t.Fatalf("el restablecimiento debía salir bien: %+v", done)
@@ -310,6 +329,15 @@ func TestResetTwoFactorCommand(t *testing.T) {
 		  AND to_email = 'raiz@example.test'`
 	if count(t, database, notified) != 1 {
 		t.Error("el restablecimiento debía avisarse por correo")
+	}
+	// El aviso quedó cifrado con la llave maestra de la instalación: abre con ella.
+	queue, err := notify.NewQueue(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := notifytest.LastText(ctx, t, database.Owner.Pool(), queue, notify.KindTwoFactorReset, "raiz@example.test")
+	if !strings.Contains(notice, "Raíz") {
+		t.Errorf("el aviso debía abrir con la llave maestra y saludar al usuario: %q", notice)
 	}
 
 	again := runCLI(t, ctx, environment, "admin", "reset-2fa", "--email", "raiz@example.test")
@@ -368,12 +396,12 @@ func TestMaintenanceCommand(t *testing.T) {
 				(now() - interval '31 days', 'password', 'raiz@example.test', false),
 				(now(), 'password', 'raiz@example.test', true)
 		)
-		INSERT INTO email_outbox (to_email, subject, body_html, body_text, kind, status, updated_at)
+		INSERT INTO email_outbox (to_email, subject_enc, body_html_enc, body_text_enc, kind, status, updated_at)
 		VALUES
-			('a@example.test', 'viejo enviado', '', '', 'invitation', 'sent', now() - interval '31 days'),
-			('b@example.test', 'viejo fallido', 'x', 'x', 'invitation', 'failed', now() - interval '31 days'),
-			('c@example.test', 'viejo pendiente', 'x', 'x', 'invitation', 'pending', now() - interval '31 days'),
-			('d@example.test', 'reciente enviado', '', '', 'invitation', 'sent', now())`
+			('a@example.test', NULL, NULL, NULL, 'invitation', 'sent', now() - interval '31 days'),
+			('b@example.test', NULL, NULL, NULL, 'invitation', 'failed', now() - interval '31 days'),
+			('c@example.test', '\x01', '\x01', '\x01', 'invitation', 'pending', now() - interval '31 days'),
+			('d@example.test', NULL, NULL, NULL, 'invitation', 'sent', now())`
 	if _, err := database.Owner.Pool().Exec(ctx, seed); err != nil {
 		t.Fatalf("no se pudieron preparar los datos: %v", err)
 	}
@@ -435,8 +463,13 @@ func TestWorkerCommand(t *testing.T) {
 		48*time.Hour,
 		"Familia Robles",
 	)
-	err := database.App.InPlatform(context.Background(), func(tx pgx.Tx) error {
-		return notify.Enqueue(context.Background(), tx, message)
+	// La cola se crea con la misma llave maestra que recibe el worker (testEnvironment).
+	queue, err := notify.NewQueue(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = database.App.InPlatform(context.Background(), func(tx pgx.Tx) error {
+		return queue.Enqueue(context.Background(), tx, message)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -464,6 +497,18 @@ func TestWorkerCommand(t *testing.T) {
 	if !delivered() {
 		t.Fatalf("el worker debía escribir el correo en la carpeta de desarrollo: %+v", outcome)
 	}
+	// En la carpeta de desarrollo el correo queda en claro, con su enlace: de ahí se copia.
+	written, err := filepath.Glob(filepath.Join(environment["KONTO_MAIL_DIR"], "*.txt"))
+	if err != nil || len(written) != 1 {
+		t.Fatalf("se esperaba un archivo de texto con el correo: %v (error: %v)", written, err)
+	}
+	text, err := os.ReadFile(written[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(text), "http://localhost:8720/invitacion#token=abc") || !strings.Contains(string(text), "Para: rosa@example.test") {
+		t.Errorf("el correo de desarrollo debía traer el destinatario y el enlace en claro:\n%s", text)
+	}
 	if outcome.code != exitOK || !strings.Contains(outcome.stderr, "worker de correo iniciado") {
 		t.Errorf("el worker debía arrancar y terminar sin error: %+v", outcome)
 	}
@@ -471,9 +516,11 @@ func TestWorkerCommand(t *testing.T) {
 		SELECT count(*)
 		FROM email_outbox
 		WHERE status = 'sent'
-		  AND body_text = ''`
+		  AND subject_enc IS NULL
+		  AND body_html_enc IS NULL
+		  AND body_text_enc IS NULL`
 	if count(t, database, sent) != 1 {
-		t.Error("el correo debía quedar como enviado y sin cuerpo")
+		t.Error("el correo debía quedar como enviado, sin asunto ni cuerpo")
 	}
 }
 
@@ -507,6 +554,14 @@ func TestServicesRefuseTheOwnerRole(t *testing.T) {
 	outcome = runCLI(t, context.Background(), withoutMail, "worker")
 	if outcome.code != exitError || !strings.Contains(outcome.stderr, "KONTO_MAIL_DIR") {
 		t.Errorf("sin destino para el correo, el worker debía explicarlo: %+v", outcome)
+	}
+
+	// Sin la llave maestra el worker no podría descifrar la cola: no arranca.
+	withoutKey := testEnvironment(t, database)
+	delete(withoutKey, "KONTO_DATA_KEY")
+	outcome = runCLI(t, context.Background(), withoutKey, "worker")
+	if outcome.code != exitError || !strings.Contains(outcome.stderr, "KONTO_DATA_KEY") || strings.Contains(outcome.stderr, "worker de correo iniciado") {
+		t.Errorf("sin la llave maestra, el worker debía explicarlo y no arrancar: %+v", outcome)
 	}
 }
 

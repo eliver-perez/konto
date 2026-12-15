@@ -77,19 +77,36 @@ export function setCsrfToken(token: string): void {
   csrfToken = token;
 }
 
-/** Función que se llama cuando el servidor avisa que la sesión ya no es válida. */
-type UnauthorizedListener = () => void;
+/** Métodos HTTP que usa la API. */
+export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-const unauthorizedListeners = new Set<UnauthorizedListener>();
+/** Una petición que el servidor rechazó. */
+export interface ApiFailure {
+  method: Method;
+  /** Ruta de la petición, sin el prefijo /api/v1. Puede traer la consulta. */
+  path: string;
+  error: ApiError;
+}
+
+/** Función que se llama cada vez que el servidor rechaza una petición. */
+type FailureListener = (failure: ApiFailure) => void;
+
+const failureListeners = new Set<FailureListener>();
 
 /**
- * Registra una función que se llama cuando una petición responde que la sesión terminó
- * (401 con código not_authenticated). Devuelve la función para quitar el registro.
+ * Registra una función que se llama cada vez que el servidor rechaza una petición. Sirve
+ * para atender en un solo lugar los errores que no son de una pantalla en particular: la
+ * sesión terminó, hay que activar la verificación en dos pasos o el espacio dejó de estar
+ * disponible. Así una pantalla nueva no puede olvidarlos. La pantalla que hizo la petición
+ * recibe el mismo error por su cuenta.
+ *
+ * No se llama cuando no hubo respuesta (sin conexión). Devuelve la función para quitar el
+ * registro.
  */
-export function onUnauthorized(listener: UnauthorizedListener): () => void {
-  unauthorizedListeners.add(listener);
+export function onApiFailure(listener: FailureListener): () => void {
+  failureListeners.add(listener);
   return () => {
-    unauthorizedListeners.delete(listener);
+    failureListeners.delete(listener);
   };
 }
 
@@ -148,9 +165,6 @@ function errorFromResponse(status: number, body: unknown): ApiError {
   });
 }
 
-/** Métodos HTTP que usa la API. */
-export type Method = "GET" | "POST" | "PATCH" | "DELETE";
-
 /**
  * Hace una petición a la API y devuelve el cuerpo de la respuesta ya interpretado. Las
  * respuestas 204 devuelven undefined. Cualquier falla se lanza como ApiError.
@@ -188,10 +202,8 @@ export async function request<T>(method: Method, path: string, body?: unknown): 
   const payload = await readJson(response);
   if (!response.ok) {
     const error = errorFromResponse(response.status, payload);
-    if (error.status === 401 && error.code === "not_authenticated") {
-      for (const listener of unauthorizedListeners) {
-        listener();
-      }
+    for (const listener of failureListeners) {
+      listener({ method, path, error });
     }
     throw error;
   }

@@ -2,12 +2,20 @@
 // sesiones, verificación en dos pasos, dispositivos recordados, límites de intentos,
 // invitaciones y restablecimiento de contraseña.
 //
-// Todo el paquete trabaja con alcance de plataforma (db.InPlatform), porque el acceso ocurre
-// antes de saber de qué cliente es el usuario, y filtra siempre por el usuario concreto. Es
-// el único paquete que lee los hash de contraseñas, los secretos TOTP y los tokens.
+// El paquete trabaja con dos alcances (D-029):
+//
+//   - de plataforma (db.InPlatform) mientras todavía no hay una sesión completa: iniciar
+//     sesión, resolver la cookie, aceptar una invitación y restablecer la contraseña. Ahí el
+//     acceso ocurre antes de saber quién es el usuario, y cada consulta filtra por el usuario
+//     concreto;
+//   - del usuario (Identity.Scope) en todo lo que se hace con la sesión ya abierta, que es Mi
+//     cuenta: la base solo deja ver y cambiar las credenciales del propio usuario.
+//
+// Es el único paquete que lee los hash de contraseñas, los secretos TOTP y los tokens.
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -15,7 +23,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/eliver-perez/konto/internal/db"
+	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/seal"
 )
 
@@ -178,12 +189,20 @@ func (identity Identity) MustEnableTwoFactor() bool {
 	return identity.TwoFactorRequired && !identity.TwoFactorEnabled
 }
 
+// Scope es el alcance con el que se atienden las peticiones de este usuario: el de su cliente
+// y, dentro de él, el del propio usuario (db.UserScope).
+func (identity Identity) Scope() db.Scope {
+	return db.UserScope(identity.ClientID, identity.UserID)
+}
+
 // Options son las dependencias y los ajustes del servicio de acceso.
 type Options struct {
 	// Database es la conexión con la que trabaja el servicio.
 	Database *db.DB
 	// DataKey es la llave maestra (KONTO_DATA_KEY): con ella se cifran los secretos TOTP.
 	DataKey []byte
+	// Mail es la cola de correo en la que se dejan los avisos del acceso.
+	Mail *notify.Queue
 	// PublicURL es la dirección pública de Konto, para armar los enlaces de los correos.
 	PublicURL string
 	// Issuer es el nombre que muestran las apps autenticadoras. Vacío usa «Konto».
@@ -198,6 +217,7 @@ type Options struct {
 type Service struct {
 	database  *db.DB
 	box       *seal.Box
+	mail      *notify.Queue
 	hasher    *Hasher
 	publicURL string
 	issuer    string
@@ -211,6 +231,9 @@ func NewService(options Options) (*Service, error) {
 	}
 	if options.PublicURL == "" {
 		return nil, errors.New("acceso: falta la dirección pública (KONTO_PUBLIC_URL)")
+	}
+	if options.Mail == nil {
+		return nil, errors.New("acceso: falta la cola de correo")
 	}
 	box, err := seal.New(options.DataKey, "totp")
 	if err != nil {
@@ -231,11 +254,19 @@ func NewService(options Options) (*Service, error) {
 	return &Service{
 		database:  options.Database,
 		box:       box,
+		mail:      options.Mail,
 		hasher:    NewHasher(params),
 		publicURL: strings.TrimRight(options.PublicURL, "/"),
 		issuer:    issuer,
 		clock:     clock,
 	}, nil
+}
+
+// inAccount ejecuta work en una transacción con el alcance del usuario de la sesión. Lo usan
+// todas las operaciones de Mi cuenta: aunque una consulta olvidara filtrar por usuario, la
+// base no la dejaría tocar las credenciales de nadie más.
+func (service *Service) inAccount(ctx context.Context, identity Identity, work func(tx pgx.Tx) error) error {
+	return service.database.InUser(ctx, identity.ClientID, identity.UserID, work)
 }
 
 // now devuelve la hora actual en UTC, con la precisión de PostgreSQL (microsegundos), para

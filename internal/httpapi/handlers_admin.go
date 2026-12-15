@@ -18,7 +18,7 @@ var auditCategories = []string{"", "auth", "client", "user", "superadmin"}
 
 // handleListClients devuelve una página de clientes. Parámetros: q (búsqueda), status,
 // cursor y limit.
-func (server *Server) handleListClients(w http.ResponseWriter, r *http.Request, session sessionState) {
+func (server *Server) handleListClients(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
 	query := r.URL.Query()
 	var check fieldCheck
 	status := query.Get("status")
@@ -41,7 +41,7 @@ func (server *Server) handleListClients(w http.ResponseWriter, r *http.Request, 
 }
 
 // handleCreateClient da de alta un cliente con su titular, que recibe la invitación por correo.
-func (server *Server) handleCreateClient(w http.ResponseWriter, r *http.Request, session sessionState) {
+func (server *Server) handleCreateClient(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
 	var input struct {
 		Name          string `json:"name"`
 		OwnerName     string `json:"owner_name"`
@@ -52,7 +52,7 @@ func (server *Server) handleCreateClient(w http.ResponseWriter, r *http.Request,
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	client, err := server.platform.CreateClient(r.Context(), server.actor(r, session), platform.ClientInput{
+	client, err := server.platform.CreateClient(r.Context(), actor, platform.ClientInput{
 		Name:          input.Name,
 		OwnerName:     input.OwnerName,
 		OwnerEmail:    input.OwnerEmail,
@@ -67,7 +67,7 @@ func (server *Server) handleCreateClient(w http.ResponseWriter, r *http.Request,
 }
 
 // handleGetClient devuelve un cliente con sus usuarios.
-func (server *Server) handleGetClient(w http.ResponseWriter, r *http.Request, session sessionState) {
+func (server *Server) handleGetClient(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
 	detail, err := server.platform.GetClient(r.Context(), r.PathValue("id"))
 	if err != nil {
 		server.writeServiceError(w, r, err, passwordField{})
@@ -78,7 +78,7 @@ func (server *Server) handleGetClient(w http.ResponseWriter, r *http.Request, se
 
 // handleUpdateClient cambia el nombre, el límite de usuarios adicionales o la zona horaria
 // de un cliente. Solo se modifican los campos que vienen en la petición.
-func (server *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request, session sessionState) {
+func (server *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
 	var input struct {
 		Name          *string `json:"name"`
 		MaxExtraUsers *int    `json:"max_extra_users"`
@@ -87,7 +87,7 @@ func (server *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request,
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	client, err := server.platform.UpdateClient(r.Context(), server.actor(r, session), r.PathValue("id"), platform.ClientUpdate{
+	client, err := server.platform.UpdateClient(r.Context(), actor, r.PathValue("id"), platform.ClientUpdate{
 		Name:          input.Name,
 		MaxExtraUsers: input.MaxExtraUsers,
 		Timezone:      input.Timezone,
@@ -105,9 +105,9 @@ type clientAction func(ctx context.Context, actor platform.Actor, id string) (pl
 
 // handleClientAction arma el manejador de una operación sobre un cliente. Responde con el
 // cliente como quedó.
-func (server *Server) handleClientAction(action clientAction) sessionHandler {
-	return func(w http.ResponseWriter, r *http.Request, session sessionState) {
-		client, err := action(r.Context(), server.actor(r, session), r.PathValue("id"))
+func (server *Server) handleClientAction(action clientAction) panelHandler {
+	return func(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
+		client, err := action(r.Context(), actor, r.PathValue("id"))
 		if err != nil {
 			server.writeServiceError(w, r, err, passwordField{})
 			return
@@ -118,7 +118,7 @@ func (server *Server) handleClientAction(action clientAction) sessionHandler {
 
 // handleListUsers devuelve una página de usuarios de toda la plataforma. Parámetros: q
 // (búsqueda), client_id, status, cursor y limit.
-func (server *Server) handleListUsers(w http.ResponseWriter, r *http.Request, session sessionState) {
+func (server *Server) handleListUsers(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
 	query := r.URL.Query()
 	var check fieldCheck
 	status := query.Get("status")
@@ -148,9 +148,9 @@ type userAction func(ctx context.Context, actor platform.Actor, id string) (plat
 
 // handleUserAction arma el manejador de una operación sobre un usuario. Responde con el
 // usuario como quedó.
-func (server *Server) handleUserAction(action userAction) sessionHandler {
-	return func(w http.ResponseWriter, r *http.Request, session sessionState) {
-		user, err := action(r.Context(), server.actor(r, session), r.PathValue("id"))
+func (server *Server) handleUserAction(action userAction) panelHandler {
+	return func(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
+		user, err := action(r.Context(), actor, r.PathValue("id"))
 		if err != nil {
 			server.writeServiceError(w, r, err, passwordField{})
 			return
@@ -165,7 +165,7 @@ func (server *Server) handleUserAction(action userAction) sessionHandler {
 //
 // Las fechas llegan como instantes y no como días: el frontend calcula dónde empieza y
 // termina cada día en la zona horaria de quien consulta.
-func (server *Server) handleListAudit(w http.ResponseWriter, r *http.Request, session sessionState) {
+func (server *Server) handleListAudit(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
 	query := r.URL.Query()
 	var check fieldCheck
 	category := query.Get("category")

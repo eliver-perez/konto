@@ -19,7 +19,10 @@ import (
 
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/httpapi"
+	"github.com/eliver-perez/konto/internal/notify"
+	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/platform"
+	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/testdb"
 )
 
@@ -89,16 +92,20 @@ type settings struct {
 	trustedProxies []netip.Prefix
 	// static atiende lo que no es /api/.
 	static http.Handler
+	// probe agrega la ruta de sondeo de httpapi.NewWithProbe.
+	probe bool
 }
 
 // fixture reúne lo que necesita una prueba de la API: la base temporal, los servicios, un
 // reloj propio y el manejador HTTP completo, armado como en el programa real.
 type fixture struct {
-	t         *testing.T
-	ctx       context.Context
-	database  *testdb.Database
-	access    *auth.Service
-	platform  *platform.Service
+	t        *testing.T
+	ctx      context.Context
+	database *testdb.Database
+	access   *auth.Service
+	platform *platform.Service
+	// mail es la cola de correo de los servicios: con ella las pruebas descifran lo encolado.
+	mail      *notify.Queue
 	clock     *fakeClock
 	handler   http.Handler
 	publicURL string
@@ -122,9 +129,15 @@ func newFixtureWith(t *testing.T, options settings) *fixture {
 	if options.development {
 		publicURL, prefix = developmentURL, ""
 	}
+	dataKey := bytes.Repeat([]byte{7}, 32)
+	mail, err := notify.NewQueue(dataKey)
+	if err != nil {
+		t.Fatalf("no se pudo crear la cola de correo: %v", err)
+	}
 	access, err := auth.NewService(auth.Options{
 		Database:   database.App,
-		DataKey:    bytes.Repeat([]byte{7}, 32),
+		DataKey:    dataKey,
+		Mail:       mail,
 		PublicURL:  publicURL,
 		HashParams: fastHash,
 		Clock:      clock.Now,
@@ -133,10 +146,15 @@ func newFixtureWith(t *testing.T, options settings) *fixture {
 		t.Fatalf("no se pudo crear el servicio de acceso: %v", err)
 	}
 	logs := &logBuffer{}
-	services := platform.NewService(database.App, access, clock.Now)
-	handler, err := httpapi.New(httpapi.Options{
+	services := platform.NewService(database.App, access, mail, clock.Now)
+	build := httpapi.New
+	if options.probe {
+		build = httpapi.NewWithProbe
+	}
+	handler, err := build(httpapi.Options{
 		Access:         access,
 		Platform:       services,
+		Spaces:         spaces.NewService(database.App, clock.Now),
 		Database:       database.App,
 		Logger:         slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		PublicURL:      publicURL,
@@ -157,6 +175,7 @@ func newFixtureWith(t *testing.T, options settings) *fixture {
 		database:  database,
 		access:    access,
 		platform:  services,
+		mail:      mail,
 		clock:     clock,
 		handler:   handler,
 		publicURL: publicURL,
@@ -568,6 +587,17 @@ func (f *fixture) ownerBrowser(admin *browser, name string, ownerEmail string) (
 	return b, client
 }
 
+// joinClient hace que el titular invite a un usuario a su cliente desde la configuración del
+// cliente y devuelve un navegador con la sesión de ese usuario, que acepta su invitación.
+func (f *fixture) joinClient(owner *browser, name string, email string) *browser {
+	f.t.Helper()
+	owner.post("/api/v1/client/users", map[string]string{"name": name, "email": email}).expect(http.StatusCreated)
+	b := f.newBrowser()
+	b.remote = "198.51.100.30:40000"
+	b.accept(f.mailToken("invitation", email))
+	return b
+}
+
 // tokenOf saca el token de un enlace o de un texto que lo contiene.
 func tokenOf(t *testing.T, text string) string {
 	t.Helper()
@@ -610,18 +640,7 @@ func (f *fixture) mailCount(kind string, to string) int {
 // mailToken saca el token del enlace del correo más reciente de un tipo para un destinatario.
 func (f *fixture) mailToken(kind string, to string) string {
 	f.t.Helper()
-	const query = `
-		SELECT body_text
-		FROM email_outbox
-		WHERE kind = $1
-		  AND to_email = $2
-		ORDER BY created_at DESC, id DESC
-		LIMIT 1`
-	var text string
-	if err := f.database.Owner.Pool().QueryRow(f.ctx, query, kind, to).Scan(&text); err != nil {
-		f.t.Fatalf("no hay correo %s para %s: %v", kind, to, err)
-	}
-	return tokenOf(f.t, text)
+	return tokenOf(f.t, notifytest.LastText(f.ctx, f.t, f.database.Owner.Pool(), f.mail, kind, to))
 }
 
 // auditCount cuenta los registros de bitácora de una acción.

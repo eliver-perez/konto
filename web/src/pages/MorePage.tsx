@@ -2,15 +2,20 @@ import { FormError } from "../components/FormError";
 import { LogoutIcon, ShieldIcon, UserIcon } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { SidebarLink } from "../components/SidebarLink";
+import { settingsSections } from "../navigation";
 import { useSession } from "../session/SessionContext";
 import { useLogout } from "../session/useLogout";
+import { useSpaces } from "../spaces/SpaceContext";
 
 /**
- * «Más»: en el celular reúne lo que no cabe en la navegación inferior. En esta etapa son
- * Mi cuenta, el panel de administración (solo superadministradores) y cerrar sesión.
+ * «Más»: en el celular reúne lo que no cabe en la navegación inferior: Mi cuenta, la
+ * configuración que le toca al usuario (la del espacio y su bitácora si es su Titular; la
+ * del cliente si es su titular), el panel de administración (solo superadministradores) y
+ * cerrar sesión.
  */
 export function MorePage() {
   const { session } = useSession();
+  const { current } = useSpaces();
   const { logout, busy, error } = useLogout();
   const user = session.user;
 
@@ -29,6 +34,15 @@ export function MorePage() {
             icon={UserIcon}
           />
         </li>
+        {settingsSections(user, current).map((section) => (
+          <li key={section.to}>
+            <SidebarLink
+              to={section.to}
+              label={section.label}
+              icon={section.icon}
+            />
+          </li>
+        ))}
         {user?.is_superadmin && (
           <li>
             <SidebarLink

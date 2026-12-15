@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/eliver-perez/konto/internal/notify"
+	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/testdb"
 )
 
@@ -53,7 +53,9 @@ type fixture struct {
 	ctx      context.Context
 	database *testdb.Database
 	service  *Service
-	clock    *fakeClock
+	// mail es la cola de correo del servicio: con ella las pruebas descifran lo encolado.
+	mail  *notify.Queue
+	clock *fakeClock
 }
 
 // newFixture crea la base temporal y el servicio. La prueba se omite si no hay base local.
@@ -61,9 +63,15 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	database := testdb.New(t)
 	clock := &fakeClock{current: time.Date(2026, time.December, 14, 18, 0, 0, 0, time.UTC)}
+	dataKey := bytes.Repeat([]byte{7}, 32)
+	mail, err := notify.NewQueue(dataKey)
+	if err != nil {
+		t.Fatalf("no se pudo crear la cola de correo: %v", err)
+	}
 	service, err := NewService(Options{
 		Database:   database.App,
-		DataKey:    bytes.Repeat([]byte{7}, 32),
+		DataKey:    dataKey,
+		Mail:       mail,
 		PublicURL:  testPublicURL,
 		Issuer:     "Konto (pruebas)",
 		HashParams: fastParams,
@@ -74,7 +82,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-	return &fixture{t: t, ctx: ctx, database: database, service: service, clock: clock}
+	return &fixture{t: t, ctx: ctx, database: database, service: service, mail: mail, clock: clock}
 }
 
 // userOptions describe a un usuario de prueba.
@@ -195,25 +203,11 @@ func (f *fixture) mailCount(kind string, to string) int {
 	return f.count(query, kind, to)
 }
 
-// lastMailText devuelve el texto del correo más reciente de un tipo para un destinatario.
+// lastMailText devuelve el texto del correo más reciente de un tipo para un destinatario. En
+// la cola está cifrado: se lee con la cola del servicio.
 func (f *fixture) lastMailText(kind string, to string) string {
 	f.t.Helper()
-	const query = `
-		SELECT body_text
-		FROM email_outbox
-		WHERE kind = $1
-		  AND to_email = $2
-		ORDER BY created_at DESC, id DESC
-		LIMIT 1`
-	var text string
-	err := f.database.Owner.Pool().QueryRow(f.ctx, query, kind, to).Scan(&text)
-	if errors.Is(err, pgx.ErrNoRows) {
-		f.t.Fatalf("no hay ningún correo %s para %s", kind, to)
-	}
-	if err != nil {
-		f.t.Fatalf("no se pudo leer el correo: %v", err)
-	}
-	return text
+	return notifytest.LastText(f.ctx, f.t, f.database.Owner.Pool(), f.mail, kind, to)
 }
 
 // linkToken saca el token del enlace que trae el correo más reciente de un tipo.

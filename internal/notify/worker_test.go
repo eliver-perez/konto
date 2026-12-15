@@ -1,7 +1,9 @@
 package notify
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eliver-perez/konto/internal/db"
 	"github.com/eliver-perez/konto/internal/testdb"
 )
 
@@ -53,11 +56,23 @@ func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+// testQueue es la cola de las pruebas: todas usan la misma llave maestra sintética, como la
+// API y el worker de una misma instalación.
+func testQueue(t *testing.T) *Queue {
+	t.Helper()
+	queue, err := NewQueue(bytes.Repeat([]byte{5}, 32))
+	if err != nil {
+		t.Fatalf("no se pudo crear la cola de prueba: %v", err)
+	}
+	return queue
+}
+
 // enqueueTest encola un correo de prueba con el rol de la aplicación, como lo hace la API.
 func enqueueTest(t *testing.T, database *testdb.Database, message Message) {
 	t.Helper()
+	queue := testQueue(t)
 	err := database.App.InPlatform(context.Background(), func(tx pgx.Tx) error {
-		return Enqueue(context.Background(), tx, message)
+		return queue.Enqueue(context.Background(), tx, message)
 	})
 	if err != nil {
 		t.Fatalf("no se pudo encolar el correo de prueba: %v", err)
@@ -69,11 +84,24 @@ type outboxRow struct {
 	Status   string
 	Attempts int
 	Error    string
-	HTML     string
-	Text     string
-	Sent     bool
+	// Subject, HTML y Text son el asunto y los cuerpos como están guardados: cifrados, o
+	// nulos cuando el correo ya salió o quedó como fallido.
+	Subject []byte
+	HTML    []byte
+	Text    []byte
+	Sent    bool
 	// DueIn es cuánto falta para el siguiente intento (negativo si ya le toca).
 	DueIn time.Duration
+}
+
+// hasContent dice si el correo conserva su asunto y sus dos cuerpos.
+func (row outboxRow) hasContent() bool {
+	return row.Subject != nil && row.HTML != nil && row.Text != nil
+}
+
+// isEmpty dice si del correo ya no queda ni el asunto ni ninguno de los cuerpos.
+func (row outboxRow) isEmpty() bool {
+	return row.Subject == nil && row.HTML == nil && row.Text == nil
 }
 
 // readOutbox lee el único correo de la cola de la prueba.
@@ -84,8 +112,9 @@ func readOutbox(t *testing.T, database *testdb.Database) outboxRow {
 			status,
 			attempts,
 			error,
-			body_html,
-			body_text,
+			subject_enc,
+			body_html_enc,
+			body_text_enc,
 			sent_at IS NOT NULL,
 			extract(epoch FROM next_attempt_at - now())::float8
 		FROM email_outbox`
@@ -95,6 +124,7 @@ func readOutbox(t *testing.T, database *testdb.Database) outboxRow {
 		&row.Status,
 		&row.Attempts,
 		&row.Error,
+		&row.Subject,
 		&row.HTML,
 		&row.Text,
 		&row.Sent,
@@ -120,13 +150,14 @@ func makeDue(t *testing.T, database *testdb.Database) {
 	}
 }
 
-// TestWorkerSendsAndClearsBody comprueba la entrega: el correo se manda una vez, queda como
-// enviado y su cuerpo (que trae un enlace de un solo uso) se borra de la base.
+// TestWorkerSendsAndClearsBody comprueba la entrega: el correo se descifra y se manda una
+// vez, tal como se encoló; queda como enviado, y su asunto y su cuerpo (que trae un enlace de
+// un solo uso) se borran de la base.
 func TestWorkerSendsAndClearsBody(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
 	sender := &recordingSender{}
-	worker := NewWorker(database.App, sender, quietLogger())
+	worker := NewWorker(database.App, testQueue(t), sender, quietLogger())
 	message := sampleMessage()
 	enqueueTest(t, database, message)
 
@@ -142,8 +173,8 @@ func TestWorkerSendsAndClearsBody(t *testing.T) {
 	if row.Status != "sent" || !row.Sent || row.Attempts != 1 || row.Error != "" {
 		t.Errorf("estado de la cola después de enviar: %+v", row)
 	}
-	if row.HTML != "" || row.Text != "" {
-		t.Error("al enviarse, el cuerpo del correo debía borrarse de la base")
+	if !row.isEmpty() {
+		t.Error("al enviarse, el asunto y el cuerpo del correo debían borrarse de la base")
 	}
 
 	// Una segunda pasada no vuelve a mandar nada.
@@ -159,7 +190,7 @@ func TestWorkerRetriesAndGivesUp(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
 	sender := &recordingSender{failWith: errors.New("el servidor de correo no responde \x00 \xff")}
-	worker := NewWorker(database.App, sender, quietLogger())
+	worker := NewWorker(database.App, testQueue(t), sender, quietLogger())
 	enqueueTest(t, database, sampleMessage())
 
 	for attempt := 1; attempt <= len(retryDelays); attempt++ {
@@ -174,8 +205,8 @@ func TestWorkerRetriesAndGivesUp(t *testing.T) {
 		if row.Error != "el servidor de correo no responde  ?" {
 			t.Errorf("intento %d: el error guardado es %q", attempt, row.Error)
 		}
-		if row.HTML == "" || row.Text == "" {
-			t.Fatalf("intento %d: mientras no se envíe, el cuerpo se conserva", attempt)
+		if !row.hasContent() {
+			t.Fatalf("intento %d: mientras no se envíe, el correo se conserva completo", attempt)
 		}
 		want := retryDelays[attempt-1]
 		if row.DueIn < want-30*time.Second || row.DueIn > want+30*time.Second {
@@ -196,7 +227,7 @@ func TestWorkerRetriesAndGivesUp(t *testing.T) {
 	if row.Status != "failed" || row.Attempts != len(retryDelays)+1 {
 		t.Errorf("agotados los reintentos, el correo debía quedar como fallido: %+v", row)
 	}
-	if row.HTML != "" || row.Text != "" {
+	if !row.isEmpty() {
 		t.Error("un correo que ya no va a salir no debe conservar su cuerpo: puede traer un enlace de acceso")
 	}
 	makeDue(t, database)
@@ -239,7 +270,7 @@ func TestWorkerFinishesCurrentMailOnShutdown(t *testing.T) {
 	defer stop()
 	// La señal llega mientras se manda el primer correo.
 	sender := &recordingSender{onSend: stop}
-	worker := NewWorker(database.App, sender, quietLogger())
+	worker := NewWorker(database.App, testQueue(t), sender, quietLogger())
 	for range 3 {
 		enqueueTest(t, database, sampleMessage())
 	}
@@ -253,14 +284,14 @@ func TestWorkerFinishesCurrentMailOnShutdown(t *testing.T) {
 		FROM email_outbox
 		WHERE status = 'sent'
 		  AND attempts = 1
-		  AND body_text = ''`
+		  AND body_text_enc IS NULL`
 	const waiting = `
 		SELECT count(*)
 		FROM email_outbox
 		WHERE status = 'pending'
 		  AND attempts = 0
 		  AND next_attempt_at <= now()
-		  AND body_text <> ''`
+		  AND body_text_enc IS NOT NULL`
 	var done, back int
 	pool := database.Owner.Pool()
 	if err := pool.QueryRow(context.Background(), finished).Scan(&done); err != nil {
@@ -289,7 +320,7 @@ func TestWorkerFinishesCurrentMailOnShutdown(t *testing.T) {
 func TestClaimLeasesMessages(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
-	worker := NewWorker(database.App, &recordingSender{}, quietLogger())
+	worker := NewWorker(database.App, testQueue(t), &recordingSender{}, quietLogger())
 	enqueueTest(t, database, sampleMessage())
 
 	first, err := worker.claim(context.Background())
@@ -330,7 +361,7 @@ func TestTwoWorkersDoNotSendTwice(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			worker := NewWorker(database.App, sender, quietLogger())
+			worker := NewWorker(database.App, testQueue(t), sender, quietLogger())
 			for {
 				sent, _, err := worker.ProcessDue(context.Background())
 				if err != nil {
@@ -360,10 +391,12 @@ func TestEnqueueValidatesRecipientAndSubject(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
 
+	queue := testQueue(t)
+
 	invalid := sampleMessage()
 	invalid.To = "sin-arroba"
 	err := database.App.InPlatform(context.Background(), func(tx pgx.Tx) error {
-		return Enqueue(context.Background(), tx, invalid)
+		return queue.Enqueue(context.Background(), tx, invalid)
 	})
 	if err == nil {
 		t.Error("un destinatario inválido no debía encolarse")
@@ -372,24 +405,29 @@ func TestEnqueueValidatesRecipientAndSubject(t *testing.T) {
 	injected := sampleMessage()
 	injected.Subject = "Asunto\r\nBcc: intruso@example.test"
 	enqueueTest(t, database, injected)
-	const query = `
-		SELECT subject
-		FROM email_outbox`
-	var subject string
-	if err := database.Owner.Pool().QueryRow(context.Background(), query).Scan(&subject); err != nil {
-		t.Fatal(err)
+	stored := readSealed(t, database)
+	message, err := queue.Open(stored)
+	if err != nil {
+		t.Fatalf("el correo encolado debía abrir con la cola: %v", err)
 	}
-	if strings.ContainsAny(subject, "\r\n") {
-		t.Errorf("el asunto debía guardarse en una sola línea: %q", subject)
+	if strings.ContainsAny(message.Subject, "\r\n") || !strings.Contains(message.Subject, "Asunto") {
+		t.Errorf("el asunto debía guardarse en una sola línea: %q", message.Subject)
 	}
 
-	// La cola solo se alcanza con alcance de plataforma: un cliente no la ve ni escribe en ella.
-	const anyClient = "11111111-1111-1111-1111-111111111111"
-	err = database.App.InClient(context.Background(), anyClient, func(tx pgx.Tx) error {
-		return Enqueue(context.Background(), tx, sampleMessage())
-	})
-	if err == nil {
-		t.Error("con alcance de cliente no debía poder encolarse correo")
+	// Fuera del alcance de plataforma solo encola una petición con sesión, es decir, con el
+	// alcance de un usuario que existe: ni una transacción sin alcance ni una con un usuario
+	// inventado pueden escribir en la cola.
+	const nobody = "11111111-1111-4111-8111-111111111111"
+	for name, scope := range map[string]db.Scope{
+		"sin alcance":                        {},
+		"con el alcance de un usuario ajeno": db.UserScope(nobody, nobody),
+	} {
+		err = database.App.WithScope(context.Background(), scope, func(tx pgx.Tx) error {
+			return queue.Enqueue(context.Background(), tx, sampleMessage())
+		})
+		if err == nil {
+			t.Errorf("%s no debía poder encolarse correo", name)
+		}
 	}
 }
 
@@ -399,7 +437,7 @@ func TestRunStopsWhenContextIsCancelled(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
 	sender := &recordingSender{}
-	worker := NewWorker(database.App, sender, quietLogger())
+	worker := NewWorker(database.App, testQueue(t), sender, quietLogger())
 	enqueueTest(t, database, sampleMessage())
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -422,5 +460,188 @@ func TestRunStopsWhenContextIsCancelled(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("el worker no terminó al cancelarse el contexto")
+	}
+}
+
+// readSealed lee, con el rol dueño, el único correo de la cola de la prueba tal como está guardado.
+func readSealed(t *testing.T, database *testdb.Database) Sealed {
+	t.Helper()
+	const query = `
+		SELECT
+			id,
+			to_email,
+			kind,
+			subject_enc,
+			body_html_enc,
+			body_text_enc
+		FROM email_outbox`
+	var sealed Sealed
+	err := database.Owner.Pool().QueryRow(context.Background(), query).Scan(
+		&sealed.ID,
+		&sealed.To,
+		&sealed.Kind,
+		&sealed.Subject,
+		&sealed.HTML,
+		&sealed.Text,
+	)
+	if err != nil {
+		t.Fatalf("no se pudo leer la cola: %v", err)
+	}
+	return sealed
+}
+
+// TestQueueStoresNothingReadable comprueba que en la base no queda texto legible de un correo
+// en cola: ni el asunto, ni el cuerpo, ni el enlace de acceso que lleva, ni su token. Revisa
+// la fila completa como texto y también como bytes, por si algo se hubiera guardado en claro
+// dentro de una columna binaria.
+func TestQueueStoresNothingReadable(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	const token = "Zx9_tokenDeUnSoloUso-0123456789abcdefghijkLMN"
+	const link = "https://konto.example.test/restablecer#token=" + token
+	message := PasswordReset(testRecipient, link, 30*time.Minute)
+	enqueueTest(t, database, message)
+
+	// La fila completa, como la vería quien lea la base o un respaldo: las columnas binarias
+	// salen en hexadecimal.
+	const dump = `
+		SELECT e::text
+		FROM email_outbox e`
+	var row string
+	if err := database.Owner.Pool().QueryRow(context.Background(), dump).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	stored := readSealed(t, database)
+	binary := bytes.Join([][]byte{stored.Subject, stored.HTML, stored.Text}, nil)
+
+	secrets := map[string]string{
+		"el token del enlace":     token,
+		"el enlace":               link,
+		"la ruta del enlace":      "restablecer",
+		"el asunto":               message.Subject,
+		"el nombre del usuario":   testRecipient.Name,
+		"una frase del cuerpo":    "contraseña",
+		"el cuerpo en texto":      message.Text,
+		"un fragmento del HTML":   "<html",
+		"la dirección del enlace": "konto.example.test",
+	}
+	for name, secret := range secrets {
+		if secret == "" {
+			t.Fatalf("la prueba no tiene con qué comparar %s", name)
+		}
+		if strings.Contains(row, secret) {
+			t.Errorf("en la fila de la cola se lee %s", name)
+		}
+		if strings.Contains(row, hex.EncodeToString([]byte(secret))) {
+			t.Errorf("en la fila de la cola está %s, en claro dentro de una columna binaria", name)
+		}
+		if bytes.Contains(binary, []byte(secret)) {
+			t.Errorf("las columnas cifradas traen %s en claro", name)
+		}
+	}
+	// Lo que sí se lee es lo que el worker y el panel necesitan: a quién va y de qué tipo es.
+	if !strings.Contains(row, testRecipient.Email) || !strings.Contains(row, KindPasswordReset) || !strings.Contains(row, "pending") {
+		t.Errorf("el destinatario, el tipo y el estado debían quedar en claro: %s", row)
+	}
+
+	// Cifrar dos veces lo mismo no da el mismo resultado: no se puede saber si dos correos
+	// dicen lo mismo comparando sus filas.
+	queue := testQueue(t)
+	first, err := queue.seal(stored.ID, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(first.Text, stored.Text) || bytes.Equal(first.Subject, stored.Subject) {
+		t.Error("dos cifrados del mismo correo no debían coincidir")
+	}
+
+	// Con la cola (la llave maestra) el correo sale idéntico a como se encoló.
+	opened, err := queue.Open(stored)
+	if err != nil || opened != message {
+		t.Errorf("el correo descifrado no es el que se encoló: %+v (error: %v)", opened, err)
+	}
+}
+
+// TestSealedMessageIsBoundToItsRow comprueba que cada campo cifrado solo abre en su fila y en
+// su columna, y solo con la llave maestra con la que se cifró.
+func TestSealedMessageIsBoundToItsRow(t *testing.T) {
+	t.Parallel()
+	queue := testQueue(t)
+	message := sampleMessage()
+	sealed, err := queue.seal("11111111-1111-4111-8111-111111111111", message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := queue.Open(sealed); err != nil || opened != message {
+		t.Fatalf("el correo debía abrir con su fila y su llave: %+v (error: %v)", opened, err)
+	}
+
+	altered := map[string]func(Sealed) Sealed{
+		"copiado a otra fila": func(copy Sealed) Sealed {
+			copy.ID = "22222222-2222-4222-8222-222222222222"
+			return copy
+		},
+		"con el cuerpo en el lugar del asunto": func(copy Sealed) Sealed {
+			copy.Subject, copy.Text = copy.Text, copy.Subject
+			return copy
+		},
+		"con el HTML en el lugar del texto": func(copy Sealed) Sealed {
+			copy.HTML, copy.Text = copy.Text, copy.HTML
+			return copy
+		},
+		"con un byte cambiado": func(copy Sealed) Sealed {
+			copy.Text = bytes.Clone(copy.Text)
+			copy.Text[len(copy.Text)-1] ^= 1
+			return copy
+		},
+		"sin cuerpo": func(copy Sealed) Sealed {
+			copy.HTML = nil
+			return copy
+		},
+	}
+	for name, change := range altered {
+		if _, err := queue.Open(change(sealed)); err == nil {
+			t.Errorf("un correo %s no debía abrir", name)
+		}
+	}
+
+	other, err := NewQueue(bytes.Repeat([]byte{6}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Open(sealed); err == nil {
+		t.Error("un correo no debía abrir con otra llave maestra")
+	}
+	if _, err := NewQueue([]byte("corta")); err == nil {
+		t.Error("una llave maestra de otro tamaño debía rechazarse")
+	}
+}
+
+// TestWorkerKeepsWhatItCannotOpen comprueba qué pasa si el worker arranca con una llave
+// maestra que no es la de la API: no manda nada, anota el fallo y conserva el correo con sus
+// reintentos, de modo que al corregir la llave el correo sale.
+func TestWorkerKeepsWhatItCannotOpen(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	sender := &recordingSender{}
+	enqueueTest(t, database, sampleMessage())
+
+	wrongKey, err := NewQueue(bytes.Repeat([]byte{6}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, failed, err := NewWorker(database.App, wrongKey, sender, quietLogger()).ProcessDue(context.Background())
+	if err != nil || sent != 0 || failed != 1 || sender.count() != 0 {
+		t.Fatalf("con otra llave el correo no debía salir: %d, %d (error: %v)", sent, failed, err)
+	}
+	row := readOutbox(t, database)
+	if row.Status != "pending" || !row.hasContent() || !strings.Contains(row.Error, "descifrar") {
+		t.Errorf("el correo debía seguir pendiente, completo y con el motivo anotado: %+v", row)
+	}
+
+	makeDue(t, database)
+	sent, failed, err = NewWorker(database.App, testQueue(t), sender, quietLogger()).ProcessDue(context.Background())
+	if err != nil || sent != 1 || failed != 0 || sender.count() != 1 || sender.sent[0] != sampleMessage() {
+		t.Errorf("con la llave correcta el correo debía salir: %d, %d (error: %v)", sent, failed, err)
 	}
 }

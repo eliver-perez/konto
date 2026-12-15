@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 
+import { AuditChanges } from "../../components/AuditChanges";
 import { ErrorState } from "../../components/ErrorState";
 import { Field } from "../../components/Field";
 import { Loading } from "../../components/Loading";
@@ -14,7 +15,6 @@ import * as endpoints from "../../lib/endpoints";
 import { NO_VALUE } from "../../lib/format";
 import { AUDIT_CATEGORY_LABELS, auditActionLabel } from "../../lib/labels";
 import type { AuditCategory, AuditItem } from "../../lib/types";
-import { AuditChanges } from "./AuditChanges";
 
 /** Grupos de acciones por los que se puede filtrar, en el orden de la lista. */
 const CATEGORIES: ReadonlyArray<AuditCategory> = ["", "auth", "client", "user", "superadmin"];

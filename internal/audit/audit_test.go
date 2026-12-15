@@ -2,9 +2,11 @@ package audit_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,7 +279,10 @@ func TestListPagination(t *testing.T) {
 func TestListRejectsInvalidCursor(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
-	for _, cursor := range []string{"###", "bm8tZXMtdW4tY3Vyc29y", "MjAyNi0xMi0xNFQxODowMDowMFp8Y29ydG8"} {
+	// El último tiene la forma correcta (fecha|36 caracteres), pero el identificador no es un
+	// UUID: antes llegaba a la consulta y fallaba con un error interno.
+	notUUID := base64.RawURLEncoding.EncodeToString([]byte("2026-12-14T18:00:00Z|" + strings.Repeat("x", 36)))
+	for _, cursor := range []string{"###", "bm8tZXMtdW4tY3Vyc29y", "MjAyNi0xMi0xNFQxODowMDowMFp8Y29ydG8", notUUID} {
 		err := database.App.InPlatform(context.Background(), func(tx pgx.Tx) error {
 			_, err := audit.ListPlatform(context.Background(), tx, audit.Filter{Cursor: cursor})
 			return err
@@ -288,34 +293,39 @@ func TestListRejectsInvalidCursor(t *testing.T) {
 	}
 }
 
-// TestClientScopeOnlySeesItsOwnRecords comprueba que, con alcance de cliente, la bitácora
-// solo muestra los registros de ese cliente y nunca los de plataforma.
-func TestClientScopeOnlySeesItsOwnRecords(t *testing.T) {
+// TestUserScopeCannotReadPlatformRecords comprueba que, con el alcance de un usuario, la
+// bitácora de plataforma (los registros sin espacio: accesos, usuarios y clientes) no se
+// lee, ni siquiera los registros del propio usuario o de su cliente. Esa bitácora es del
+// superadministrador (sección 14).
+func TestUserScopeCannotReadPlatformRecords(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
 	data := prepare(t, database)
 	record(t, database, audit.Entry{UserID: data.userID, ClientID: data.clientID, Action: audit.ActionLogin})
 	record(t, database, audit.Entry{UserID: data.adminID, Action: audit.ActionClientCreated})
 
-	visible := func(clientID string) int {
+	visible := func(clientID string, userID string) int {
 		t.Helper()
 		count := 0
-		err := database.App.InClient(context.Background(), clientID, func(tx pgx.Tx) error {
+		err := database.App.InUser(context.Background(), clientID, userID, func(tx pgx.Tx) error {
 			const query = `
 				SELECT count(*)
 				FROM audit_log`
 			return tx.QueryRow(context.Background(), query).Scan(&count)
 		})
 		if err != nil {
-			t.Fatalf("no se pudo contar con alcance de cliente: %v", err)
+			t.Fatalf("no se pudo contar con alcance de usuario: %v", err)
 		}
 		return count
 	}
-	if got := visible(data.clientID); got != 1 {
-		t.Errorf("el cliente debía ver solo su registro y ve %d", got)
+	if got := visible(data.clientID, data.userID); got != 0 {
+		t.Errorf("la titular del cliente no debía leer la bitácora de plataforma y ve %d registro(s)", got)
 	}
-	if got := visible("11111111-1111-1111-1111-111111111111"); got != 0 {
-		t.Errorf("otro cliente no debía ver nada y ve %d", got)
+	if got := visible("", data.adminID); got != 0 {
+		t.Errorf("el superadministrador, con su alcance de usuario, no debía leerla y ve %d registro(s)", got)
+	}
+	if got := len(list(t, database, audit.Filter{}).Items); got != 2 {
+		t.Errorf("con alcance de plataforma debían verse los 2 registros y se ven %d", got)
 	}
 
 	// La bitácora solo crece: la aplicación no puede modificarla ni borrarla.

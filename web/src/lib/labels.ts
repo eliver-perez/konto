@@ -1,7 +1,7 @@
-// Textos en español de los valores que la API entrega como códigos: estados y acciones de
-// la bitácora.
+// Textos en español de los valores que la API entrega como códigos: estados, roles, colores
+// y acciones de la bitácora.
 
-import type { AuditCategory, ClientStatus, UserStatus } from "./types";
+import type { AuditCategory, ClientStatus, SpaceRole, UserStatus } from "./types";
 
 /** Nombre de cada estado de un cliente. */
 export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
@@ -15,6 +15,75 @@ export const USER_STATUS_LABELS: Record<UserStatus, string> = {
   active: "Activo",
   disabled: "Desactivado",
 };
+
+/** Nombre de cada rol de un espacio (sección 6.2). */
+export const SPACE_ROLE_LABELS: Record<SpaceRole, string> = {
+  owner: "Titular",
+  editor: "Editor",
+  viewer: "Lector",
+};
+
+/** Qué puede hacer cada rol, en una línea, para elegirlo al dar acceso. */
+export const SPACE_ROLE_HINTS: Record<SpaceRole, string> = {
+  owner: "Administra el espacio completo: su configuración, sus miembros y su bitácora.",
+  editor: "Captura e identifica movimientos y edita los que capturó.",
+  viewer: "Solo consulta.",
+};
+
+/** Roles de un espacio, del que más puede al que menos. */
+export const SPACE_ROLES: ReadonlyArray<SpaceRole> = ["owner", "editor", "viewer"];
+
+/** Nombre del rol de un espacio. Si no se conoce, devuelve su clave tal cual. */
+export function spaceRoleLabel(role: string): string {
+  return (SPACE_ROLE_LABELS as Record<string, string>)[role] ?? role;
+}
+
+/** Nombre de cada color de persona. Las claves son las de internal/spaces/people.go. */
+const PERSON_COLOR_LABELS: Record<string, string> = {
+  blue: "Azul",
+  green: "Verde",
+  orange: "Naranja",
+  purple: "Morado",
+  teal: "Turquesa",
+  pink: "Rosa",
+  amber: "Ámbar",
+  red: "Rojo",
+  indigo: "Índigo",
+  slate: "Gris",
+};
+
+/** Nombre de un color de persona. Si no se conoce, devuelve su clave tal cual. */
+export function personColorLabel(color: string): string {
+  return PERSON_COLOR_LABELS[color] ?? color;
+}
+
+/**
+ * Tipos de entidad de la bitácora de un espacio, para el filtro. Son los de
+ * audit.SpaceEntities en internal/audit/audit.go.
+ */
+export const SPACE_AUDIT_ENTITIES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "space", label: "Espacio" },
+  { value: "member", label: "Miembros y roles" },
+  { value: "person", label: "Personas" },
+];
+
+/**
+ * Acciones de la bitácora de un espacio, para el filtro. Son las de audit.SpaceActions en
+ * internal/audit/audit.go.
+ */
+export const SPACE_AUDIT_ACTIONS: ReadonlyArray<string> = [
+  "space.created",
+  "space.updated",
+  "space.archived",
+  "space.restored",
+  "member.added",
+  "member.role_changed",
+  "member.removed",
+  "person.created",
+  "person.updated",
+  "person.archived",
+  "person.restored",
+];
 
 /** Nombre de cada grupo de acciones de la bitácora de plataforma. */
 export const AUDIT_CATEGORY_LABELS: Record<AuditCategory, string> = {
@@ -55,6 +124,19 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "user.sessions_revoked": "Sesiones cerradas por el administrador",
   "user.2fa_reset": "Verificación en dos pasos restablecida",
   "user.unlocked": "Usuario desbloqueado",
+  "user.access_revoked": "Acceso revocado por el titular",
+  "user.access_restored": "Acceso restaurado por el titular",
+  "space.created": "Espacio creado",
+  "space.updated": "Espacio modificado",
+  "space.archived": "Espacio archivado",
+  "space.restored": "Espacio restaurado",
+  "member.added": "Miembro agregado",
+  "member.role_changed": "Rol cambiado",
+  "member.removed": "Miembro quitado",
+  "person.created": "Persona creada",
+  "person.updated": "Persona modificada",
+  "person.archived": "Persona archivada",
+  "person.restored": "Persona restaurada",
   "superadmin.created": "Superadministrador creado",
   "superadmin.invitation_reissued": "Enlace de superadministrador emitido de nuevo",
 };
@@ -71,8 +153,13 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   owner_email: "Correo del titular",
   status: "Estado",
   max_extra_users: "Usuarios adicionales",
+  require_2fa: "Exigir dos pasos",
   timezone: "Zona horaria",
+  role: "Rol",
+  color: "Color",
+  user_id: "Usuario ligado",
   is_client_owner: "Titular",
+  revoked_by_owner: "Revocado por su titular",
   operator: "Operador",
   via: "Medio",
   reason: "Motivo",
@@ -126,6 +213,8 @@ const AUDIT_VALUE_LABELS: Record<string, Record<string, string>> = {
     invited: "invitado",
     disabled: "desactivado",
   },
+  role: SPACE_ROLE_LABELS,
+  color: PERSON_COLOR_LABELS,
 };
 
 /**

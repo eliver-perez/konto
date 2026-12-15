@@ -9,6 +9,7 @@ import { Notice } from "../../components/Notice";
 import { useLoad } from "../../hooks/useLoad";
 import * as endpoints from "../../lib/endpoints";
 import { useSession } from "../../session/SessionContext";
+import { ChangeAuthenticatorDialog } from "./ChangeAuthenticatorDialog";
 import { DisableTwoFactorDialog } from "./DisableTwoFactorDialog";
 import { EnableTwoFactorDialog } from "./EnableTwoFactorDialog";
 import { RecoveryCodesDialog } from "./RecoveryCodesDialog";
@@ -17,7 +18,7 @@ import { RecoveryCodesDialog } from "./RecoveryCodesDialog";
 const FEW_RECOVERY_CODES = 3;
 
 /** Diálogo abierto en la sección. */
-type OpenDialog = "enable" | "disable" | "codes" | null;
+type OpenDialog = "enable" | "disable" | "codes" | "change" | null;
 
 /** Propiedades de TwoFactorSection. */
 interface TwoFactorSectionProps {
@@ -26,8 +27,9 @@ interface TwoFactorSectionProps {
 }
 
 /**
- * Verificación en dos pasos en Mi cuenta: activarla, desactivarla (si la cuenta no está
- * obligada a tenerla) y generar códigos de recuperación nuevos.
+ * Verificación en dos pasos en Mi cuenta: activarla, cambiar de app autenticadora sin
+ * desactivarla, generar códigos de recuperación nuevos y desactivarla (si la cuenta no está
+ * obligada a tenerla).
  */
 export function TwoFactorSection({ onChanged }: TwoFactorSectionProps) {
   const { refresh } = useSession();
@@ -91,6 +93,12 @@ export function TwoFactorSection({ onChanged }: TwoFactorSectionProps) {
           <div className="cluster">
             <Button
               variant="secondary"
+              onClick={() => setDialog("change")}
+            >
+              Cambiar de app autenticadora
+            </Button>
+            <Button
+              variant="secondary"
               onClick={() => setDialog("codes")}
             >
               Generar códigos nuevos
@@ -114,6 +122,7 @@ export function TwoFactorSection({ onChanged }: TwoFactorSectionProps) {
         />
       )}
       {dialog === "codes" && <RecoveryCodesDialog onClose={() => handleFinished(null)} />}
+      {dialog === "change" && <ChangeAuthenticatorDialog onClose={() => handleFinished(null)} />}
     </Card>
   );
 }

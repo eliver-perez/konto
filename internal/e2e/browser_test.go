@@ -60,6 +60,7 @@ type sessionState struct {
 	MustEnableTwoFactor bool   `json:"must_enable_two_factor"`
 	CSRFToken           string `json:"csrf_token"`
 	User                *struct {
+		ID               string `json:"id"`
 		Email            string `json:"email"`
 		Name             string `json:"name"`
 		IsSuperadmin     bool   `json:"is_superadmin"`
@@ -67,6 +68,7 @@ type sessionState struct {
 		TwoFactorEnabled bool   `json:"two_factor_enabled"`
 	} `json:"user"`
 	Client *struct {
+		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"client"`
 }
@@ -133,6 +135,18 @@ func (b *browser) get(path string) response {
 func (b *browser) post(path string, payload any) response {
 	b.t.Helper()
 	return b.do(http.MethodPost, path, payload, nil)
+}
+
+// put manda un PUT con cuerpo JSON.
+func (b *browser) put(path string, payload any) response {
+	b.t.Helper()
+	return b.do(http.MethodPut, path, payload, nil)
+}
+
+// patch manda un PATCH con cuerpo JSON.
+func (b *browser) patch(path string, payload any) response {
+	b.t.Helper()
+	return b.do(http.MethodPatch, path, payload, nil)
 }
 
 // session manda una petición cuya respuesta describe la sesión, comprueba que sea 200 y

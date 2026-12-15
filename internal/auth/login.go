@@ -384,7 +384,7 @@ func (service *Service) registerFailure(ctx context.Context, tx pgx.Tx, user *us
 	// El aviso solo tiene sentido para quien ya puede entrar: a un usuario desactivado o que
 	// no ha aceptado su invitación no se le escribe.
 	if user.Status == StatusActive {
-		if err := notify.Enqueue(ctx, tx, notify.AccountLocked(user.recipient(), until, info.ipText())); err != nil {
+		if err := service.mail.Enqueue(ctx, tx, notify.AccountLocked(user.recipient(), until, info.ipText())); err != nil {
 			return nil, err
 		}
 	}
@@ -421,7 +421,7 @@ func (service *Service) completeLogin(ctx context.Context, tx pgx.Tx, user *user
 	// El primer inicio de sesión de la vida de la cuenta no es «un dispositivo nuevo».
 	if isNew && user.LastLoginAt != nil {
 		message := notify.NewDevice(user.recipient(), DeviceLabel(info.UserAgent), info.ipText(), now)
-		if err := notify.Enqueue(ctx, tx, message); err != nil {
+		if err := service.mail.Enqueue(ctx, tx, message); err != nil {
 			return LoginResult{}, err
 		}
 	}
@@ -636,7 +636,7 @@ func (service *Service) noteRecoveryCodeUsed(ctx context.Context, tx pgx.Tx, use
 	if err != nil {
 		return err
 	}
-	return notify.Enqueue(ctx, tx, notify.RecoveryCodeUsed(user.recipient(), now, info.ipText(), remaining))
+	return service.mail.Enqueue(ctx, tx, notify.RecoveryCodeUsed(user.recipient(), now, info.ipText(), remaining))
 }
 
 // countRecoveryCodes cuenta los códigos de recuperación sin usar de un usuario.

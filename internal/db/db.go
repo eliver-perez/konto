@@ -1,13 +1,15 @@
 // Package db abre las conexiones a PostgreSQL, aplica las migraciones y da las transacciones
 // «con alcance», que son la única forma en que la aplicación toca los datos.
 //
-// El aislamiento entre clientes lo impone la base con seguridad por fila (sección 3.4 de la
-// especificación): cada transacción fija konto.client_id y konto.is_superadmin, y las
-// políticas de cada tabla comparan sus filas con esos valores.
+// El aislamiento lo impone la base con seguridad por fila (sección 3.4 de la especificación):
+// cada transacción fija konto.client_id, konto.user_id y konto.is_superadmin, y las políticas
+// de cada tabla comparan sus filas con esos valores. Así quedan separados los clientes entre
+// sí y, dentro de un cliente, las credenciales de cada usuario (D-029).
 package db
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"regexp"
@@ -66,14 +68,15 @@ func (database *DB) Pool() *pgxpool.Pool {
 
 // Scope es el alcance con el que una transacción ve los datos.
 //
-// Se construye con ClientScope o PlatformScope. El valor cero no ve ninguna fila protegida.
+// Se construye con UserScope o PlatformScope. El valor cero no ve ninguna fila protegida.
 type Scope struct {
 	clientID   string
+	userID     string
 	superadmin bool
 }
 
-// uuidPattern es la forma de un UUID en texto. El identificador del cliente viaja como
-// parámetro, pero se revisa antes de mandarlo para detectar errores de programación.
+// uuidPattern es la forma de un UUID en texto. Los identificadores del alcance viajan como
+// parámetros, pero se revisan antes de mandarlos para detectar errores de programación.
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // IsUUID dice si un texto tiene la forma de un UUID. Sirve para descartar, antes de consultar
@@ -83,10 +86,30 @@ func IsUUID(text string) bool {
 	return uuidPattern.MatchString(text)
 }
 
-// ClientScope es el alcance de un cliente: la transacción ve solo las filas de ese cliente.
-// Es el alcance de toda petición de un usuario sobre los datos de su cliente.
-func ClientScope(clientID string) Scope {
-	return Scope{clientID: clientID}
+// NewID genera un identificador nuevo (UUID versión 4) con el generador aleatorio del sistema.
+// Sirve cuando la aplicación necesita conocer el identificador de una fila antes de
+// insertarla, o no puede pedírselo a la base con RETURNING porque el alcance con el que
+// inserta no tiene permiso de leer la fila.
+func NewID() string {
+	var raw [16]byte
+	// crypto/rand.Read no devuelve error: si el sistema no puede dar bytes aleatorios, detiene
+	// el programa.
+	_, _ = rand.Read(raw[:])
+	raw[6] = (raw[6] & 0x0f) | 0x40
+	raw[8] = (raw[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16])
+}
+
+// UserScope es el alcance de un usuario con sesión: la transacción ve la fila del propio
+// usuario y sus credenciales, la fila de su cliente y, de los espacios de ese cliente, lo que
+// su rol permita. De los demás usuarios del cliente solo ve el directorio (nombre y correo).
+// Es el alcance de toda petición de un usuario, aunque sea superadministrador.
+//
+// clientID va vacío para un superadministrador que no pertenece a ningún cliente. Los dos
+// valores tienen que ser los del mismo usuario: con un cliente que no es el suyo, el alcance
+// no ve nada.
+func UserScope(clientID string, userID string) Scope {
+	return Scope{clientID: clientID, userID: userID}
 }
 
 // PlatformScope es el alcance de plataforma: la transacción ve completas las tablas de
@@ -102,14 +125,18 @@ func PlatformScope() Scope {
 
 // WithScope ejecuta work dentro de una transacción con el alcance indicado.
 //
-// Fija konto.client_id y konto.is_superadmin con alcance de transacción (equivale a SET
-// LOCAL): al terminar la transacción los valores desaparecen, así que la conexión vuelve
-// limpia al grupo. Siempre fija los dos, para que ningún valor anterior pueda colarse.
+// Fija konto.client_id, konto.user_id y konto.is_superadmin con alcance de transacción
+// (equivale a SET LOCAL): al terminar la transacción los valores desaparecen, así que la
+// conexión vuelve limpia al grupo. Siempre fija los tres, para que ningún valor anterior
+// pueda colarse.
 //
 // Si work devuelve un error, la transacción se revierte completa.
 func (database *DB) WithScope(ctx context.Context, scope Scope, work func(tx pgx.Tx) error) error {
 	if scope.clientID != "" && !uuidPattern.MatchString(scope.clientID) {
 		return errors.New("el identificador del cliente del alcance no es un UUID")
+	}
+	if scope.userID != "" && !uuidPattern.MatchString(scope.userID) {
+		return errors.New("el identificador del usuario del alcance no es un UUID")
 	}
 	superadmin := "off"
 	if scope.superadmin {
@@ -126,8 +153,9 @@ func (database *DB) WithScope(ctx context.Context, scope Scope, work func(tx pgx
 	const setScope = `
 		SELECT
 			set_config('konto.client_id', $1, true),
-			set_config('konto.is_superadmin', $2, true)`
-	if _, err := tx.Exec(ctx, setScope, scope.clientID, superadmin); err != nil {
+			set_config('konto.user_id', $2, true),
+			set_config('konto.is_superadmin', $3, true)`
+	if _, err := tx.Exec(ctx, setScope, scope.clientID, scope.userID, superadmin); err != nil {
 		return fmt.Errorf("no se pudo fijar el alcance de la transacción: %w", err)
 	}
 	if err := work(tx); err != nil {
@@ -145,13 +173,14 @@ func (database *DB) InPlatform(ctx context.Context, work func(tx pgx.Tx) error) 
 	return database.WithScope(ctx, PlatformScope(), work)
 }
 
-// InClient ejecuta work en una transacción con el alcance de un cliente. Es un atajo de
-// WithScope(ctx, ClientScope(clientID), work).
-func (database *DB) InClient(ctx context.Context, clientID string, work func(tx pgx.Tx) error) error {
-	if clientID == "" {
-		return errors.New("falta el identificador del cliente para abrir la transacción")
+// InUser ejecuta work en una transacción con el alcance de un usuario. Es un atajo de
+// WithScope(ctx, UserScope(clientID, userID), work) que además exige al usuario: sin él, el
+// alcance no vería nada y el error sería difícil de encontrar.
+func (database *DB) InUser(ctx context.Context, clientID string, userID string, work func(tx pgx.Tx) error) error {
+	if userID == "" {
+		return errors.New("falta el identificador del usuario para abrir la transacción")
 	}
-	return database.WithScope(ctx, ClientScope(clientID), work)
+	return database.WithScope(ctx, UserScope(clientID, userID), work)
 }
 
 // CheckAppRole comprueba que el rol con el que se conectó la aplicación es seguro: no es
@@ -201,6 +230,17 @@ func IsUniqueViolation(err error, name string) bool {
 		return false
 	}
 	return name == "" || databaseError.ConstraintName == name
+}
+
+// ErrorCode devuelve el código SQLSTATE de un error de PostgreSQL, o vacío si el error no
+// viene de la base. Sirve para reconocer los códigos propios de las funciones de las
+// migraciones (KT001 en adelante) y los rechazos por permisos (42501).
+func ErrorCode(err error) string {
+	var databaseError *pgconn.PgError
+	if errors.As(err, &databaseError) {
+		return databaseError.Code
+	}
+	return ""
 }
 
 // scrubError reduce un error de conexión a su causa (por ejemplo «connection refused» o

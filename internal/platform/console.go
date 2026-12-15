@@ -147,9 +147,10 @@ func CreateSuperadmin(ctx context.Context, tx pgx.Tx, input SuperadminInput) (Su
 // correo. Es la salida para un superadministrador que perdió su teléfono y sus códigos de
 // recuperación (desde el panel nadie puede hacerlo sobre su propia cuenta).
 //
-// tx debe ser una transacción de la conexión del rol dueño. Devuelve ErrNotFound si no hay
-// usuario con ese correo y un ConflictError si no tiene la verificación activa.
-func ResetTwoFactorByEmail(ctx context.Context, tx pgx.Tx, email string, operator string, now time.Time) (User, error) {
+// tx debe ser una transacción de la conexión del rol dueño, y mail la cola en la que se deja
+// el aviso. Devuelve ErrNotFound si no hay usuario con ese correo y un ConflictError si no
+// tiene la verificación activa.
+func ResetTwoFactorByEmail(ctx context.Context, tx pgx.Tx, mail *notify.Queue, email string, operator string, now time.Time) (User, error) {
 	email, ok := cleanEmail(email)
 	if !ok {
 		return User{}, &ValidationError{Fields: map[string]string{"email": "El correo no es válido."}}
@@ -191,7 +192,7 @@ func ResetTwoFactorByEmail(ctx context.Context, tx pgx.Tx, email string, operato
 	if err != nil {
 		return User{}, err
 	}
-	if err := notify.Enqueue(ctx, tx, notify.TwoFactorReset(target, now)); err != nil {
+	if err := mail.Enqueue(ctx, tx, notify.TwoFactorReset(target, now)); err != nil {
 		return User{}, err
 	}
 	return findUser(ctx, tx, user.ID, now, false)

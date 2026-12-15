@@ -395,7 +395,7 @@ func (service *Service) inviteOwner(ctx context.Context, tx pgx.Tx, actor Actor,
 		return err
 	}
 	recipient := notify.Recipient{Email: ownerEmail, Name: ownerName, Timezone: timezone}
-	return notify.Enqueue(ctx, tx, notify.Invitation(recipient, link, auth.InvitationLifetime, clientName))
+	return service.mail.Enqueue(ctx, tx, notify.Invitation(recipient, link, auth.InvitationLifetime, clientName))
 }
 
 // UpdateClient cambia el nombre, el límite de usuarios adicionales o la zona horaria de un

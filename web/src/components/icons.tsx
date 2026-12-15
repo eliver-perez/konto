@@ -174,3 +174,53 @@ export function ClockIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** Controles deslizantes: configuración del espacio. */
+export function SlidersIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" />
+      <circle
+        cx="15"
+        cy="6"
+        r="2"
+      />
+      <circle
+        cx="9"
+        cy="12"
+        r="2"
+      />
+      <circle
+        cx="17"
+        cy="18"
+        r="2"
+      />
+    </Icon>
+  );
+}
+
+/** Hoja con renglones: bitácora. */
+export function LogIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M6 3h9l4 4v14H6z" />
+      <path d="M9 10h7M9 14h7M9 18h4" />
+    </Icon>
+  );
+}
+
+/** Dos personas: configuración del cliente (sus usuarios y espacios). */
+export function UsersIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle
+        cx="9"
+        cy="8"
+        r="3.5"
+      />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8" />
+      <path d="M18 14.3a6.5 6.5 0 0 1 3.5 5.7" />
+    </Icon>
+  );
+}

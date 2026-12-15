@@ -180,11 +180,12 @@ func (config *Config) RequireAPI() error {
 	})
 }
 
-// RequireWorker comprueba lo que necesita «konto worker»: la conexión de la aplicación y a
-// dónde entregar el correo.
+// RequireWorker comprueba lo que necesita «konto worker»: la conexión de la aplicación, la
+// llave maestra (con ella descifra los correos de la cola, D-030) y a dónde entregar el correo.
 func (config *Config) RequireWorker() error {
 	if err := config.require(map[string]bool{
 		"KONTO_DATABASE_URL": config.DatabaseURL != "",
+		"KONTO_DATA_KEY":     len(config.DataKey) == DataKeySize,
 	}); err != nil {
 		return err
 	}
@@ -211,6 +212,14 @@ func (config *Config) RequireMigrate() error {
 	return config.require(map[string]bool{
 		"KONTO_OWNER_DATABASE_URL": config.OwnerDatabaseURL != "",
 		"KONTO_DATABASE_URL":       config.DatabaseURL != "",
+	})
+}
+
+// RequireDataKey comprueba que esté la llave maestra. La necesitan los comandos que dejan
+// correo en la cola, porque se guarda cifrado con ella (por ejemplo, «konto admin reset-2fa»).
+func (config *Config) RequireDataKey() error {
+	return config.require(map[string]bool{
+		"KONTO_DATA_KEY": len(config.DataKey) == DataKeySize,
 	})
 }
 

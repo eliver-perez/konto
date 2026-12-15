@@ -36,6 +36,15 @@ export interface FakeApi {
   lastCall: (route: string) => ApiCall;
 }
 
+/**
+ * Rutas que la aplicación pide por su cuenta en cuanto hay sesión, con la respuesta más
+ * simple: un usuario sin espacios. Así cada prueba declara solo lo que le importa; la que
+ * prueba los espacios pone su propia respuesta.
+ */
+const DEFAULT_ROUTES: Record<string, FakeRoute> = {
+  "GET /spaces": { body: { spaces: [], last_space_id: "" } },
+};
+
 /** Arma una respuesta de error con el formato único de la API. */
 export function apiError(
   status: number,
@@ -48,10 +57,11 @@ export function apiError(
 
 /**
  * Sustituye fetch por una API simulada. Las rutas se escriben como "MÉTODO /ruta", sin el
- * prefijo /api/v1. Una ruta que no está en la tabla responde 404, igual que el servidor.
+ * prefijo /api/v1. Una ruta que no está en la tabla responde 404, igual que el servidor,
+ * salvo las de DEFAULT_ROUTES.
  */
 export function fakeApi(routes: Record<string, FakeRoute> = {}): FakeApi {
-  const table = new Map(Object.entries(routes));
+  const table = new Map(Object.entries({ ...DEFAULT_ROUTES, ...routes }));
   const calls: ApiCall[] = [];
 
   const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

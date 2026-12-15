@@ -1,17 +1,12 @@
 package e2e
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/eliver-perez/konto/internal/testdb"
 )
 
 // Datos sintéticos de la prueba. Las contraseñas solo existen en la base temporal.
@@ -60,40 +55,11 @@ func step(t *testing.T, description string) {
 }
 
 // TestAcceptance recorre, con el binario compilado y una base vacía, el flujo de los
-// criterios de aceptación de la etapa 1.
+// criterios de aceptación de la etapa 1: la plataforma y el acceso. Los de la etapa 2
+// (espacios, roles y usuarios del cliente) están en TestSpacesAcceptance.
 func TestAcceptance(t *testing.T) {
-	binary := os.Getenv("KONTO_E2E_BIN")
-	if binary == "" {
-		t.Skip("prueba de punta a punta omitida: define KONTO_E2E_BIN con la ruta del binario, o corre scripts/e2e.sh")
-	}
-	if !filepath.IsAbs(binary) {
-		t.Fatalf("KONTO_E2E_BIN debe ser una ruta absoluta, y vale %q", binary)
-	}
-	if _, err := os.Stat(binary); err != nil {
-		t.Fatalf("no existe el binario de KONTO_E2E_BIN: %v", err)
-	}
-
-	database := testdb.NewEmpty(t)
-	workDir := t.TempDir()
-	mailDir := filepath.Join(workDir, "mail")
-	address := freeAddress(t)
-	baseURL := "http://" + address
-
-	konto := program{
-		binary:  binary,
-		workDir: workDir,
-		environment: []string{
-			"PATH=" + os.Getenv("PATH"),
-			"KONTO_ENV=dev",
-			"KONTO_PUBLIC_URL=" + baseURL,
-			"KONTO_LISTEN=" + address,
-			"KONTO_DATABASE_URL=" + database.AppURL,
-			"KONTO_OWNER_DATABASE_URL=" + database.OwnerURL,
-			"KONTO_DATA_DIR=" + filepath.Join(workDir, "data"),
-			"KONTO_DATA_KEY=" + randomDataKey(t),
-			"KONTO_MAIL_DIR=" + mailDir,
-		},
-	}
+	deployed := newDeployment(t)
+	konto, baseURL, mailDir := deployed.konto, deployed.baseURL, deployed.mailDir
 
 	step(t, "konto migrate deja al día una base vacía y se puede repetir")
 	if output := konto.run(t, "migrate"); !strings.Contains(output, "Base al día") {
@@ -403,14 +369,4 @@ func auditActions(t *testing.T, admin *browser) map[string]bool {
 	}
 	t.Fatalf("la bitácora no terminó de paginar")
 	return nil
-}
-
-// randomDataKey genera una llave maestra de cifrado para la corrida: 32 bytes en base64.
-func randomDataKey(t *testing.T) string {
-	t.Helper()
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatalf("no se pudo generar la llave de cifrado de la prueba: %v", err)
-	}
-	return base64.StdEncoding.EncodeToString(key)
 }

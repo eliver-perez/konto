@@ -1,6 +1,12 @@
-// Package platform contiene las operaciones de plataforma de Konto: lo que hace el
-// superadministrador en el panel /admin (clientes y usuarios, sección 6.1 de la
-// especificación) y por consola (alta de superadministradores).
+// Package platform contiene la administración de clientes y de sus usuarios:
+//
+//   - lo que hace el superadministrador en el panel /admin (clientes y usuarios, sección 6.1
+//     de la especificación) y por consola (alta de superadministradores), con alcance de
+//     plataforma;
+//   - lo que hace el titular de un cliente sobre el suyo (sección 6.3): invitar a sus
+//     usuarios, reenviarles la invitación, revocarles o restaurarles el acceso y exigir la
+//     verificación en dos pasos. Corre con el alcance del propio titular y por medio de las
+//     funciones konto_owner_* de la base, que nunca tocan las credenciales de nadie (D-029).
 //
 // Aquí no hay nada financiero: el superadministrador administra clientes y accesos, pero no
 // ve los movimientos ni los archivos de ningún cliente (sección 3.4).
@@ -18,6 +24,7 @@ import (
 
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/db"
+	"github.com/eliver-perez/konto/internal/notify"
 )
 
 // Límites y valores por omisión de los clientes.
@@ -55,6 +62,11 @@ var (
 	ErrSelf = errors.New("No puedes hacer esta operación sobre tu propia cuenta.")
 	// ErrInvalidCursor indica un cursor de paginación que no es válido.
 	ErrInvalidCursor = errors.New("El cursor de paginación no es válido.")
+	// ErrNotClientOwner indica una operación reservada al titular del cliente.
+	ErrNotClientOwner = errors.New("Solo el titular del cliente puede hacer esto.")
+	// ErrTwoFactorSetupRequired indica que el usuario está obligado a activar la verificación
+	// en dos pasos y todavía no lo hace: mientras tanto solo entra a Mi cuenta, para activarla.
+	ErrTwoFactorSetupRequired = errors.New("Activa la verificación en dos pasos para continuar.")
 )
 
 // ConflictError es el error de una operación que no aplica en el estado actual: suspender un
@@ -112,20 +124,33 @@ type Actor struct {
 	IP netip.Addr
 }
 
-// Service reúne las operaciones del panel del superadministrador.
+// Caller es un usuario con sesión que hace una operación sobre su propio cliente o sobre uno
+// de sus espacios. De él salen el alcance de la transacción (su cliente y su usuario) y el
+// autor que queda en la bitácora.
+type Caller struct {
+	// Identity es el usuario de la sesión.
+	Identity auth.Identity
+	// IP es la dirección desde la que hace la petición, para la bitácora.
+	IP netip.Addr
+}
+
+// Service reúne las operaciones del panel del superadministrador y las del titular de un
+// cliente sobre el suyo.
 type Service struct {
 	database *db.DB
 	access   *auth.Service
+	mail     *notify.Queue
 	clock    func() time.Time
 }
 
 // NewService crea el servicio de plataforma. access es el servicio de acceso, con el que se
-// crean los enlaces de invitación. clock devuelve la hora actual; nil usa time.Now.
-func NewService(database *db.DB, access *auth.Service, clock func() time.Time) *Service {
+// crean los enlaces de invitación, y mail la cola en la que se dejan los correos. clock
+// devuelve la hora actual; nil usa time.Now.
+func NewService(database *db.DB, access *auth.Service, mail *notify.Queue, clock func() time.Time) *Service {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Service{database: database, access: access, clock: clock}
+	return &Service{database: database, access: access, mail: mail, clock: clock}
 }
 
 // now devuelve la hora actual en UTC, con la precisión de PostgreSQL (microsegundos).
@@ -147,6 +172,18 @@ func cleanName(name string) (string, bool) {
 		}
 	}
 	return name, true
+}
+
+// CleanName es cleanName para los demás paquetes: la misma regla vale para el nombre de un
+// espacio o de una persona.
+func CleanName(name string) (string, bool) {
+	return cleanName(name)
+}
+
+// ValidTimezone es validTimezone para los demás paquetes: la zona horaria de un espacio
+// cumple la misma regla que la de un cliente.
+func ValidTimezone(name string) bool {
+	return validTimezone(name)
 }
 
 // cleanEmail normaliza un correo y dice si tiene forma válida.

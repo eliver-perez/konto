@@ -10,7 +10,8 @@ import (
 )
 
 // commandWorker implementa «konto worker»: entrega los correos de la cola hasta que recibe
-// SIGINT o SIGTERM. Usa la conexión del rol de la aplicación.
+// SIGINT o SIGTERM. Usa la conexión del rol de la aplicación y la llave maestra, con la que
+// descifra cada correo en el momento de enviarlo.
 func (run *runner) commandWorker(ctx context.Context, arguments []string) error {
 	flags := flag.NewFlagSet("worker", flag.ContinueOnError)
 	flags.SetOutput(run.env.Stderr)
@@ -35,6 +36,10 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 	if err != nil {
 		return fmt.Errorf("configuración: %w", err)
 	}
+	queue, err := notify.NewQueue(loaded.DataKey)
+	if err != nil {
+		return fmt.Errorf("configuración: %w", err)
+	}
 	database, err := openAppDatabase(ctx, loaded, "konto-worker")
 	if err != nil {
 		return err
@@ -43,7 +48,7 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 
 	logger := run.newLogger(loaded)
 	logger.Info("worker de correo iniciado", "version", version.String(), "entorno", loaded.Env, "entrega", delivery)
-	err = notify.NewWorker(database, sender, logger).Run(ctx)
+	err = notify.NewWorker(database, queue, sender, logger).Run(ctx)
 	logger.Info("worker de correo detenido")
 	return err
 }

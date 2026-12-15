@@ -166,7 +166,7 @@ func (row prefixedRow) Scan(destinations ...any) error {
 // Logout cierra la sesión actual.
 func (service *Service) Logout(ctx context.Context, identity Identity, info RequestInfo) error {
 	now := service.now()
-	return service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	return service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		const revoke = `
 			UPDATE sessions
 			SET revoked_at = $2
@@ -194,7 +194,7 @@ func (service *Service) Logout(ctx context.Context, identity Identity, info Requ
 func (service *Service) ListSessions(ctx context.Context, identity Identity) ([]SessionInfo, error) {
 	now := service.now()
 	sessions := []SessionInfo{}
-	err := service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err := service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		const query = `
 			SELECT
 				id,
@@ -245,7 +245,7 @@ func (service *Service) RevokeSession(ctx context.Context, identity Identity, se
 		return ErrNotFound
 	}
 	now := service.now()
-	return service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	return service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		const revoke = `
 			UPDATE sessions
 			SET revoked_at = $3
@@ -274,7 +274,7 @@ func (service *Service) RevokeSession(ctx context.Context, identity Identity, se
 func (service *Service) RevokeOtherSessions(ctx context.Context, identity Identity, info RequestInfo) (int, error) {
 	now := service.now()
 	closed := 0
-	err := service.database.InPlatform(ctx, func(tx pgx.Tx) error {
+	err := service.inAccount(ctx, identity, func(tx pgx.Tx) error {
 		count, err := revokeSessions(ctx, tx, identity.UserID, identity.SessionID, now)
 		if err != nil {
 			return err

@@ -45,15 +45,18 @@ cd web && npm run lint && npm run typecheck && npm test && npm run build
 
 `KONTO_REQUIRE_DB=1 go test ./...` corre además las pruebas de integración contra la base local.
 
-`scripts/e2e.sh` es la prueba de punta a punta: compila el binario y recorre con él, contra una base temporal
-vacía, el flujo completo (migrar, superadministrador, verificación en dos pasos, alta de cliente, invitación
-por correo, dispositivo recordado, bloqueo por intentos fallidos y recuperación de contraseña).
+`scripts/e2e.sh` corre las pruebas de punta a punta: compila el binario y recorre con él, contra bases
+temporales vacías, los criterios de aceptación de cada etapa. La de la etapa 1 cubre migrar,
+superadministrador, verificación en dos pasos, alta de cliente, invitación por correo, dispositivo recordado,
+bloqueo por intentos fallidos y recuperación de contraseña; la de la etapa 2, espacios, usuarios del cliente
+con su límite, roles por espacio, revocar un acceso, exigir la verificación en dos pasos, cambiar de app
+autenticadora, la cola de correo cifrada y la bitácora del espacio.
 
 ## Estructura
 
 ```
 cmd/konto/     binario único con subcomandos (api, migrate, worker, maintenance, admin)
-internal/      paquetes de Go (configuración, base, acceso, plataforma, correo, bitácora, API)
+internal/      paquetes de Go (configuración, base, acceso, plataforma, espacios, correo, bitácora, API)
 migrations/    migraciones SQL numeradas, incrustadas en el binario
 web/           frontend React + Vite + TypeScript
 scripts/       base local, compilación, arranque de desarrollo y prueba de punta a punta

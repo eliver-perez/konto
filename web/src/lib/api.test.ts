@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { apiError, fakeApi } from "../test/fakeApi";
 import {
   ApiError,
+  type ApiFailure,
   NETWORK_ERROR,
-  onUnauthorized,
+  onApiFailure,
   queryString,
   request,
   setCsrfToken,
@@ -129,24 +130,50 @@ describe("request", () => {
     expect(failure.requestId).toBe("abc123");
   });
 
-  it("avisa a quien escucha cuando el servidor dice que la sesión terminó", async () => {
+  it("avisa a quien escucha de cada petición que el servidor rechaza", async () => {
     const api = fakeApi({
       "GET /account": apiError(401, "not_authenticated", "Inicia sesión para continuar."),
-      "POST /auth/login": apiError(401, "invalid_credentials", "Correo o contraseña incorrectos."),
+      "GET /spaces": { body: { spaces: [], last_space_id: "" } },
     });
     const listener = vi.fn();
-    const stop = onUnauthorized(listener);
+    const stop = onApiFailure(listener);
 
-    await request("POST", "/auth/login", {}).catch(() => undefined);
+    await request("GET", "/spaces");
     expect(listener).not.toHaveBeenCalled();
 
     await request("GET", "/account").catch(() => undefined);
     expect(listener).toHaveBeenCalledTimes(1);
+    const failure = listener.mock.calls[0]?.[0] as ApiFailure;
+    expect(failure.method).toBe("GET");
+    expect(failure.path).toBe("/account");
+    expect(failure.error.code).toBe("not_authenticated");
 
     stop();
     await request("GET", "/account").catch(() => undefined);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(api.calls).toHaveLength(3);
+  });
+
+  it("no avisa de un error cuando no hubo respuesta del servidor", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+    const listener = vi.fn();
+    const stop = onApiFailure(listener);
+
+    await request("GET", "/account").catch(() => undefined);
+
+    expect(listener).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("manda las peticiones PUT con su cuerpo y el token CSRF", async () => {
+    const api = fakeApi({ "PUT /spaces/e-1/members/u-1": { body: { role: "editor" } } });
+    setCsrfToken("csrf-de-prueba");
+
+    await request("PUT", "/spaces/e-1/members/u-1", { role: "editor" });
+
+    const call = api.lastCall("PUT /spaces/e-1/members/u-1");
+    expect(call.body).toEqual({ role: "editor" });
+    expect(call.headers.get("X-CSRF-Token")).toBe("csrf-de-prueba");
   });
 
   it("explica en español cuando no hay conexión con el servidor", async () => {

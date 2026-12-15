@@ -45,20 +45,22 @@ var retryDelays = []time.Duration{
 // Worker envía los correos de la cola.
 type Worker struct {
 	database *db.DB
+	queue    *Queue
 	sender   Sender
 	logger   *slog.Logger
 }
 
-// NewWorker crea el proceso que entrega la cola con el Sender indicado.
-func NewWorker(database *db.DB, sender Sender, logger *slog.Logger) *Worker {
-	return &Worker{database: database, sender: sender, logger: logger}
+// NewWorker crea el proceso que entrega la cola con el Sender indicado. queue descifra los
+// correos: tiene que haberse creado con la misma llave maestra con la que se encolaron.
+func NewWorker(database *db.DB, queue *Queue, sender Sender, logger *slog.Logger) *Worker {
+	return &Worker{database: database, queue: queue, sender: sender, logger: logger}
 }
 
-// queued es un correo tomado de la cola para enviarse.
+// queued es un correo tomado de la cola para enviarse, todavía cifrado.
 type queued struct {
 	id       string
 	attempts int
-	message  Message
+	sealed   Sealed
 }
 
 // Run revisa la cola una y otra vez hasta que el contexto se cancela (SIGINT o SIGTERM). Si
@@ -85,6 +87,10 @@ func (worker *Worker) Run(ctx context.Context) error {
 // contexto cancelado): se manda y se anota su resultado. Si el worker se cortara entre el
 // envío y la anotación, el correo seguiría pendiente y saldría otra vez al vencer su
 // apartado. Los correos del lote que todavía no se empezaban se devuelven a la cola.
+//
+// Cada correo se descifra justo antes de enviarlo y el texto en claro no se guarda en ningún
+// lado. Uno que no descifra (por ejemplo, porque el worker arrancó con otra llave maestra) se
+// trata como un envío fallido: conserva sus reintentos, para dar tiempo a corregir la llave.
 func (worker *Worker) ProcessDue(ctx context.Context) (sent int, failed int, err error) {
 	batch, err := worker.claim(ctx)
 	if err != nil {
@@ -100,13 +106,16 @@ func (worker *Worker) ProcessDue(ctx context.Context) (sent int, failed int, err
 			}
 			break
 		}
-		sendErr := worker.sender.Send(steady, item.message)
+		message, sendErr := worker.queue.Open(item.sealed)
+		if sendErr == nil {
+			sendErr = worker.sender.Send(steady, message)
+		}
 		if sendErr == nil {
 			if err := worker.markSent(steady, item.id); err != nil {
 				return sent, failed, err
 			}
 			sent++
-			worker.logger.Info("correo enviado", "kind", item.message.Kind, "id", item.id)
+			worker.logger.Info("correo enviado", "kind", item.sealed.Kind, "id", item.id)
 			continue
 		}
 		failed++
@@ -115,7 +124,7 @@ func (worker *Worker) ProcessDue(ctx context.Context) (sent int, failed int, err
 			return sent, failed, err
 		}
 		worker.logger.Warn("no se pudo enviar un correo",
-			"kind", item.message.Kind, "id", item.id, "attempt", item.attempts, "final", final, "error", sendErr)
+			"kind", item.sealed.Kind, "id", item.id, "attempt", item.attempts, "final", final, "error", sendErr)
 	}
 	return sent, failed, nil
 }
@@ -173,9 +182,9 @@ func (worker *Worker) claim(ctx context.Context) ([]queued, error) {
 				id,
 				attempts,
 				to_email,
-				subject,
-				body_html,
-				body_text,
+				subject_enc,
+				body_html_enc,
+				body_text_enc,
 				kind`
 		rows, err := tx.Query(ctx, query, leaseDuration, batchSize)
 		if err != nil {
@@ -187,15 +196,16 @@ func (worker *Worker) claim(ctx context.Context) ([]queued, error) {
 			err := rows.Scan(
 				&item.id,
 				&item.attempts,
-				&item.message.To,
-				&item.message.Subject,
-				&item.message.HTML,
-				&item.message.Text,
-				&item.message.Kind,
+				&item.sealed.To,
+				&item.sealed.Subject,
+				&item.sealed.HTML,
+				&item.sealed.Text,
+				&item.sealed.Kind,
 			)
 			if err != nil {
 				return fmt.Errorf("correo: no se pudo leer la cola: %w", err)
 			}
+			item.sealed.ID = item.id
 			batch = append(batch, item)
 		}
 		return rows.Err()
@@ -206,8 +216,8 @@ func (worker *Worker) claim(ctx context.Context) ([]queued, error) {
 	return batch, nil
 }
 
-// markSent marca un correo como enviado y vacía su cuerpo: trae enlaces de un solo uso que
-// no deben quedarse guardados.
+// markSent marca un correo como enviado y borra su asunto y sus cuerpos: traen enlaces de un
+// solo uso que no deben quedarse guardados, ni siquiera cifrados.
 func (worker *Worker) markSent(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, bookkeepingTimeout)
 	defer cancel()
@@ -218,8 +228,9 @@ func (worker *Worker) markSent(ctx context.Context, id string) error {
 				status = 'sent',
 				sent_at = now(),
 				error = '',
-				body_html = '',
-				body_text = ''
+				subject_enc = NULL,
+				body_html_enc = NULL,
+				body_text_enc = NULL
 			WHERE id = $1`
 		if _, err := tx.Exec(ctx, update, id); err != nil {
 			return fmt.Errorf("correo: no se pudo marcar como enviado: %w", err)
@@ -229,8 +240,9 @@ func (worker *Worker) markSent(ctx context.Context, id string) error {
 }
 
 // markFailed anota el error de un envío. Si quedan reintentos, programa el siguiente; si no,
-// deja el correo como fallido y vacía su cuerpo, igual que al enviarlo: trae enlaces de un
-// solo uso que no deben quedarse guardados. Devuelve true cuando ya no se reintentará.
+// deja el correo como fallido y borra su asunto y sus cuerpos, igual que al enviarlo: traen
+// enlaces de un solo uso que no deben quedarse guardados. Devuelve true cuando ya no se
+// reintentará.
 func (worker *Worker) markFailed(ctx context.Context, item queued, sendErr error) (bool, error) {
 	message := cleanErrorText(sendErr.Error())
 	final := item.attempts > len(retryDelays)
@@ -243,8 +255,9 @@ func (worker *Worker) markFailed(ctx context.Context, item queued, sendErr error
 				SET
 					status = 'failed',
 					error = $2,
-					body_html = '',
-					body_text = ''
+					subject_enc = NULL,
+					body_html_enc = NULL,
+					body_text_enc = NULL
 				WHERE id = $1`
 			_, err := tx.Exec(ctx, update, item.id, message)
 			return err

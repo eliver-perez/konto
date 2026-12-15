@@ -2,44 +2,46 @@
 
 ## 1. Etapa vigente
 
-Etapa 1 — Base del proyecto, autenticación y superadministrador (versión al terminar: 0.1.0).
-Prompt: `docs/etapas/ETAPA_01_base_y_acceso.md`.
+**Etapa terminada**: Etapa 2 — Espacios, roles, usuarios del cliente, personas y bitácora (versión 0.2.0).
+Prompt: `docs/etapas/ETAPA_02_espacios_y_roles_v2.md`. El reporte final está en `AVANCE.md` (etapa 2).
 
-## 2. Plan
+Siguiente etapa: **Etapa 3 — Cuentas y movimientos**, con `docs/etapas/ETAPA_03_cuentas_y_movimientos.md`.
+Antes de empezarla, el propietario revisa y sube la etapa 2 (commit y etiqueta `v0.2.0`, sección 4 de la etapa
+2 en `AVANCE.md`).
 
-- [x] 1. Estructura del repositorio: `go.mod`, `.gitignore`, `README.md`, `AVANCE.md`, `docs/DECISIONS.md`, `docs/REANUDAR.md`.
-- [x] 2. `scripts/`: `dev-db.sh` (probado), `build.sh` y `dev.sh` (escritos; se prueban en el paso 14).
-- [x] 3. `internal/config`: variables y archivos `.env`, validación; `deploy/*.env.example`.
-- [x] 4. Migraciones incrustadas y `konto migrate`; `migrations/0001_plataforma_y_acceso.sql`.
-- [x] 5. `internal/db`: `WithScope`, `InClient`, `InPlatform`; pruebas de RLS (`internal/db/rls_test.go`).
-- [x] 6. Autenticación (`internal/auth`, `internal/seal`): Argon2id, contraseñas comunes, sesiones, CSRF, límites,
-      2FA TOTP con QR, códigos de recuperación, dispositivo recordado, restablecimiento, invitaciones. Con pruebas.
-- [x] 7. Correo (`internal/notify`): `email_outbox`, SMTP desde `konto worker`, modo de desarrollo en `.local/mail/`. Con pruebas.
-- [x] 8. `konto admin create-superadmin --email --name` y `reset-2fa`; `konto maintenance` (`internal/cli`,
-      `internal/platform/console.go`). Con pruebas.
-- [x] 9. Acceso: API (`internal/httpapi`, `konto api`) y pantallas (`web/src/pages/`, `web/src/pages/account/`).
-- [x] 10. Panel `/admin`: API (`internal/platform`, `handlers_admin.go`) y pantallas (`web/src/pages/admin/`).
-- [x] 11. Bitácora: se escribe en todas las acciones; `GET /api/v1/admin/audit` y vista `/admin/bitacora`.
-- [x] 12. Frontend base (`web/`): tema, Nunito Sans local, claro y oscuro, navegación responsiva, componentes base,
-      formato de dinero y fechas. 171 pruebas de Vitest.
-- [x] 13. Encabezados de seguridad (`internal/httpapi/middleware.go`) y página de «frontend no compilado»
-      (`internal/webui`, `web/embed.go`). Con pruebas.
-- [x] 14. Pruebas, comprobaciones de `CLAUDE.md`, revisión de seguridad (D-025 a D-028), prueba de punta a punta
-      y reporte final.
+## 2. Plan de la etapa 2
+
+- [x] A. (5) Alcance de usuario: migración `0002`, funciones del titular en la base (D-029).
+- [x] B. (11) Cola de correo cifrada: migración `0003`, `notify.Queue` y worker (D-030).
+- [x] C. (1) Migración `0004`: espacios, miembros, personas, `konto_space_role` y políticas (D-031).
+- [x] D. (2) `internal/spaces`: tabla de permisos 6.2 y función única `InSpace`.
+- [x] E. (3) `httpapi`: tabla única de rutas y una sola guardia con la revisión de dos pasos (D-032).
+- [x] F. (4, 6) Titular del cliente: exigir dos pasos, invitar con límite, reenviar, revocar y restaurar.
+- [x] G. (6, 7, 8) Espacios, miembros, personas y último espacio usado.
+- [x] H. (9) Bitácora del espacio con antes y después y filtros.
+- [x] I. Frontend: selector, configuración del cliente y del espacio, bitácora, cambiar de app (D-033).
+- [x] J. (12) Prueba de punta a punta `TestSpacesAcceptance` (D-034).
+- [x] K. (13) Comprobaciones, revisión independiente (D-035), `DECISIONS.md`, `AVANCE.md`, versión y reporte.
 
 ## 3. En curso
 
-**Etapa terminada** (14 de diciembre de 2026, versión 0.1.0). No queda trabajo a medias.
-
-El reporte final está en `AVANCE.md` (resumen, cómo probarlo, comprobaciones, revisión de seguridad, pasos
-para el propietario y pendientes). El commit y la etiqueta `v0.1.0` los hace el propietario.
+Nada. La etapa 2 quedó terminada el 15 de diciembre de 2026: todo compila y todas las pruebas pasan (Go con
+la base y con `-race`, frontend con 241 pruebas, `scripts/e2e.sh` con sus dos pruebas). No se hizo commit: le
+toca al propietario.
 
 ## 4. Siguiente paso
 
-Etapa 2: `docs/etapas/ETAPA_02_espacios_y_roles.md`. Al empezarla: leer completo ese prompt, sustituir este
-archivo por el plan de la etapa 2 y tener presentes las notas de D-027 para esa etapa (la seguridad por fila
-aísla por cliente, no por usuario; falta la ruta de `clients.require_2fa` y la guardia de las rutas de la
-aplicación). El plan de arriba queda como registro de la etapa 1.
+Primera sesión de la etapa 3: leer completo `docs/etapas/ETAPA_03_cuentas_y_movimientos.md` y reescribir este
+archivo con el plan de esa etapa. Para la etapa 3 conviene tener presente:
+
+- Las rutas nuevas solo se declaran con `app(...)` en `internal/httpapi/routes.go` y entran por
+  `spaces.InSpace` con su acción de la tabla 6.2 (`internal/spaces/roles.go`); la guardia ya hace la sesión,
+  el token CSRF y la revisión de dos pasos.
+- Las tablas de un espacio siguen el patrón de la migración `0004`: `client_id` y `space_id` con llaves
+  compuestas, permisos por columna, `set_row_actor` y políticas con `konto_space_role`. Toda función nueva fija
+  su `search_path` (lo exige `TestFunctionsFixTheirSearchPath`).
+- Medir el costo de `konto_space_role` por fila con movimientos (nota al final de D-031).
+- La migración siguiente es la `0005`. Las 0002 a 0004 quedan fijas en cuanto se publique `v0.2.0`.
 
 ## 5. Comandos
 
@@ -48,22 +50,27 @@ scripts/dev-db.sh start                                   # base local (clúster
 gofmt -l . && go build ./... && go vet ./... && go test ./...
 KONTO_REQUIRE_DB=1 go test ./...                          # incluye las pruebas de integración
 cd web && npm run lint && npm run typecheck && npm test && npm run build
-scripts/e2e.sh                                            # compila bin/konto y corre la prueba de punta a punta
+scripts/e2e.sh                                            # compila bin/konto y corre las pruebas de punta a punta
 go run ./cmd/konto migrate                                # aplica migraciones a konto_dev
-go run ./cmd/konto admin create-superadmin --email CORREO --name NOMBRE
 go run ./cmd/konto api                                    # API y frontend en http://127.0.0.1:8720
-scripts/dev-db.sh reset --yes                             # deja konto_dev vacía
 ```
 
-Si `web/node_modules` no existe: `cd web && npm ci`. Sin `web/dist`, la API muestra la página 503 de
-«frontend no compilado» y las pruebas de Go pasan igual.
+Si `web/node_modules` no existe: `cd web && npm ci`. Las pruebas de integración crean sus propias bases
+temporales; `konto_dev` solo cambia con `konto migrate`.
 
 ## 6. Decisiones
 
-D-001 a D-028.
+D-001 a D-028 (etapa 1). Etapa 2: D-029 (alcance de usuario), D-030 (cola de correo cifrada), D-031 (espacios,
+miembros y personas), D-032 (rutas, guardia y dos pasos), D-033 (frontend), D-034 (pruebas de punta a punta) y
+D-035 (revisión independiente y riesgos aceptados).
 
 ## 7. Problemas abiertos
 
-Ninguno. Pasan todas las comprobaciones de Go (incluidas las de integración, cuatro corridas seguidas), las del
-frontend y `scripts/e2e.sh`. Dudas para el propietario: las de la sección 5 de `AVANCE.md` (colores de D-018 y
-las reglas de acceso que cambiaron con la revisión de seguridad, D-026).
+- `konto_dev` sigue solo con la migración 0001: el propietario aplica 0002 a 0004 con `bin/konto migrate`
+  después de revisarlas (su cola de correo no tiene pendientes).
+- Dudas para el propietario (detalle en la sección 5 de la etapa 2 en `AVANCE.md`): vista de la cola de correo
+  en el panel; exigir dos pasos también obliga al titular; solo el titular del cliente da el rol Titular;
+  espacio archivado; botón de invitar activo en el límite; a quien desactiva el panel su titular no lo
+  restaura; invitaciones sin tope.
+- Para el VPS (etapa 4): `konto worker` y `konto admin reset-2fa` exigen `KONTO_DATA_KEY`; migrar con la cola
+  de correo vacía (los pendientes quedan como fallidos).

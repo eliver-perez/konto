@@ -48,6 +48,7 @@ func TestLoadValidDev(t *testing.T) {
 		"RequireWorker":    config.RequireWorker,
 		"RequireOwner":     config.RequireOwner,
 		"RequireMigrate":   config.RequireMigrate,
+		"RequireDataKey":   config.RequireDataKey,
 		"RequirePublicURL": config.RequirePublicURL,
 	} {
 		if err := check(); err != nil {
@@ -202,6 +203,23 @@ func TestRequireWorkerNeedsMailDestination(t *testing.T) {
 	}
 	if err := config.RequireWorker(); err == nil || !strings.Contains(err.Error(), "KONTO_MAIL_DIR") {
 		t.Errorf("sin carpeta de correo ni SMTP, el worker debe pedir KONTO_MAIL_DIR y dice: %v", err)
+	}
+}
+
+// TestWorkerAndConsoleNeedTheDataKey comprueba que quien lee o escribe la cola de correo exige
+// la llave maestra: el worker descifra con ella los correos y la consola cifra los que encola.
+func TestWorkerAndConsoleNeedTheDataKey(t *testing.T) {
+	environment := devEnvironment()
+	delete(environment, "KONTO_DATA_KEY")
+	config, err := Load(getenvFrom(environment))
+	if err != nil {
+		t.Fatalf("Load devolvió un error inesperado: %v", err)
+	}
+	if err := config.RequireWorker(); err == nil || !strings.Contains(err.Error(), "KONTO_DATA_KEY") {
+		t.Errorf("sin la llave maestra, el worker debe pedir KONTO_DATA_KEY y dice: %v", err)
+	}
+	if err := config.RequireDataKey(); err == nil || !strings.Contains(err.Error(), "KONTO_DATA_KEY") {
+		t.Errorf("RequireDataKey debe pedir KONTO_DATA_KEY y dice: %v", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eliver-perez/konto/internal/db"
 	"github.com/eliver-perez/konto/internal/notify"
 )
 
@@ -184,9 +185,14 @@ func nullable(text string) any {
 
 // recordAttempt anota un intento de acceso, para los límites por dirección IP y por correo.
 // Devuelve el identificador de la fila.
+//
+// El identificador se genera aquí y no con RETURNING: Mi cuenta anota sus fallos con el
+// alcance del usuario, que puede insertar sus intentos pero no leer la tabla.
 func recordAttempt(ctx context.Context, tx pgx.Tx, kind string, email string, userID string, info RequestInfo, success bool, now time.Time) (string, error) {
+	id := db.NewID()
 	const insert = `
 		INSERT INTO login_attempts (
+			id,
 			created_at,
 			kind,
 			email,
@@ -194,10 +200,8 @@ func recordAttempt(ctx context.Context, tx pgx.Tx, kind string, email string, us
 			ip,
 			success
 		)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id`
-	var id string
-	err := tx.QueryRow(ctx, insert, now, kind, email, nullable(userID), info.ipValue(), success).Scan(&id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`
+	_, err := tx.Exec(ctx, insert, id, now, kind, email, nullable(userID), info.ipValue(), success)
 	if err != nil {
 		return "", fmt.Errorf("acceso: no se pudo anotar el intento: %w", err)
 	}

@@ -1,13 +1,25 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { SplashScreen } from "../components/SplashScreen";
-import { type ApiError, onUnauthorized, setCsrfToken, toApiError } from "../lib/api";
+import { type ApiError, onApiFailure, setCsrfToken, toApiError } from "../lib/api";
 import * as endpoints from "../lib/endpoints";
 import type { SessionState } from "../lib/types";
 import { ANONYMOUS, SessionContext, type SessionContextValue } from "./SessionContext";
 
 /** Aviso que ve quien pierde la sesión mientras usa la aplicación. */
 const SESSION_ENDED = "Tu sesión terminó. Inicia sesión de nuevo.";
+
+/**
+ * Dice si un error significa que el estado de la sesión que tiene el navegador ya no es el
+ * del servidor: la sesión terminó, o ahora hay que activar la verificación en dos pasos (por
+ * ejemplo, porque el titular del cliente la acaba de exigir).
+ */
+function sessionIsStale(error: ApiError): boolean {
+  if (error.status === 401 && error.code === "not_authenticated") {
+    return true;
+  }
+  return error.status === 403 && error.code === "two_factor_setup_required";
+}
 
 /** Resultado del intento de leer la sesión al abrir la aplicación. */
 interface BootResult {
@@ -26,7 +38,8 @@ interface SessionProviderProps {
  *
  * Al abrir la página pregunta al servidor si hay sesión; mientras responde se muestra la
  * pantalla de espera. También guarda el token CSRF para las peticiones que modifican datos
- * y vuelve a consultar la sesión cuando alguna petición avisa que ya no es válida.
+ * y vuelve a consultar la sesión cuando alguna petición avisa que ya no es válida o que falta
+ * activar la verificación en dos pasos.
  */
 export function SessionProvider({ children }: SessionProviderProps) {
   const [session, setSession] = useState<SessionState>(ANONYMOUS);
@@ -62,9 +75,13 @@ export function SessionProvider({ children }: SessionProviderProps) {
   }, [adopt, attempt]);
 
   useEffect(() => {
-    // Una petición respondió que la sesión ya no existe: se confirma con el servidor y, si
-    // es así, las guardias de las rutas llevan al inicio de sesión.
-    return onUnauthorized(() => {
+    // Una petición respondió que la sesión ya no existe o que falta activar la verificación
+    // en dos pasos: se confirma con el servidor y, si es así, las guardias de las rutas
+    // llevan al inicio de sesión o a la activación.
+    return onApiFailure((failure) => {
+      if (!sessionIsStale(failure.error)) {
+        return;
+      }
       endpoints.fetchSession().then(
         (state) => {
           adopt(state);

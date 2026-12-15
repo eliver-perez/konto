@@ -13,7 +13,9 @@ import (
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/config"
 	"github.com/eliver-perez/konto/internal/httpapi"
+	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/platform"
+	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/version"
 	"github.com/eliver-perez/konto/internal/webui"
 	"github.com/eliver-perez/konto/web"
@@ -62,9 +64,14 @@ func (run *runner) commandAPI(ctx context.Context, arguments []string) error {
 	}
 	defer database.Close()
 
+	mail, err := notify.NewQueue(loaded.DataKey)
+	if err != nil {
+		return err
+	}
 	access, err := auth.NewService(auth.Options{
 		Database:  database,
 		DataKey:   loaded.DataKey,
+		Mail:      mail,
 		PublicURL: loaded.PublicURL,
 		Issuer:    totpIssuer(loaded),
 	})
@@ -79,7 +86,8 @@ func (run *runner) commandAPI(ctx context.Context, arguments []string) error {
 	logger := run.newLogger(loaded)
 	handler, err := httpapi.New(httpapi.Options{
 		Access:         access,
-		Platform:       platform.NewService(database, access, nil),
+		Platform:       platform.NewService(database, access, mail, nil),
+		Spaces:         spaces.NewService(database, nil),
 		Database:       database,
 		Logger:         logger,
 		PublicURL:      loaded.PublicURL,

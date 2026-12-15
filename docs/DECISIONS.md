@@ -449,3 +449,310 @@ temporales que no se borraban. Ninguna de las dos cosas era solo de las pruebas.
   las conexiones del rol de la aplicación; si el servidor todavía no las daba por terminadas, `DROP DATABASE`
   fallaba y la base se quedaba hasta la limpieza de la siguiente corrida. Ahora reintenta unos 10 segundos y, si
   no puede, la prueba falla en lugar de callarlo.
+
+---
+
+## Etapa 2
+
+### D-029 — Alcance de usuario: las credenciales de cada quien, protegidas también en la base
+
+Cierra la nota de la etapa 2 de D-027. Sustituye, en lo que toca a las peticiones con sesión, lo que dicen
+D-005 («las peticiones normales usan el alcance de su cliente», «Mi cuenta» en alcance de plataforma) y D-006
+(«`users` aplica su propia política por cliente»). Migración `0002_alcance_de_usuario.sql`.
+
+- **Tercer valor del alcance: `konto.user_id`.** `db.UserScope(cliente, usuario)` sustituye a `ClientScope`; toda
+  transacción fija los tres valores. El alcance de plataforma no cambia.
+- **`users`: cada quien su fila.** La política por cliente se cambió por «la fila propia, y solo si el cliente
+  del alcance es el del usuario» (lectura y modificación; sin inserción). Las tablas de acceso no se tocaron:
+  su regla «se ve si se ve a su usuario» las deja aisladas por usuario. Un alcance armado con un cliente que no
+  es el del usuario no ve nada.
+- **Un disparador (`users_guard_identity`)** impide que, con alcance de usuario, alguien cambie en su fila el
+  cliente, el correo, el nombre, el estado o la marca de titular: las políticas no pueden comparar el valor
+  anterior con el nuevo. Se usa `row_security_active` para dejar pasar al rol dueño y a las funciones del titular.
+- **Los demás usuarios del cliente se ven por dos vistas sin columnas del acceso** (`security_barrier`):
+  `client_directory` (nombre, correo, estado y marca de titular, para cualquier usuario activo del cliente) y
+  `client_users` (además dos pasos activos y vencimiento de la invitación, solo para el titular).
+- **Lo que la sección 6.3 permite al titular va en funciones `SECURITY DEFINER`** que comprueban que quien llama
+  es el titular activo del cliente del alcance: `konto_owner_invite_user` (respeta `max_extra_users` con la fila
+  del cliente bloqueada), `konto_owner_issue_invitation` (solo para cuentas en estado «invitado»: el titular
+  nunca puede poner un enlace a una cuenta activa), `konto_owner_revoke_access`, `konto_owner_restore_access` y
+  `konto_owner_set_require_2fa`. Ninguna devuelve ni recibe credenciales de una cuenta activa. Fijan
+  `search_path`, no son ejecutables por `PUBLIC`, y una prueba revisa las dos cosas sobre todo el esquema.
+  Responden con códigos propios: `KT001` (límite de usuarios), `KT002` (el usuario no es del cliente) y `KT003`
+  (su estado no admite la operación); a quien no es el titular, `42501`.
+- **Se agregó «restaurar el acceso»**, que el prompt no pide: el correo es único en toda la plataforma, así que
+  sin ella una revocación por error solo la podría deshacer el superadministrador. Cuenta para el límite.
+- **Ni el titular ni un superadministrador pueden ser revocados por el titular.** A un superadministrador que sea
+  usuario de un cliente se le quitan sus roles en los espacios; su cuenta es de la plataforma.
+- **Mi cuenta pasó al alcance del usuario** (`Identity.Scope()`); el inicio de sesión, la resolución de la cookie,
+  la invitación y el restablecimiento siguen en alcance de plataforma, porque ocurren antes de saber quién es.
+  Con alcance de usuario se pueden insertar (no leer ni modificar) intentos de acceso propios, correos en la
+  cola y registros de bitácora propios. `recordAttempt` genera su identificador en Go (`db.NewID`), porque
+  `RETURNING` exige permiso de lectura.
+- **La bitácora ya no se lee «por cliente».** Los registros sin espacio son la bitácora de plataforma (sección
+  14); los de un espacio los lee su Titular (D-031).
+
+Motivo de usar ahora funciones `SECURITY DEFINER`, que D-005 descartó para el alcance de plataforma: aquí sí
+añaden protección. Con alcance de usuario el rol de la aplicación no alcanza las filas de otros usuarios por
+ningún camino; las funciones son la única puerta y solo hacen lo que la sección 6.3 permite. Las alternativas se
+descartaron así: políticas para el titular sobre sesiones y enlaces ajenos exigen permiso de lectura (y con él
+se leerían `csrf_token` y los hash); permisos por columna no distinguen alcances, porque el rol es el mismo;
+mover los secretos a otra tabla obligaba a reescribir el acceso ya revisado y perdía restricciones de `users`.
+
+Límites, a sabiendas:
+
+- La base no autentica al usuario final: confía en el alcance que fija la aplicación. El rol de la aplicación
+  puede seguir eligiendo el alcance de plataforma (D-005) o el de otro usuario. Lo protegido es todo lo que
+  corre con el alcance de un usuario: un filtro olvidado o un identificador ajeno en una ruta ya no cruzan de
+  una cuenta a otra. Cerrar también ese hueco pediría que el alcance de plataforma exigiera un secreto que el
+  código inyectado no conozca; no se hizo.
+- Con alcance de usuario cada quien puede cambiar sus propias credenciales con una consulta directa (por
+  ejemplo, quitarse su propio bloqueo): es su cuenta y la sesión ya está abierta.
+- El titular sabe si un correo ya tiene cuenta en Konto, porque la invitación se rechaza. No hay otra forma de
+  decirle por qué no puede invitarlo; el intento no consume lugar y queda dentro de una sesión identificada.
+- Las vistas dan el correo de los usuarios del cliente a cualquier usuario activo de ese cliente. La API solo
+  lo muestra al titular del cliente y a los Titulares de espacio.
+
+### D-030 — La cola de correo guarda cifrados el asunto y los cuerpos
+
+Cierra el riesgo de D-027 sobre los correos en cola (paso 11 del prompt). Migración
+`0003_cola_de_correo_cifrada.sql`.
+
+- **Tres columnas cifradas en lugar de las de texto:** `subject_enc`, `body_html_enc` y `body_text_enc`
+  (`bytea`). Se cifran con `internal/seal` (AES-256-GCM), con una llave derivada de la maestra para el propósito
+  `outbox` (un dato de la cola no abre con la llave de los secretos de dos pasos, ni al revés) y con el dato
+  autenticado `outbox:<id>:<campo>`: un valor copiado a otra fila, o un cuerpo puesto en el lugar del asunto,
+  no abre. Se prefirieron tres columnas a un solo bloque para que el esquema siga diciendo qué hay en la fila.
+- **El identificador de la fila se genera en Go** (`db.NewID`) antes de insertar, porque el cifrado va ligado a
+  él.
+- **`notify.Queue`** es quien cifra y descifra. Se crea con la llave maestra y se pasa de forma explícita a
+  `auth`, `platform`, la consola y el worker; ya no existe la función suelta `notify.Enqueue`.
+- **El worker descifra justo antes de enviar** y no guarda el texto en claro. Un correo que no descifra (por
+  ejemplo, si el worker arrancó con otra `KONTO_DATA_KEY`) se trata como un envío fallido: conserva sus
+  reintentos (unas 22 horas), para dar tiempo a corregir la llave.
+- **Al enviarse o quedar como fallido se borran el asunto y los cuerpos** (quedan nulos). En la etapa 1 el
+  asunto se conservaba; ya no, porque no hace falta y así la fila terminada no guarda nada del correo.
+- **Lo que sigue en claro:** destinatario, tipo, estado, intentos, fechas y el texto del error del servidor de
+  correo. Es lo que el worker necesita y lo que podrá mostrar el panel sin descifrar nada. Los archivos que el
+  modo de desarrollo escribe en `.local/mail/` siguen en claro, como pide el prompt.
+- **Los correos pendientes al migrar quedan como fallidos**, con el motivo anotado: la migración es SQL y no
+  tiene la llave maestra. Quien esperaba uno pide otro (reenviar la invitación, «olvidé mi contraseña»).
+  Conviene migrar con la cola vacía. Una prueba aplica la migración sobre una cola con correos de la etapa 1.
+- **`konto worker` y `konto admin reset-2fa` ahora exigen `KONTO_DATA_KEY`.** Ya la tenían a la mano: el worker
+  lee `config.env` y los comandos de `konto admin` se corren con los dos archivos de configuración.
+- **`db.Migrate` se apoya en `migrateUpTo`**, que puede detenerse en una versión. El programa siempre migra
+  completo; el límite solo lo usan las pruebas de las migraciones que transforman datos.
+
+No se construyó la vista de la cola en el panel: la frase del prompt «el panel muestra el estado de la cola sin
+descifrar cuerpos» se tomó como una condición del diseño (le bastan las columnas en claro), porque «Estado del
+sistema» (sección 16) no es parte de esta etapa. Queda como pregunta para el propietario.
+
+Límites, a sabiendas: el cifrado protege la cola frente a quien lea la base, un respaldo o una réplica sin tener
+la llave maestra; quien tenga las dos cosas lo lee todo. Si se cambia `KONTO_DATA_KEY`, los correos pendientes
+ya no se pueden enviar. El destinatario y el tipo dejan ver a quién se le mandó qué clase de correo.
+
+### D-031 — Espacios, miembros y personas: las reglas y dónde viven
+
+Migración `0004_espacios_y_personas.sql`. Detalles que la especificación deja abiertos (secciones 6 y 7.2).
+
+- **Una sola definición del rol efectivo: `konto_space_role(espacio)`**, en la base. Da `owner`, `editor`,
+  `viewer` o nada para el usuario del alcance. La usan todas las políticas de las tablas de un espacio y el
+  servicio de autorización de la aplicación (`internal/spaces`), que no vuelve a calcular el rol por su cuenta.
+  Exige que el usuario y su cliente estén activos y que el espacio sea de ese cliente.
+- **El titular del cliente es Titular de todos sus espacios sin fila en `space_members`.** Así no hay nada que
+  mantener sincronizado ni forma de quitarle el rol.
+- **Solo el titular del cliente da o quita el rol Titular.** La tabla 6.2 dice que el Titular administra
+  «miembros y roles», y la nota que «el titular del cliente puede dar el rol Titular»: se tomó la lectura
+  estrecha. Un Titular de espacio administra a Editores y Lectores; las filas con rol Titular (antes o después
+  del cambio) solo las toca el titular del cliente. Queda en las políticas de `space_members`.
+- **Crear, renombrar y archivar espacios es del titular del cliente** (configuración del cliente, sección
+  15.3); la zona horaria es del Titular del espacio (configuración del espacio). Un disparador reserva el
+  nombre y el archivado al titular del cliente.
+- **Un espacio archivado deja de existir para sus miembros**: solo el titular del cliente conserva su rol, lo
+  ve en la configuración del cliente y puede restaurarlo. No se borra nada. Su nombre se puede volver a usar.
+- **Sin excepción de plataforma**: el superadministrador no ve espacios, miembros ni personas de ningún cliente.
+- **Llaves foráneas compuestas con `client_id`**: un miembro, una persona, el último espacio de un usuario y un
+  registro de bitácora siempre son del mismo cliente que su espacio, aunque el código se equivoque.
+- **Permisos por columna**: nadie mueve un espacio de cliente, ni un miembro o una persona de espacio. Nada de
+  esto se borra (salvo quitar a un miembro). La moneda base y el umbral de gasto hormiga quedan con su valor
+  por omisión, sin pantalla: son de las etapas de movimientos y de análisis.
+- **`created_by` y `updated_by` los fija la base** con el usuario del alcance (`set_row_actor`), no la aplicación.
+- **Personas**: `color` guarda la clave de un color de la paleta de la interfaz, no un valor CSS, porque la
+  política de seguridad de contenido no admite estilos en línea (D-017). Dos personas en uso de un espacio no
+  llevan el mismo nombre. Un usuario tiene, cuando mucho, una persona por espacio.
+- **Persona ligada**: al crear un espacio se crea la persona de su titular, y al agregar a un miembro, la suya,
+  salvo que ya tenga una (si estaba archivada, se restaura) o que se indique ligar una persona existente sin
+  usuario. Quitar a un miembro no toca su persona: sus movimientos se conservan con su nombre.
+- **Revocar el acceso conserva los roles**: un usuario desactivado no tiene rol efectivo en ningún espacio; si
+  se le restaura el acceso, vuelve a tener los que tenía.
+- **Último espacio usado**: columna `users.last_space_id`, que cada usuario escribe en su propia fila.
+- **Bitácora**: `audit_log.space_id` ya apunta a `spaces`. Quien tiene rol en un espacio deja registros a su
+  nombre; los lee el Titular. Lo que el titular hace sobre su cliente y no es de un espacio (invitar, revocar,
+  exigir dos pasos) queda sin espacio, es decir, en la bitácora de plataforma (sección 14).
+- **Al crear un espacio la aplicación genera el identificador y no usa `RETURNING`**: la política de lectura
+  pregunta el rol con `konto_space_role`, que no ve la fila que la misma sentencia está insertando.
+
+Nota para la etapa 3: las políticas llaman a `konto_space_role` por fila. Con las tablas de esta etapa no
+pesa; para movimientos conviene medirlo y, si hace falta, comparar contra el conjunto de espacios del usuario
+calculado una vez por consulta.
+
+### D-032 — Una sola tabla de rutas y una sola guardia; los dos pasos obligatorios, en tres capas
+
+Cierra D-016 (la revisión de dos pasos se repetía ruta por ruta) y completa D-031 con lo que no es de la base.
+
+- **Tabla única de rutas** (`internal/httpapi/routes.go`). Cada ruta declara su tipo de acceso (pública,
+  segundo paso del acceso, Mi cuenta, panel o aplicación) y una sola función, `guard`, revisa en orden la
+  sesión y el token CSRF, el superadministrador del panel y la verificación en dos pasos. No hay otra forma de
+  registrar una ruta de la API, y `checkRoutes` detiene el arranque si la tabla está mal formada. Las rutas del
+  panel tienen además su propio tipo de manejador (D-035).
+- **La revisión de dos pasos está escrita como excepción, no como lista**: toda ruta con sesión completa la
+  lleva, salvo Mi cuenta, que es donde se activa. El tipo «aplicación» es el valor cero del tipo de acceso, así
+  que una ruta que no declare nada queda protegida.
+- **La prueba que lo confirma** (`routes_test.go`) no lleva su propia lista: recorre las rutas registradas y
+  las llama con un usuario obligado a activar los dos pasos. Además agrega una ruta de sondeo que no declara
+  nada y cuyo manejador no revisa nada (`export_test.go`): la guardia sola la protege.
+- **Segunda capa, en los servicios**: `spaces.InSpace`, `spaces.inApplication` y `platform.inOwnClient`
+  repiten la revisión, para que un servicio no dependa de quién lo llame.
+- **Tercera capa, en la base**: `konto_space_role` no le da rol a quien debe activar los dos pasos y no lo ha
+  hecho. Aunque una ruta y un servicio fallaran, las tablas de un espacio no le devuelven nada. Protege contra
+  una revisión olvidada en el código, no contra una consulta escrita a mano con el rol de la aplicación: esa
+  consulta podría marcar activos los dos pasos de su propia fila (límite de D-029, detallado en D-035). Cubre
+  las tablas de los espacios; las funciones del titular no la repiten (D-035).
+- **`require_2fa` alcanza al titular que lo activa.** Si todavía no tiene los dos pasos, queda obligado igual
+  que los demás, sin periodo de gracia; la pantalla se lo advierte antes de confirmar. Así nadie puede exigir a
+  su equipo lo que él no cumple, y la regla no tiene excepciones que probar.
+- **El servicio de autorización es una función** (`spaces.InSpace`): busca el espacio con el rol efectivo que
+  calcula la base, lo compara contra la tabla 6.2 (`roles.go`, un mapa de acción a roles) y abre la
+  transacción con el alcance del usuario. Sin rol, de otro cliente o inexistente responde lo mismo: no
+  encontrado. Con rol insuficiente, prohibido. En un espacio archivado no se escribe (`space_archived`).
+- **Los cambios a miembros y personas bloquean la fila del espacio** (`FOR NO KEY UPDATE`) hasta terminar: dos
+  cambios simultáneos corren uno tras otro. Es el mismo candado que toma un cambio a sus columnas, no estorba
+  a las lecturas y la base solo se lo concede al Titular.
+- **Reglas de miembros que faltaban**: al titular del cliente no se le cambia ni se le quita el rol; a un
+  usuario con el acceso revocado no se le da rol hasta restaurarlo; el rol por omisión al agregar es Lector.
+- **Reglas de personas que faltaban**: una persona archivada no se edita (se restaura primero); restaurar una
+  cuyo nombre ya usa otra responde conflicto en lugar de renombrarla; solo se liga a un usuario que tiene rol
+  en el espacio; si al agregar a un miembro su nombre ya lo lleva otra persona, la suya se crea con un número
+  («Luis (2)»); el color automático es el menos usado del espacio.
+- **La bitácora guarda el momento real de cada registro** (`clock_timestamp()`), no el del inicio de la
+  transacción: una operación que deja varios registros los muestra en el orden en que ocurrieron.
+- **Lo que el titular hace con su cliente usa funciones de la base** (`konto_owner_*`, D-029), y el límite de
+  usuarios adicionales se cuenta ahí, con la fila del cliente bloqueada: dos invitaciones simultáneas no lo
+  rebasan. El mensaje del rechazo dice el límite y las dos salidas (revocar a alguien o pedir más).
+- **Revocar no es desactivar**: el titular «revoca el acceso» (acción `user.access_revoked`); el
+  superadministrador «desactiva» (`user.disabled`). El efecto en la cuenta es el mismo, pero la bitácora
+  distingue quién lo hizo y la pantalla del titular no ofrece nada sobre cuentas que administra Konto. Desde la
+  revisión independiente la base también lo distingue (`users.revoked_by_owner`): el titular solo restaura lo
+  que él revocó (D-035).
+
+### D-033 — Frontend de la etapa 2: espacio abierto, guardias y bitácora
+
+- **El espacio abierto vive en un contexto, no en la dirección** (`web/src/spaces/`). El servidor recuerda el
+  último usado (`users.last_space_id`), así que otro dispositivo abre el mismo, y las direcciones son iguales
+  para todos (`/espacio`, `/bitacora`): un enlace compartido no lleva a alguien a un espacio que no tiene. Al
+  cambiar de espacio, las pantallas de configuración se montan de nuevo (llave = espacio).
+- **Dónde va el selector**: en el teléfono, en la barra superior, como pide la sección 15.3. En escritorio no
+  hay barra superior (la sección 15.2 pide barra lateral y así quedó en la etapa 1), de modo que va arriba de
+  la barra lateral, siempre a la vista. Con un solo espacio muestra su nombre sin lista; sin espacios, nada.
+- **Direcciones nuevas**: `/cliente` (configuración del cliente), `/espacio/miembros`, `/espacio/personas`,
+  `/espacio/general` y `/bitacora`. Las guardias `ClientOwnerOnly` y `SpaceOwnerOnly` muestran «Página no
+  encontrada» a quien no le toca, igual que el servidor responde 404: no se anuncia lo que no se puede abrir.
+- **`onApiFailure` sustituye a `onUnauthorized`** (`lib/api.ts`): avisa de toda petición que el servidor
+  rechaza. Con él, la sesión se vuelve a leer ante `not_authenticated` o `two_factor_setup_required` (el
+  titular pudo exigir los dos pasos mientras la pantalla estaba abierta) y la lista de espacios ante
+  `space_archived`, `not_found` o `forbidden` de una ruta de espacio (alguien archivó el espacio o cambió el
+  rol). Ninguna pantalla tiene que manejar esos casos por su cuenta.
+- **Fechas de la bitácora del espacio en la zona del espacio** (D-020), y también los días de sus filtros
+  (`startOfDayInZone`): «del 1 al 9» son los días de ese espacio, no los del navegador.
+- **Un solo componente para el antes y el después** (`components/AuditChanges.tsx`), que usan la bitácora de
+  plataforma y la del espacio. Muestra roles, colores y zonas horarias con su nombre, y el usuario ligado por
+  su nombre y no por su identificador.
+- **Colores de las personas**: diez claves con un solo valor para los dos temas (variables `--person-*`).
+  Contraste del punto de color contra las superficies donde aparece: de 3.1 a 4.3 sobre las del tema claro y
+  la tarjeta del oscuro; sobre el fondo de selección del tema oscuro baja a 2.7, por eso la opción elegida se
+  marca con borde y no con otro fondo. El color nunca es el único dato: siempre va con el nombre.
+- **El botón de invitar no se apaga al llegar al límite**: el límite lo decide el servidor (el administrador
+  pudo ampliarlo), y su explicación se muestra en el mismo diálogo. El contador avisa «límite alcanzado».
+- **Cambiar de app autenticadora** es un diálogo de tres pasos en Mi cuenta: confirmar con contraseña y
+  código, escanear y confirmar el código nuevo, y guardar los códigos de recuperación nuevos (D-026).
+- **Pruebas**: la API simulada contesta por omisión `GET /spaces` con un usuario sin espacios, para que las
+  pruebas de pantallas que no tratan de espacios no tengan que declararlo.
+
+### D-034 — Prueba de punta a punta por etapa y revisión en navegador
+
+Amplía D-024.
+
+- **Cada etapa tiene su prueba, con su propia instalación** (`internal/e2e`): `TestAcceptance` (etapa 1) y
+  `TestSpacesAcceptance` (etapa 2) comparten solo la preparación (`deployment_test.go`). Se pueden correr por
+  separado y una falla en una no arrastra a la otra.
+- **La prueba consulta la base directamente en dos casos**, porque son criterios de aceptación que la API no
+  puede enseñar: que el correo en cola no se pueda leer (arranca el worker después de revisar la fila
+  pendiente, y comprueba que al enviarse deja de guardarse el contenido) y que, con el rol de la aplicación y
+  el alcance de un usuario, las credenciales de otro no se lean ni se cambien, ni siquiera desde el titular.
+- **Revisión en navegador**: las pantallas nuevas se revisaron con Chrome sin interfaz contra una instalación
+  temporal (tema claro y oscuro, escritorio y teléfono, sin errores de consola ni de la política de
+  contenido). Se hizo con un guion desechable que no forma parte del repositorio; una prueba automática de
+  interfaz en navegador sigue fuera del alcance (necesitaría instalar un controlador de navegador).
+
+### D-035 — Lo que cambió con la revisión independiente de la etapa 2, y los riesgos que se aceptan
+
+Al cerrar la etapa revisaron el código dos agentes de solo lectura, por separado: uno la seguridad por fila y
+las funciones de la base, otro la autorización de la API (guardia, servicios y rutas). Cada hallazgo se verificó
+contra el código antes de cambiar nada. Todo lo de la base cambió en las migraciones 0002 y 0004, que no están
+publicadas ni aplicadas fuera de las bases de prueba.
+
+**Cambios**
+
+- **El titular podía restaurar a quien había desactivado el superadministrador** (alcanzable por la API: los
+  dos dejaban `status = 'disabled'`). Columna nueva `users.revoked_by_owner`: la pone
+  `konto_owner_revoke_access`, la quita restaurar, y la quitan también desactivar y reactivar en el panel.
+  `konto_owner_restore_access` rechaza sin ella (código `KT004`), el usuario no la cambia en su fila
+  (`users_guard_identity`) y solo puede estar en un usuario desactivado. Los usuarios que ya existían quedan
+  sin la marca, que es lo correcto: hasta la versión 0.1.0 solo el panel desactivaba. En la configuración del
+  cliente esa cuenta aparece como «Desactivado por Konto», sin acciones. En el panel aparece «Revocado por su
+  titular», y el superadministrador puede desactivarla para que la decisión pase a la plataforma; la bitácora
+  anota el cambio de la marca.
+- **Reactivar en el panel no contaba el límite de usuarios adicionales.** Ahora lo cuenta igual que restaurar,
+  con la fila del cliente bloqueada antes que la del usuario (el mismo orden que las funciones del titular,
+  para que una reactivación y una invitación simultáneas se ordenen en lugar de bloquearse entre sí).
+- **Disparadores sin `search_path`.** `users_guard_identity` y `spaces_guard_client_owner_fields` corrían con
+  el de la sesión que los dispara; con un tipo temporal llamado `regclass`, `row_security_active` podía
+  responder falso y dejar pasar un cambio de identidad. Ahora fijan `pg_catalog, public, pg_temp`, igual que
+  `set_row_actor`; los dos de la migración 0001 (`set_updated_at` y `users_keep_client`) se ajustan con
+  `ALTER FUNCTION` en la 0002. La prueba `TestFunctionsFixTheirSearchPath` exige lo mismo a toda función nueva.
+  No se le quitó al rol de la aplicación el permiso `TEMPORARY`: con el `search_path` fijo ya no hace falta, y
+  sería un cambio en la creación de la base del VPS.
+- **Bitácora**: el rol de la aplicación inserta por columnas, sin `id` ni `created_at`; los pone la base.
+- **Funciones del titular**: `konto_owner_issue_invitation` excluye a los superadministradores, como ya lo
+  hacían revocar y restaurar; `konto_owner_revoke_access` rechaza una hora nula, con la que las sesiones se
+  contaban como cerradas sin cerrarse.
+- **Rutas del panel con su propio tipo de manejador** (`panelHandler`), que recibe al superadministrador
+  (`platform.Actor`) ya comprobado por la guardia. Antes la única barrera de un manejador del panel era
+  declararlo con `admin()`; ahora no compila declarado con `app()`, y `checkRoutes` exige que las rutas del
+  panel sean exactamente las de `/api/v1/admin/`.
+- **Cursor de la bitácora**: un identificador de 36 caracteres que no era UUID llegaba a la consulta y
+  respondía 500; ahora `invalid_cursor`.
+- **Revocarse a sí mismo** con el identificador en mayúsculas lo rechazaba la base con otro mensaje; ahora se
+  compara sin distinguir mayúsculas.
+
+**Riesgos que se aceptan**
+
+- **Consultas escritas a mano con el rol de la aplicación** (límite ya aceptado en D-029). Con el alcance de un
+  usuario, quien pueda escribir SQL con ese rol podría: anotar intentos de acceso con la dirección IP o el
+  correo de otro, o con fecha futura (bloquear una IP o suprimir los correos de restablecimiento de alguien);
+  marcar activos los dos pasos de su propia fila y pasar la tercera capa de D-032; usar las funciones del
+  titular sin los dos pasos o con el cliente suspendido (`konto_is_client_owner` no lo revisa a propósito: el
+  titular que exige los dos pasos sin tenerlos todavía lee su cliente en la misma transacción); y escribir a su
+  nombre registros de bitácora con acción e IP libres. Quien tiene ese acceso ya puede tomar el alcance de
+  plataforma con `set_config` y verlo todo. Estas protecciones existen contra un filtro olvidado o un
+  identificador ajeno en una ruta, y contra eso funcionan. Se revisa si algún día la aplicación ejecuta SQL que
+  no escribió ella.
+- **Invitar y revocar en ciclo.** Cada invitación manda un correo y aparta la dirección (`users_email_unique`);
+  no hay tope para invitar ni para reenviar, y una invitación nunca aceptada no libera el correo. El mensaje
+  «Ya existe una cuenta de Konto con ese correo» dice si un correo tiene cuenta (D-029). Solo lo puede hacer un
+  titular, queda en la bitácora de plataforma con su nombre y el superadministrador puede desactivarlo. Queda
+  como duda para el propietario: un tope diario y liberar el correo de las invitaciones nunca aceptadas.
+- **Una ruta registrada directamente en el enrutador** (`server.go`) no pasaría por la guardia ni por las
+  pruebas, que recorren la tabla. `handler()` solo registra la tabla y la respuesta de ruta inexistente, y su
+  comentario lo dice; se cuida en la revisión de cada cambio.
+- **Activar los dos pasos sin contraseña** con un secreto pendiente que no caduca: ya aceptado en D-027.

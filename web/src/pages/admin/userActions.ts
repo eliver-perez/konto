@@ -58,15 +58,18 @@ const USER_ACTIONS: ReadonlyArray<UserActionSpec> = [
     action: "disable",
     label: "Desactivar",
     explanation:
-      "No podrá entrar hasta que se reactive. Se cerrarán sus sesiones y se anularán sus enlaces pendientes. No se borra ningún dato.",
+      "No podrá entrar hasta que se reactive desde este panel: el titular de su cliente no podrá restaurarle el acceso. Se cerrarán sus sesiones y se anularán sus enlaces pendientes. No se borra ningún dato.",
     done: "El usuario quedó desactivado.",
     danger: true,
-    available: (user) => user.status !== "disabled",
+    // A quien su titular le revocó el acceso también se le puede desactivar: así la decisión
+    // pasa a la plataforma y su titular ya no puede restaurarlo (D-035).
+    available: (user) => user.status !== "disabled" || user.revoked_by_owner,
   },
   {
     action: "enable",
     label: "Reactivar",
-    explanation: "Podrá entrar de nuevo. Si nunca aceptó su invitación, habrá que reenviársela.",
+    explanation:
+      "Podrá entrar de nuevo. Si nunca aceptó su invitación, habrá que reenviársela. Si es un usuario adicional, vuelve a contar para el límite de su cliente.",
     done: "El usuario quedó reactivado.",
     available: (user) => user.status === "disabled",
   },

@@ -15,8 +15,9 @@ interface UserStatusBadgesProps {
 }
 
 /**
- * Etiquetas que describen a un usuario en el panel: su estado, si está bloqueado por
- * intentos fallidos y si es superadministrador o titular de su cliente.
+ * Etiquetas que describen a un usuario en el panel: su estado (y, si está desactivado, si fue
+ * su titular quien le revocó el acceso), si está bloqueado por intentos fallidos y si es
+ * superadministrador o titular de su cliente.
  */
 export function UserStatusBadges({ user }: UserStatusBadgesProps) {
   return (
@@ -24,6 +25,9 @@ export function UserStatusBadges({ user }: UserStatusBadgesProps) {
       <Badge tone={STATUS_TONES[user.status] ?? "neutral"}>
         {USER_STATUS_LABELS[user.status] ?? user.status}
       </Badge>
+      {user.status === "disabled" && user.revoked_by_owner && (
+        <Badge>Revocado por su titular</Badge>
+      )}
       {user.locked && <Badge tone="negative">Bloqueado</Badge>}
       {user.is_superadmin && <Badge>Superadministrador</Badge>}
       {user.is_client_owner && !user.is_superadmin && <Badge>Titular</Badge>}

@@ -14,6 +14,7 @@ import (
 	"github.com/eliver-perez/konto/internal/audit"
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/platform"
+	"github.com/eliver-perez/konto/internal/spaces"
 )
 
 // maxBodyBytes es el tamaño máximo del cuerpo de una petición a la API. Todas las peticiones
@@ -44,6 +45,7 @@ const (
 	codeTwoFactorState    = "two_factor_state"
 	codeTwoFactorRequired = "two_factor_mandatory"
 	codeConflict          = "conflict"
+	codeSpaceArchived     = "space_archived"
 	codeOwnAccount        = "own_account"
 	codeInvalidCursor     = "invalid_cursor"
 	codeUnavailable       = "unavailable"
@@ -151,8 +153,8 @@ type passwordField struct {
 	current string
 }
 
-// writeServiceError convierte un error de los servicios (acceso, plataforma, bitácora) en la
-// respuesta HTTP que le corresponde. fields dice a qué campos del formulario se ligan los
+// writeServiceError convierte un error de los servicios (acceso, plataforma, espacios,
+// bitácora) en la respuesta HTTP que le corresponde. fields dice a qué campos del formulario se ligan los
 // errores de contraseña. Lo que no reconoce es una falla interna: se registra con el
 // identificador de la petición y al usuario se le da un mensaje genérico.
 func (server *Server) writeServiceError(w http.ResponseWriter, r *http.Request, err error, fields passwordField) {
@@ -201,6 +203,13 @@ func (server *Server) writeServiceError(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusConflict, codeTwoFactorState, err.Error())
 	case errors.Is(err, auth.ErrTwoFactorMandatory):
 		writeError(w, http.StatusForbidden, codeTwoFactorRequired, err.Error())
+	case errors.Is(err, platform.ErrTwoFactorSetupRequired):
+		// La guardia de las rutas ya lo responde antes; esto es el respaldo de los servicios.
+		writeError(w, http.StatusForbidden, codeTwoFactorSetup, err.Error())
+	case errors.Is(err, platform.ErrNotClientOwner), errors.Is(err, spaces.ErrForbidden), errors.Is(err, spaces.ErrOwnerRoleReserved):
+		writeError(w, http.StatusForbidden, codeForbidden, err.Error())
+	case errors.Is(err, spaces.ErrArchived):
+		writeError(w, http.StatusConflict, codeSpaceArchived, err.Error())
 	case errors.Is(err, auth.ErrNotFound), errors.Is(err, platform.ErrNotFound):
 		writeError(w, http.StatusNotFound, codeNotFound, "No se encontró el elemento.")
 	case errors.As(err, &validation):
