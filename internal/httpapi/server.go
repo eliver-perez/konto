@@ -22,6 +22,7 @@ import (
 	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/platform"
 	"github.com/eliver-perez/konto/internal/spaces"
+	"github.com/eliver-perez/konto/internal/system"
 	"github.com/eliver-perez/konto/internal/version"
 )
 
@@ -50,6 +51,8 @@ type Options struct {
 	Development bool
 	// TrustedProxies son las direcciones desde las que se acepta X-Forwarded-For.
 	TrustedProxies []netip.Prefix
+	// System arma el estado del sistema del panel y dice cómo se entrega el correo.
+	System *system.Reporter
 	// Static atiende todo lo que no es /api/: el frontend incrustado. Nil responde 404.
 	Static http.Handler
 	// Clock devuelve la hora actual. Nil usa time.Now.
@@ -62,6 +65,7 @@ type Server struct {
 	platform       *platform.Service
 	spaces         *spaces.Service
 	ledger         *ledger.Service
+	system         *system.Reporter
 	database       *db.DB
 	logger         *slog.Logger
 	origin         string
@@ -83,8 +87,8 @@ func New(options Options) (http.Handler, error) {
 // newServer comprueba las dependencias y arma el servidor, todavía sin registrar rutas.
 func newServer(options Options) (*Server, error) {
 	if options.Access == nil || options.Platform == nil || options.Spaces == nil || options.Ledger == nil ||
-		options.Database == nil || options.Logger == nil {
-		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, espacios, finanzas, base o registro)")
+		options.Database == nil || options.Logger == nil || options.System == nil {
+		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, espacios, finanzas, base, registro o estado del sistema)")
 	}
 	origin, err := originOf(options.PublicURL)
 	if err != nil {
@@ -99,6 +103,7 @@ func newServer(options Options) (*Server, error) {
 		platform:       options.Platform,
 		spaces:         options.Spaces,
 		ledger:         options.Ledger,
+		system:         options.System,
 		database:       options.Database,
 		logger:         options.Logger,
 		origin:         origin,

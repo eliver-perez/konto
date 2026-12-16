@@ -1,0 +1,67 @@
+# Konto, entorno de pruebas: cola de correo (konto worker).
+#
+# Se instala en /etc/systemd/system/. Sin las variables KONTO_SMTP_* de config.env no envía
+# nada: los correos esperan en la cola (sin gastar reintentos) hasta que se configuren y se
+# reinicie este servicio. Ver «Configurar el correo después» en la guía de despliegue.
+#
+# Corre como konto-test. Lee config.env (necesita KONTO_DATA_KEY para descifrar la cola) y no
+# owner.env.
+#
+# Revisión del endurecimiento: systemd-analyze security konto-test-worker.service
+
+[Unit]
+Description=Konto (pruebas): cola de correo
+Documentation=https://github.com/eliver-perez/konto/blob/main/docs/DEPLOY_TEST_UBUNTU_24_04.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=konto-test
+Group=konto-test
+EnvironmentFile=/srv/konto/test/shared/config.env
+WorkingDirectory=/srv/konto/test
+ExecStart=/srv/konto/test/bin/konto worker
+# konto worker termina el envío en curso al recibir SIGTERM.
+TimeoutStopSec=60s
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+
+# Archivos: todo el sistema de solo lectura, salvo la carpeta de datos. /tmp propio.
+ProtectSystem=strict
+ReadWritePaths=/srv/konto/test/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+
+# Red: necesita salir a internet para hablar con el servidor SMTP.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# Sin privilegios ni forma de obtenerlos.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+
+# Núcleo, procesos y llamadas al sistema.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

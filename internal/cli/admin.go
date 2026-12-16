@@ -5,10 +5,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/mail"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eliver-perez/konto/internal/config"
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/platform"
 )
@@ -24,8 +26,25 @@ const adminUsageText = `Uso:
       Quita la verificación en dos pasos de un usuario que perdió su teléfono y sus códigos
       de recuperación. Cierra sus sesiones y le avisa por correo.
 
-Estas tareas usan la conexión del rol dueño (KONTO_OWNER_DATABASE_URL) y quedan en la bitácora.
+  konto admin send-test-email --to CORREO
+      Manda un correo de prueba directo por el servidor SMTP de config.env (KONTO_SMTP_*),
+      sin pasar por la cola, y muestra el error del servidor si lo rechaza.
+
+Las dos primeras usan la conexión del rol dueño (KONTO_OWNER_DATABASE_URL) y quedan en la
+bitácora. send-test-email no usa la base.
 `
+
+// noSMTPExplanation es lo que responde «konto admin send-test-email» cuando no hay servidor de
+// correo configurado.
+const noSMTPExplanation = `no hay servidor de correo configurado: falta KONTO_SMTP_HOST.
+Para configurarlo, llena en config.env:
+  KONTO_SMTP_HOST      el servidor de correo saliente, por ejemplo smtp.tu-proveedor.com
+  KONTO_SMTP_PORT      587 (STARTTLS) o 465 (TLS directo); vacío usa 587
+  KONTO_SMTP_USER      el usuario, si el servidor lo pide
+  KONTO_SMTP_PASSWORD  la contraseña de ese usuario (va junto con KONTO_SMTP_USER)
+  KONTO_SMTP_FROM      el remitente, por ejemplo: Konto <avisos@sicrat.com>
+Después vuelve a correr este comando. Si el correo llega, reinicia la API y el worker para que
+salgan los correos que esperan en la cola`
 
 // commandAdmin implementa «konto admin»: reparte entre sus tareas.
 func (run *runner) commandAdmin(ctx context.Context, arguments []string) error {
@@ -38,6 +57,8 @@ func (run *runner) commandAdmin(ctx context.Context, arguments []string) error {
 		return run.adminCreateSuperadmin(ctx, arguments[1:])
 	case "reset-2fa":
 		return run.adminResetTwoFactor(ctx, arguments[1:])
+	case "send-test-email":
+		return run.adminSendTestEmail(ctx, arguments[1:])
 	case "help", "-h", "--help":
 		fmt.Fprint(run.env.Stdout, adminUsageText)
 		return nil
@@ -158,6 +179,51 @@ func (run *runner) adminResetTwoFactor(ctx context.Context, arguments []string) 
 	fmt.Fprintf(run.env.Stdout, "Se quitó la verificación en dos pasos de %s <%s>.\n", user.Name, user.Email)
 	fmt.Fprintln(run.env.Stdout, "Se cerraron sus sesiones y se le avisó por correo. En su siguiente inicio de sesión")
 	fmt.Fprintln(run.env.Stdout, "solo se le pedirá la contraseña; conviene que la active de nuevo desde «Mi cuenta».")
+	return nil
+}
+
+// adminSendTestEmail implementa «konto admin send-test-email» (paso 5 del prompt de la etapa 4):
+// manda un correo de prueba directo por SMTP, sin pasar por la cola ni tocar la base, para
+// comprobar la configuración del servidor de correo. Si el servidor lo rechaza, el error dice
+// por qué. Sin servidor configurado, explica qué variables faltan.
+func (run *runner) adminSendTestEmail(ctx context.Context, arguments []string) error {
+	flags := flag.NewFlagSet("admin send-test-email", flag.ContinueOnError)
+	flags.SetOutput(run.env.Stderr)
+	flags.Usage = func() { fmt.Fprint(run.env.Stderr, adminUsageText) }
+	to := flags.String("to", "", "correo que recibe la prueba")
+	if err := flags.Parse(arguments); err != nil {
+		return usagef("opciones inválidas para admin send-test-email")
+	}
+	if flags.NArg() > 0 || *to == "" {
+		return usagef("uso: konto admin send-test-email --to CORREO")
+	}
+	if _, err := mail.ParseAddress(*to); err != nil {
+		return usagef("el correo %q no es válido", *to)
+	}
+
+	loaded, err := run.loadConfig(true)
+	if err != nil {
+		return err
+	}
+	if loaded.MailDelivery() != config.DeliverySMTP {
+		return errors.New(noSMTPExplanation)
+	}
+	if err := loaded.RequirePublicURL(); err != nil {
+		return fmt.Errorf("configuración: %w (el correo de prueba enlaza a Konto)", err)
+	}
+	sender, err := notify.NewSMTPSender(loaded.SMTP)
+	if err != nil {
+		return fmt.Errorf("configuración: %w", err)
+	}
+	server := fmt.Sprintf("%s:%d", loaded.SMTP.Host, loaded.SMTP.Port)
+	message := notify.TestEmail(*to, loaded.Env, loaded.PublicURL, time.Now())
+	if err := sender.Send(ctx, message); err != nil {
+		return fmt.Errorf("no se pudo enviar el correo de prueba por %s: %w", server, err)
+	}
+
+	fmt.Fprintf(run.env.Stdout, "Correo de prueba enviado a %s por %s.\n", *to, server)
+	fmt.Fprintln(run.env.Stdout, "Revisa la bandeja de entrada y la de correo no deseado. Si llegó, reinicia la API y el")
+	fmt.Fprintln(run.env.Stdout, "worker para que salgan los correos que esperan en la cola.")
 	return nil
 }
 

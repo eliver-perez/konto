@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -193,16 +194,32 @@ func TestRequireListsMissingVariables(t *testing.T) {
 	}
 }
 
-// TestRequireWorkerNeedsMailDestination comprueba que el worker exige a dónde entregar el correo.
-func TestRequireWorkerNeedsMailDestination(t *testing.T) {
+// TestWorkerRunsWithoutMailServer comprueba que el worker no exige servidor de correo (D-048)
+// y cómo se decide la forma de entregar: SMTP, la carpeta de desarrollo o ninguna.
+func TestWorkerRunsWithoutMailServer(t *testing.T) {
 	environment := devEnvironment()
 	delete(environment, "KONTO_MAIL_DIR")
 	config, err := Load(getenvFrom(environment))
 	if err != nil {
 		t.Fatalf("Load devolvió un error inesperado: %v", err)
 	}
-	if err := config.RequireWorker(); err == nil || !strings.Contains(err.Error(), "KONTO_MAIL_DIR") {
-		t.Errorf("sin carpeta de correo ni SMTP, el worker debe pedir KONTO_MAIL_DIR y dice: %v", err)
+	if err := config.RequireWorker(); err != nil {
+		t.Errorf("sin carpeta de correo ni SMTP, el worker debe poder arrancar: %v", err)
+	}
+	if got := config.MailDelivery(); got != DeliveryNone {
+		t.Errorf("sin carpeta de correo ni SMTP no hay a dónde entregar, y dice %q", got)
+	}
+
+	environment = devEnvironment()
+	config, err = Load(getenvFrom(environment))
+	if err != nil || config.MailDelivery() != DeliveryFolder {
+		t.Errorf("con KONTO_MAIL_DIR se entrega en la carpeta (error: %v)", err)
+	}
+	environment["KONTO_SMTP_HOST"] = "smtp.example.com"
+	environment["KONTO_SMTP_FROM"] = "Konto <avisos@example.com>"
+	config, err = Load(getenvFrom(environment))
+	if err != nil || config.MailDelivery() != DeliverySMTP {
+		t.Errorf("con KONTO_SMTP_HOST se entrega por SMTP, aunque haya carpeta (error: %v)", err)
 	}
 }
 
@@ -318,5 +335,141 @@ func TestLookupPrecedence(t *testing.T) {
 
 	if _, err := Lookup(environ, []string{filepath.Join(directory, "no-existe.env")}); err == nil {
 		t.Error("se esperaba un error por el archivo que no existe")
+	}
+}
+
+// TestLocalPlaintextOnlyInDevelopment comprueba que el envío sin cifrar a un servidor SMTP solo
+// se permite en desarrollo y con un servidor de la propia máquina (D-050).
+func TestLocalPlaintextOnlyInDevelopment(t *testing.T) {
+	cases := []struct {
+		env, host string
+		want      bool
+	}{
+		{"dev", "127.0.0.1", true},
+		{"dev", "localhost", true},
+		{"dev", "::1", true},
+		{"dev", "smtp.example.com", false},
+		{"dev", "192.0.2.10", false},
+		{"test", "127.0.0.1", false},
+		{"prod", "localhost", false},
+	}
+	for _, test := range cases {
+		environment := devEnvironment()
+		environment["KONTO_ENV"] = test.env
+		if test.env != "dev" {
+			environment["KONTO_PUBLIC_URL"] = "https://konto-test.sicrat.com"
+			delete(environment, "KONTO_MAIL_DIR")
+		}
+		environment["KONTO_SMTP_HOST"] = test.host
+		environment["KONTO_SMTP_FROM"] = "Konto <avisos@example.com>"
+		config, err := Load(getenvFrom(environment))
+		if err != nil {
+			t.Fatalf("%s con %s: Load falló: %v", test.env, test.host, err)
+		}
+		if config.SMTP.LocalPlaintext != test.want {
+			t.Errorf("%s con %s: LocalPlaintext es %v y debía ser %v", test.env, test.host, config.SMTP.LocalPlaintext, test.want)
+		}
+	}
+}
+
+// TestDeployExamplesLoad comprueba que los ejemplos de deploy/ son configuración válida para
+// el entorno de pruebas con solo cambiar los CAMBIAR, que arrancan sin servidor de correo
+// (D-048) y que documentan todas las variables que lee el binario.
+func TestDeployExamplesLoad(t *testing.T) {
+	examples := []string{
+		filepath.Join("..", "..", "deploy", "config.env.example"),
+		filepath.Join("..", "..", "deploy", "owner.env.example"),
+	}
+	values := make(map[string]string)
+	var documented strings.Builder
+	for _, path := range examples {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("no se pudo leer %s: %v", path, err)
+		}
+		documented.Write(content)
+		parsed, err := ParseEnvFile(string(content))
+		if err != nil {
+			t.Fatalf("%s no tiene el formato de EnvironmentFile: %v", path, err)
+		}
+		for name, value := range parsed {
+			values[name] = value
+		}
+	}
+	// Lo que el propietario cambia al instalar.
+	for name, value := range values {
+		if strings.Contains(value, "CAMBIAR") {
+			values[name] = strings.ReplaceAll(value, "CAMBIAR", "secreto")
+		}
+	}
+	values["KONTO_DATA_KEY"] = validKey
+
+	loaded, err := Load(func(name string) string { return values[name] })
+	if err != nil {
+		t.Fatalf("los ejemplos de deploy/ no cargan: %v", err)
+	}
+	if loaded.Env != "test" || loaded.IsDev() {
+		t.Errorf("los ejemplos son del entorno de pruebas y cargaron como %q", loaded.Env)
+	}
+	if got := loaded.MailDelivery(); got != DeliveryNone {
+		t.Errorf("el primer despliegue va sin servidor de correo y cargó con entrega %q", got)
+	}
+	for _, check := range []func() error{loaded.RequireAPI, loaded.RequireWorker, loaded.RequireOwner} {
+		if err := check(); err != nil {
+			t.Errorf("con los ejemplos falta configuración: %v", err)
+		}
+	}
+	if len(loaded.TrustedProxies) != 1 || loaded.TrustedProxies[0].String() != "127.0.0.1/32" {
+		t.Errorf("KONTO_TRUSTED_PROXIES debe listar solo a Nginx (127.0.0.1) y quedó %v", loaded.TrustedProxies)
+	}
+
+	// Cada variable que lee el binario está documentada en algún ejemplo.
+	source, err := os.ReadFile("config.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, match := range regexp.MustCompile(`get\("(KONTO_[A-Z_]+)"\)`).FindAllStringSubmatch(string(source), -1) {
+		if !strings.Contains(documented.String(), match[1]) {
+			t.Errorf("la variable %s no está documentada en deploy/config.env.example ni en owner.env.example", match[1])
+		}
+	}
+}
+
+// TestProxyWithoutTrust comprueba cuándo se avisa que falta declarar el proxy de confianza:
+// solo fuera de desarrollo, escuchando en una dirección local y sin KONTO_TRUSTED_PROXIES.
+func TestProxyWithoutTrust(t *testing.T) {
+	cases := []struct {
+		name    string
+		env     string
+		listen  string
+		proxies string
+		want    bool
+	}{
+		{"pruebas detrás de Nginx sin declararlo", "test", "127.0.0.1:8720", "", true},
+		{"pruebas con Nginx declarado", "test", "127.0.0.1:8720", "127.0.0.1", false},
+		{"desarrollo en la Mac", "dev", "127.0.0.1:8720", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]string{
+				"KONTO_ENV":             tc.env,
+				"KONTO_PUBLIC_URL":      "https://konto-test.sicrat.com",
+				"KONTO_LISTEN":          tc.listen,
+				"KONTO_DATABASE_URL":    "postgres://konto_app_test:secreto@127.0.0.1:5432/konto_test",
+				"KONTO_DATA_DIR":        "/srv/konto/test/data",
+				"KONTO_DATA_KEY":        validKey,
+				"KONTO_TRUSTED_PROXIES": tc.proxies,
+			}
+			if tc.env == "dev" {
+				values["KONTO_PUBLIC_URL"] = "http://localhost:8720"
+			}
+			loaded, err := Load(func(name string) string { return values[name] })
+			if err != nil {
+				t.Fatalf("la configuración debía cargar: %v", err)
+			}
+			if got := loaded.ProxyWithoutTrust(); got != tc.want {
+				t.Errorf("ProxyWithoutTrust() = %v; se esperaba %v", got, tc.want)
+			}
+		})
 	}
 }

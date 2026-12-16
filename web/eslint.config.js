@@ -20,7 +20,14 @@ export default tseslint.config(
     },
   },
   {
-    files: ["*.{js,ts}", "scripts/**/*.mjs", "public/**/*.js"],
+    // El service worker corre en su propio contexto: self, caches y clients, sin window.
+    files: ["serviceWorker/**/*.js"],
+    languageOptions: {
+      globals: globals.serviceworker,
+    },
+  },
+  {
+    files: ["*.{js,ts}", "build/**/*.ts", "scripts/**/*.mjs", "public/**/*.js"],
     languageOptions: {
       globals: {
         ...globals.node,

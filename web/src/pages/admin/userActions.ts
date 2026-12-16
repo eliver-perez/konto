@@ -25,7 +25,7 @@ const USER_ACTIONS: ReadonlyArray<UserActionSpec> = [
     action: "resend-invitation",
     label: "Reenviar invitación",
     explanation:
-      "Se le enviará por correo un enlace nuevo para definir su contraseña. El enlace anterior dejará de servir.",
+      "Se le enviará por correo un enlace nuevo para definir su contraseña. Si no hay servidor de correo configurado, el enlace se mostrará aquí una sola vez para que lo copies. El enlace anterior dejará de servir.",
     done: "Se envió una invitación nueva.",
     available: (user) => user.status === "invited",
   },

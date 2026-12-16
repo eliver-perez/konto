@@ -809,6 +809,17 @@ func (server *Server) handleDashboard(w http.ResponseWriter, r *http.Request, se
 	writeJSON(w, http.StatusOK, board)
 }
 
+// handleSuggestedIncomeSource devuelve la fuente que la captura rápida de ingreso propone a quien
+// llama (paso 1 del prompt de la etapa 4), y por qué.
+func (server *Server) handleSuggestedIncomeSource(w http.ResponseWriter, r *http.Request, session sessionState) {
+	suggestion, err := server.ledger.SuggestedIncomeSource(r.Context(), server.caller(r, session), r.PathValue("space_id"))
+	if err != nil {
+		server.writeServiceError(w, r, err, passwordField{})
+		return
+	}
+	writeJSON(w, http.StatusOK, suggestion)
+}
+
 // handleQuickCategories devuelve las categorías que la captura rápida ofrece como botones a
 // quien llama: las que más usa.
 func (server *Server) handleQuickCategories(w http.ResponseWriter, r *http.Request, session sessionState) {

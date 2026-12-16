@@ -338,6 +338,15 @@ export interface IncomeSource {
   created_at: string;
 }
 
+/** Por qué la captura rápida propone una fuente: su día esperado, el último uso o nada. */
+export type IncomeSuggestionReason = "expected" | "last_used" | "none";
+
+/** Fuente que la captura rápida de ingreso propone a quien la abre (D-046). */
+export interface IncomeSuggestion {
+  source_id: string | null;
+  reason: IncomeSuggestionReason;
+}
+
 /** Datos de una fuente en el alta y en la edición (que manda todos). */
 export interface IncomeSourceInput {
   name: string;

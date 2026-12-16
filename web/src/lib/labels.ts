@@ -9,7 +9,14 @@ import {
   TRANSACTION_TYPE_LABELS,
   TRANSFER_KIND_LABELS,
 } from "./ledgerLabels";
-import type { AuditCategory, ClientStatus, SpaceRole, UserStatus } from "./types";
+import type {
+  AuditCategory,
+  ClientStatus,
+  OutboxStatus,
+  SpaceRole,
+  SystemStatus,
+  UserStatus,
+} from "./types";
 
 /** Nombre de cada estado de un cliente. */
 export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
@@ -140,6 +147,7 @@ export const AUDIT_CATEGORY_LABELS: Record<AuditCategory, string> = {
   user: "Usuarios",
   superadmin: "Superadministradores",
   catalog: "Catálogo",
+  mail: "Correo",
 };
 
 /** Descripción de cada acción de la bitácora. Las acciones están en internal/audit/audit.go. */
@@ -167,6 +175,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "client.reactivated": "Cliente reactivado",
   "user.invited": "Usuario invitado",
   "user.invitation_resent": "Invitación reenviada",
+  "user.invitation_link_shown": "Enlace de invitación mostrado en el panel",
   "user.disabled": "Usuario desactivado",
   "user.enabled": "Usuario reactivado",
   "user.sessions_revoked": "Sesiones cerradas por el administrador",
@@ -222,6 +231,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "catalog.bank_updated": "Banco del catálogo modificado",
   "catalog.currency_created": "Moneda agregada al catálogo",
   "catalog.currency_updated": "Moneda del catálogo modificada",
+  "mail.retried": "Correo fallido devuelto a la cola",
 };
 
 /** Describe una acción de la bitácora. Si no se conoce, devuelve su código tal cual. */
@@ -376,3 +386,37 @@ const AUDIT_VALUE_LABELS: Record<string, Record<string, string>> = {
 export function auditValueLabel(field: string, value: string): string {
   return AUDIT_VALUE_LABELS[field]?.[value] ?? value;
 }
+
+/** Nombre de cada tipo de correo de la cola. Los tipos están en internal/notify/notify.go. */
+const MAIL_KIND_LABELS: Record<string, string> = {
+  invitation: "Invitación",
+  password_reset: "Restablecer contraseña",
+  account_locked: "Cuenta bloqueada",
+  account_unlocked: "Cuenta desbloqueada",
+  new_device: "Acceso desde un dispositivo nuevo",
+  password_changed: "Contraseña cambiada",
+  two_factor_enabled: "Dos pasos activados",
+  two_factor_disabled: "Dos pasos desactivados",
+  two_factor_reset: "Dos pasos restablecidos",
+  recovery_codes_regenerated: "Códigos de recuperación nuevos",
+  recovery_code_used: "Código de recuperación usado",
+};
+
+/** Describe un tipo de correo. Si no se conoce, devuelve su código tal cual. */
+export function mailKindLabel(kind: string): string {
+  return MAIL_KIND_LABELS[kind] ?? kind;
+}
+
+/** Nombre de cada estado de la cola, en plural, para elegir qué ver. */
+export const OUTBOX_STATUS_LABELS: Record<OutboxStatus, string> = {
+  pending: "Pendientes",
+  sent: "Enviados",
+  failed: "Fallidos",
+};
+
+/** Nombre de cada entorno. */
+export const ENV_LABELS: Record<SystemStatus["env"], string> = {
+  dev: "Desarrollo",
+  test: "Pruebas",
+  prod: "Producción",
+};

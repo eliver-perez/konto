@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -98,4 +99,181 @@ func (service *Service) QuickCategories(ctx context.Context, caller platform.Cal
 		return nil, err
 	}
 	return categories, nil
+}
+
+// Motivos por los que se propone una fuente en la captura rápida de ingreso.
+const (
+	// SuggestionExpected: la fuente cuyo día esperado está más cerca de hoy y aún no recibe
+	// ingreso en el mes.
+	SuggestionExpected = "expected"
+	// SuggestionLastUsed: la última fuente con la que quien llama capturó un ingreso.
+	SuggestionLastUsed = "last_used"
+	// SuggestionNone: no hay qué proponer.
+	SuggestionNone = "none"
+)
+
+// IncomeSuggestion es la fuente que la captura rápida de ingreso propone a quien llama.
+type IncomeSuggestion struct {
+	// SourceID es la fuente propuesta; nulo si no hay.
+	SourceID *string `json:"source_id"`
+	// Reason dice por qué se propone: expected, last_used o none.
+	Reason string `json:"reason"`
+}
+
+// SuggestedIncomeSource elige la fuente que la captura rápida de ingreso propone (paso 1 del
+// prompt de la etapa 4): la fuente en uso cuyo día esperado esté más cerca de hoy y que todavía
+// no tenga ingreso registrado en el mes, en la zona del espacio; si no hay ninguna, la última
+// fuente en uso con la que quien llama capturó un ingreso; si nunca ha usado una, ninguna. La
+// piden quienes capturan.
+func (service *Service) SuggestedIncomeSource(ctx context.Context, caller platform.Caller, spaceID string) (IncomeSuggestion, error) {
+	suggestion := IncomeSuggestion{Reason: SuggestionNone}
+	need := spaces.Need{Action: spaces.ActionCapture}
+	err := service.spaces.InSpace(ctx, caller, spaceID, need, func(tx pgx.Tx, access spaces.Access) error {
+		today := service.today(access)
+		start := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
+		sources, err := listIncomeSources(ctx, tx, access.Space.ID)
+		if err != nil {
+			return err
+		}
+
+		// Las fuentes que ya recibieron algo este mes, con cualquier moneda.
+		const receivedQuery = `
+			SELECT DISTINCT
+				t.income_source_id::text
+			FROM transactions t
+			WHERE t.space_id = $1
+			  AND t.type = 'income'
+			  AND t.deleted_at IS NULL
+			  AND t.income_source_id IS NOT NULL
+			  AND t.date >= $2
+			  AND t.date < $3`
+		rows, err := tx.Query(ctx, receivedQuery,
+			access.Space.ID,
+			start.Format(time.DateOnly),
+			start.AddDate(0, 1, 0).Format(time.DateOnly),
+		)
+		if err != nil {
+			return fmt.Errorf("finanzas: no se pudo revisar el ingreso del mes: %w", err)
+		}
+		received, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("finanzas: no se pudo leer el ingreso del mes: %w", err)
+		}
+		receivedSet := make(map[string]bool, len(received))
+		for _, id := range received {
+			receivedSet[id] = true
+		}
+		if id := closestExpectedSource(sources, receivedSet, today); id != "" {
+			suggestion = IncomeSuggestion{SourceID: &id, Reason: SuggestionExpected}
+			return nil
+		}
+
+		// La última fuente en uso con la que quien llama capturó un ingreso que sigue vivo.
+		const lastUsedQuery = `
+			SELECT
+				t.income_source_id::text
+			FROM transactions t
+			JOIN income_sources s
+				ON s.id = t.income_source_id
+			WHERE t.space_id = $1
+			  AND t.type = 'income'
+			  AND t.created_by = $2
+			  AND t.deleted_at IS NULL
+			  AND s.archived_at IS NULL
+			ORDER BY
+				t.created_at DESC,
+				t.id DESC
+			LIMIT 1`
+		var lastUsed string
+		err = tx.QueryRow(ctx, lastUsedQuery, access.Space.ID, access.Caller.Identity.UserID).Scan(&lastUsed)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("finanzas: no se pudo leer la última fuente usada: %w", err)
+		}
+		suggestion = IncomeSuggestion{SourceID: &lastUsed, Reason: SuggestionLastUsed}
+		return nil
+	})
+	if err != nil {
+		return IncomeSuggestion{}, err
+	}
+	return suggestion, nil
+}
+
+// closestExpectedSource devuelve la fuente en uso, con frecuencia y día esperado, que no está
+// en received y cuya fecha esperada en el mes de today queda más cerca de hoy (antes o
+// después). En empate gana la que ya debió llegar, luego la de nombre menor. Vacío si ninguna
+// cumple. Las irregulares y las que no tienen día no compiten: no hay fecha con qué comparar.
+func closestExpectedSource(sources []IncomeSource, received map[string]bool, today time.Time) string {
+	type candidate struct {
+		id, name string
+		distance int
+		upcoming bool
+	}
+	var best *candidate
+	for _, source := range sources {
+		if source.ArchivedAt != nil || source.ExpectedDay == nil || received[source.ID] {
+			continue
+		}
+		dates := expectedDatesInMonth(source, today)
+		if len(dates) == 0 {
+			continue
+		}
+		current := candidate{id: source.ID, name: source.Name, distance: -1}
+		for _, date := range dates {
+			days := int(date.Sub(today).Hours() / 24)
+			distance, upcoming := days, days > 0
+			if days < 0 {
+				distance = -days
+			}
+			// Con la misma distancia, la fecha que ya pasó cuenta antes que la que viene.
+			if current.distance < 0 || distance < current.distance || (distance == current.distance && !upcoming) {
+				current.distance, current.upcoming = distance, upcoming
+			}
+		}
+		if best == nil ||
+			current.distance < best.distance ||
+			(current.distance == best.distance && !current.upcoming && best.upcoming) ||
+			(current.distance == best.distance && current.upcoming == best.upcoming && current.name < best.name) {
+			chosen := current
+			best = &chosen
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.id
+}
+
+// expectedDatesInMonth devuelve las fechas en que se espera un pago de la fuente en el mes de
+// day: el día del mes si es mensual (el último, si el mes es más corto); ese día y quince días
+// después si es quincenal; cada vez que cae su día de la semana si es semanal. Nada si es
+// irregular o no tiene día.
+func expectedDatesInMonth(source IncomeSource, day time.Time) []time.Time {
+	if source.ExpectedDay == nil {
+		return nil
+	}
+	start := time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
+	last := start.AddDate(0, 1, -1).Day()
+	onDay := func(value int) time.Time {
+		return start.AddDate(0, 0, min(value, last)-1)
+	}
+	expected := *source.ExpectedDay
+	switch source.Frequency {
+	case FrequencyMonthly:
+		return []time.Time{onDay(expected)}
+	case FrequencyBiweekly:
+		return []time.Time{onDay(expected), onDay(expected + 15)}
+	case FrequencyWeekly:
+		weekday := time.Weekday(expected % 7)
+		var dates []time.Time
+		for value := 1; value <= last; value++ {
+			if date := start.AddDate(0, 0, value-1); date.Weekday() == weekday {
+				dates = append(dates, date)
+			}
+		}
+		return dates
+	}
+	return nil
 }

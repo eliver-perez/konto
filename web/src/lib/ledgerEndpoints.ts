@@ -24,6 +24,7 @@ import type {
   IncomeMonth,
   IncomeSource,
   IncomeSourceInput,
+  IncomeSuggestion,
   Plastic,
   PlasticFields,
   PlasticInput,
@@ -358,6 +359,14 @@ export function deleteExchangeRate(spaceId: string, rateId: string): Promise<voi
 /** Fuentes de ingreso del espacio, también las archivadas. */
 export function listIncomeSources(spaceId: string): Promise<ItemList<IncomeSource>> {
   return request("GET", `${spacePath(spaceId)}/income-sources`);
+}
+
+/**
+ * Fuente que la captura rápida de ingreso propone a quien llama: la de día esperado más cercano
+ * sin ingreso en el mes, o la última que usó, o ninguna (D-046).
+ */
+export function fetchSuggestedIncomeSource(spaceId: string): Promise<IncomeSuggestion> {
+  return request("GET", `${spacePath(spaceId)}/income-sources/suggested`);
 }
 
 /** Da de alta una fuente de ingreso. */

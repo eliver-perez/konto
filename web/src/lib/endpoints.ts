@@ -20,6 +20,9 @@ import type {
   LinkKind,
   MemberInput,
   MemberList,
+  Outbox,
+  OutboxItem,
+  OutboxStatus,
   OwnClient,
   Page,
   PeopleList,
@@ -34,9 +37,11 @@ import type {
   SpaceInput,
   SpaceMember,
   SpaceOverview,
+  SystemStatus,
   TrustedDevice,
   TwoFactorSetupData,
   UserAction,
+  UserActionResult,
   UserFilter,
 } from "./types";
 
@@ -192,8 +197,11 @@ export function listUsers(filter: UserFilter, cursor: string): Promise<Page<Admi
   return request("GET", `/admin/users${queryString({ ...filter, cursor })}`);
 }
 
-/** Ejecuta una operación del panel sobre un usuario y devuelve cómo quedó. */
-export function runUserAction(id: string, action: UserAction): Promise<AdminUser> {
+/**
+ * Ejecuta una operación del panel sobre un usuario y devuelve cómo quedó. Al reenviar una
+ * invitación sin servidor de correo trae también el enlace (D-049).
+ */
+export function runUserAction(id: string, action: UserAction): Promise<UserActionResult> {
   return request("POST", `/admin/users/${encodeURIComponent(id)}/${action}`);
 }
 
@@ -324,4 +332,19 @@ export function listSpaceAudit(
   cursor: string,
 ): Promise<Page<AuditItem>> {
   return request("GET", `/spaces/${segment(spaceId)}/audit${queryString({ ...filter, cursor })}`);
+}
+
+/** La cola de correo en un estado, con los totales y la forma de entregar el correo. */
+export function fetchOutbox(status: OutboxStatus): Promise<Outbox> {
+  return request("GET", `/admin/outbox${queryString({ status })}`);
+}
+
+/** Vuelve a poner en la cola un correo fallido que sigue vigente. */
+export function retryMail(id: string): Promise<OutboxItem> {
+  return request("POST", `/admin/outbox/${encodeURIComponent(id)}/retry`);
+}
+
+/** Estado del sistema: versión, esquema, correo, herramientas, disco y último respaldo. */
+export function fetchSystemStatus(): Promise<SystemStatus> {
+  return request("GET", "/admin/system");
 }

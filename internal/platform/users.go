@@ -488,10 +488,21 @@ func (service *Service) ResetUserTwoFactor(ctx context.Context, actor Actor, id 
 	})
 }
 
+// invitationReplaced es el motivo con el que se anulan los correos de invitación que llevaban
+// un enlace que dejó de valer.
+const invitationReplaced = "Anulado: se generó otro enlace de invitación."
+
 // ResendInvitation genera un enlace de invitación nuevo para un usuario que todavía no la
-// acepta y se lo manda por correo. El enlace anterior deja de valer.
-func (service *Service) ResendInvitation(ctx context.Context, actor Actor, id string) (User, error) {
-	return service.changeUser(ctx, id, func(tx pgx.Tx, user User, now time.Time) error {
+// acepta y se lo manda por correo. El enlace anterior deja de valer, y las invitaciones que lo
+// llevaban y seguían en la cola se anulan.
+//
+// Sin servidor de correo (WithoutMailServer) no se encola nada: devuelve el enlace nuevo para
+// que el superadministrador lo copie y se lo haga llegar. Es la única vez que se puede ver,
+// porque la base solo guarda su huella; en la bitácora queda que se mostró (D-049). Con
+// servidor de correo, el enlace devuelto va vacío.
+func (service *Service) ResendInvitation(ctx context.Context, actor Actor, id string) (User, string, error) {
+	var shown string
+	user, err := service.changeUser(ctx, id, func(tx pgx.Tx, user User, now time.Time) error {
 		switch user.Status {
 		case auth.StatusActive:
 			return &ConflictError{Message: "El usuario ya aceptó su invitación."}
@@ -502,12 +513,23 @@ func (service *Service) ResendInvitation(ctx context.Context, actor Actor, id st
 		if err != nil {
 			return err
 		}
-		err = recordUserAction(ctx, tx, actor, user, audit.ActionUserInvitationResent,
+		if _, err := notify.CancelPending(ctx, tx, user.Email, notify.KindInvitation, invitationReplaced); err != nil {
+			return err
+		}
+		action := audit.ActionUserInvitationResent
+		if service.manualInvitations {
+			action = audit.ActionUserInvitationLinkShown
+		}
+		err = recordUserAction(ctx, tx, actor, user, action,
 			nil,
 			map[string]any{"expires_at": expires},
 		)
 		if err != nil {
 			return err
+		}
+		if service.manualInvitations {
+			shown = link
+			return nil
 		}
 		target, err := recipient(ctx, tx, user)
 		if err != nil {
@@ -515,6 +537,10 @@ func (service *Service) ResendInvitation(ctx context.Context, actor Actor, id st
 		}
 		return service.mail.Enqueue(ctx, tx, notify.Invitation(target, link, auth.InvitationLifetime, user.ClientName))
 	})
+	if err != nil {
+		return User{}, "", err
+	}
+	return user, shown, nil
 }
 
 // UnlockUser quita el bloqueo por intentos fallidos de un usuario antes de que pasen los 15

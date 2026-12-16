@@ -44,14 +44,18 @@ func openOwnerDatabase(ctx context.Context, loaded *config.Config, applicationNa
 
 // newMailSender elige cómo se entrega el correo: por SMTP si hay servidor configurado y, si
 // no, en la carpeta de desarrollo (KONTO_MAIL_DIR). Devuelve también una descripción para el
-// registro de arranque.
+// registro de arranque. Sin ninguna de las dos, el Sender es nil: no hay a dónde entregar.
 func newMailSender(loaded *config.Config) (notify.Sender, string, error) {
-	if loaded.SMTP.Host != "" {
+	switch loaded.MailDelivery() {
+	case config.DeliverySMTP:
 		sender, err := notify.NewSMTPSender(loaded.SMTP)
 		if err != nil {
 			return nil, "", err
 		}
 		return sender, fmt.Sprintf("SMTP %s:%d", loaded.SMTP.Host, loaded.SMTP.Port), nil
+	case config.DeliveryFolder:
+		return notify.NewFileSender(loaded.MailDir), "carpeta " + loaded.MailDir, nil
+	default:
+		return nil, "sin servidor de correo", nil
 	}
-	return notify.NewFileSender(loaded.MailDir), "carpeta " + loaded.MailDir, nil
 }

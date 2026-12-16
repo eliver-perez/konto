@@ -91,7 +91,13 @@ func (worker *Worker) Run(ctx context.Context) error {
 // Cada correo se descifra justo antes de enviarlo y el texto en claro no se guarda en ningún
 // lado. Uno que no descifra (por ejemplo, porque el worker arrancó con otra llave maestra) se
 // trata como un envío fallido: conserva sus reintentos, para dar tiempo a corregir la llave.
+//
+// Antes de tomar el lote se vencen los correos que ya no deben salir (D-048): así, al
+// configurar el servidor de correo después de un tiempo, solo salen los que siguen vigentes.
 func (worker *Worker) ProcessDue(ctx context.Context) (sent int, failed int, err error) {
+	if err := worker.expire(ctx); err != nil {
+		return 0, 0, err
+	}
 	batch, err := worker.claim(ctx)
 	if err != nil {
 		return 0, 0, err
@@ -127,6 +133,23 @@ func (worker *Worker) ProcessDue(ctx context.Context) (sent int, failed int, err
 			"kind", item.sealed.Kind, "id", item.id, "attempt", item.attempts, "final", final, "error", sendErr)
 	}
 	return sent, failed, nil
+}
+
+// expire vence los correos que pasaron su vigencia (Expire) y lo anota en el registro.
+func (worker *Worker) expire(ctx context.Context) error {
+	var expired int64
+	err := worker.database.InPlatform(ctx, func(tx pgx.Tx) error {
+		var err error
+		expired, err = Expire(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if expired > 0 {
+		worker.logger.Warn("correos vencidos sin enviarse", "count", expired)
+	}
+	return nil
 }
 
 // release devuelve a la cola los correos apartados que ya no se van a intentar en esta
@@ -240,9 +263,9 @@ func (worker *Worker) markSent(ctx context.Context, id string) error {
 }
 
 // markFailed anota el error de un envío. Si quedan reintentos, programa el siguiente; si no,
-// deja el correo como fallido y borra su asunto y sus cuerpos, igual que al enviarlo: traen
-// enlaces de un solo uso que no deben quedarse guardados. Devuelve true cuando ya no se
-// reintentará.
+// deja el correo como fallido y ya no se reintenta solo. El fallido conserva su asunto y sus
+// cuerpos cifrados mientras está vigente, para que el panel pueda reintentarlo; al vencer los
+// borra Expire (D-048). Devuelve true cuando ya no se reintentará.
 func (worker *Worker) markFailed(ctx context.Context, item queued, sendErr error) (bool, error) {
 	message := cleanErrorText(sendErr.Error())
 	final := item.attempts > len(retryDelays)
@@ -254,10 +277,7 @@ func (worker *Worker) markFailed(ctx context.Context, item queued, sendErr error
 				UPDATE email_outbox
 				SET
 					status = 'failed',
-					error = $2,
-					subject_enc = NULL,
-					body_html_enc = NULL,
-					body_text_enc = NULL
+					error = $2
 				WHERE id = $1`
 			_, err := tx.Exec(ctx, update, item.id, message)
 			return err

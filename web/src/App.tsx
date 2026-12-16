@@ -9,6 +9,8 @@ import { AuditPage } from "./pages/admin/AuditPage";
 import { CatalogPage } from "./pages/admin/CatalogPage";
 import { ClientDetailPage } from "./pages/admin/ClientDetailPage";
 import { ClientsPage } from "./pages/admin/ClientsPage";
+import { OutboxPage } from "./pages/admin/OutboxPage";
+import { SystemPage } from "./pages/admin/SystemPage";
 import { UsersPage } from "./pages/admin/UsersPage";
 import { QuickCapturePage } from "./pages/capture/QuickCapturePage";
 import { ClientSettingsPage } from "./pages/client/ClientSettingsPage";
@@ -204,6 +206,14 @@ export function App() {
               <Route
                 path="catalogo"
                 element={<CatalogPage />}
+              />
+              <Route
+                path="correo"
+                element={<OutboxPage />}
+              />
+              <Route
+                path="sistema"
+                element={<SystemPage />}
               />
               <Route
                 path="bitacora"

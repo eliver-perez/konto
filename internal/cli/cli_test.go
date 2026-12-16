@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -396,14 +397,30 @@ func TestMaintenanceCommand(t *testing.T) {
 				(now() - interval '31 days', 'password', 'raiz@example.test', false),
 				(now(), 'password', 'raiz@example.test', true)
 		)
-		INSERT INTO email_outbox (to_email, subject_enc, body_html_enc, body_text_enc, kind, status, updated_at)
+		INSERT INTO email_outbox (to_email, subject_enc, body_html_enc, body_text_enc, kind, status, created_at, updated_at)
 		VALUES
-			('a@example.test', NULL, NULL, NULL, 'invitation', 'sent', now() - interval '31 days'),
-			('b@example.test', NULL, NULL, NULL, 'invitation', 'failed', now() - interval '31 days'),
-			('c@example.test', '\x01', '\x01', '\x01', 'invitation', 'pending', now() - interval '31 days'),
-			('d@example.test', NULL, NULL, NULL, 'invitation', 'sent', now())`
+			('a@example.test', NULL, NULL, NULL, 'invitation', 'sent', now() - interval '40 days', now() - interval '31 days'),
+			('b@example.test', NULL, NULL, NULL, 'invitation', 'failed', now() - interval '40 days', now() - interval '31 days'),
+			('c@example.test', '\x01', '\x01', '\x01', 'invitation', 'pending', now(), now() - interval '31 days'),
+			('d@example.test', NULL, NULL, NULL, 'invitation', 'sent', now(), now()),
+			('e@example.test', '\x01', '\x01', '\x01', 'invitation', 'pending', now() - interval '3 days', now() - interval '3 days')`
 	if _, err := database.Owner.Pool().Exec(ctx, seed); err != nil {
 		t.Fatalf("no se pudieron preparar los datos: %v", err)
+	}
+	// Envíos del tope diario de invitaciones (migración 0005): uno de hace 8 días, que ya no
+	// cuenta, y uno de hoy, que sí.
+	const sends = `
+		WITH client AS (
+			INSERT INTO clients (name)
+			VALUES ('Cliente del tope')
+			RETURNING id
+		)
+		INSERT INTO invitation_sends (client_id, sent_at)
+		SELECT id, now() - interval '8 days' FROM client
+		UNION ALL
+		SELECT id, now() FROM client`
+	if _, err := database.Owner.Pool().Exec(ctx, sends); err != nil {
+		t.Fatalf("no se pudieron preparar los envíos de invitación: %v", err)
 	}
 	const auditRow = `
 		INSERT INTO audit_log (action, created_at)
@@ -422,7 +439,9 @@ func TestMaintenanceCommand(t *testing.T) {
 		"dispositivos recordados vencidos:  1",
 		"navegadores sin uso:               1",
 		"intentos de acceso antiguos:       1",
+		"envíos de invitación antiguos:     1",
 		"correos ya entregados o fallidos:  2",
+		"vencieron sin enviarse (quedan como fallidos): 1",
 	} {
 		if !strings.Contains(outcome.stdout, line) {
 			t.Errorf("a la salida le falta %q:\n%s", line, outcome.stdout)
@@ -430,18 +449,35 @@ func TestMaintenanceCommand(t *testing.T) {
 	}
 
 	remaining := map[string]int{
-		"sessions":        2,
-		"auth_tokens":     1,
-		"trusted_devices": 1,
-		"known_devices":   1,
-		"login_attempts":  1,
-		"email_outbox":    2,
-		"audit_log":       1,
+		"sessions":         2,
+		"auth_tokens":      1,
+		"trusted_devices":  1,
+		"known_devices":    1,
+		"login_attempts":   1,
+		"email_outbox":     3,
+		"invitation_sends": 1,
+		"audit_log":        1,
 	}
 	for table, want := range remaining {
 		if got := count(t, database, "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()); got != want {
 			t.Errorf("en %s quedaron %d registros y debían quedar %d", table, got, want)
 		}
+	}
+
+	// La invitación pendiente de hace tres días venció (su enlace duraba 48 horas): queda como
+	// fallida y sin contenido. La de hoy sigue pendiente.
+	const expired = `
+		SELECT count(*)
+		FROM email_outbox
+		WHERE to_email = 'e@example.test'
+		  AND status = 'failed'
+		  AND error = 'Venció sin enviarse.'
+		  AND subject_enc IS NULL`
+	if count(t, database, expired) != 1 {
+		t.Error("la invitación vencida debía quedar como fallida y sin contenido")
+	}
+	if count(t, database, "SELECT count(*) FROM email_outbox WHERE to_email = 'c@example.test' AND status = 'pending'") != 1 {
+		t.Error("la invitación vigente debía seguir pendiente")
 	}
 
 	// Una segunda corrida ya no encuentra nada que borrar.
@@ -451,19 +487,16 @@ func TestMaintenanceCommand(t *testing.T) {
 	}
 }
 
-// TestWorkerCommand comprueba que «konto worker» entrega el correo pendiente en la carpeta de
-// desarrollo y termina cuando recibe la señal.
-func TestWorkerCommand(t *testing.T) {
-	t.Parallel()
-	database := testdb.New(t)
-	environment := testEnvironment(t, database)
+// enqueueInvitation deja en la cola una invitación para rosa@example.test, cifrada con la
+// misma llave maestra que recibe el worker en testEnvironment.
+func enqueueInvitation(t *testing.T, database *testdb.Database) {
+	t.Helper()
 	message := notify.Invitation(
 		notify.Recipient{Email: "rosa@example.test", Name: "Rosa"},
 		"http://localhost:8720/invitacion#token=abc",
 		48*time.Hour,
 		"Familia Robles",
 	)
-	// La cola se crea con la misma llave maestra que recibe el worker (testEnvironment).
 	queue, err := notify.NewQueue(bytes.Repeat([]byte{9}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -474,6 +507,75 @@ func TestWorkerCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestWorkerWithoutMailServerKeepsTheQueue comprueba el worker sin servidor de correo (paso 3
+// del prompt de la etapa 4, D-048): arranca, lo dice una sola vez en el registro y no toca la
+// cola, así que el correo sigue pendiente, sin intentos ni error. Al configurar a dónde
+// entregar y reiniciar el worker, el correo sale.
+func TestWorkerWithoutMailServerKeepsTheQueue(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	environment := testEnvironment(t, database)
+	mailDir := environment["KONTO_MAIL_DIR"]
+	delete(environment, "KONTO_MAIL_DIR")
+	enqueueInvitation(t, database)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan result, 1)
+	go func() { finished <- runCLI(t, ctx, environment, "worker") }()
+	// Más que el intervalo de revisión de la cola (3 segundos): un worker que entregara ya lo
+	// habría intentado.
+	time.Sleep(4 * time.Second)
+	cancel()
+	var outcome result
+	select {
+	case outcome = <-finished:
+	case <-time.After(15 * time.Second):
+		t.Fatal("el worker no terminó al recibir la señal")
+	}
+	if outcome.code != exitOK || !strings.Contains(outcome.stderr, "worker de correo iniciado") {
+		t.Fatalf("sin servidor de correo, el worker debía arrancar y terminar sin error: %+v", outcome)
+	}
+	if got := strings.Count(outcome.stderr, "no hay servidor de correo configurado"); got != 1 {
+		t.Errorf("el registro debía decir una vez que no hay servidor de correo, y lo dice %d: %s", got, outcome.stderr)
+	}
+	const untouched = `
+		SELECT count(*)
+		FROM email_outbox
+		WHERE status = 'pending'
+		  AND attempts = 0
+		  AND error = ''
+		  AND subject_enc IS NOT NULL`
+	if count(t, database, untouched) != 1 {
+		t.Fatal("sin servidor de correo, el correo debía seguir pendiente, sin intentos ni error")
+	}
+
+	// Con la carpeta de desarrollo configurada y el worker reiniciado, el correo sale.
+	environment["KONTO_MAIL_DIR"] = mailDir
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	go func() { finished <- runCLI(t, ctx, environment, "worker") }()
+	deadline := time.Now().Add(15 * time.Second)
+	for count(t, database, "SELECT count(*) FROM email_outbox WHERE status = 'sent'") != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("al configurar a dónde entregar, el correo pendiente debía salir")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if outcome := <-finished; outcome.code != exitOK || strings.Contains(outcome.stderr, "no hay servidor de correo configurado") {
+		t.Errorf("con a dónde entregar, el worker no debía avisar que falta el servidor: %+v", outcome)
+	}
+}
+
+// TestWorkerCommand comprueba que «konto worker» entrega el correo pendiente en la carpeta de
+// desarrollo y termina cuando recibe la señal.
+func TestWorkerCommand(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	environment := testEnvironment(t, database)
+	enqueueInvitation(t, database)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan result, 1)
@@ -547,13 +649,6 @@ func TestServicesRefuseTheOwnerRole(t *testing.T) {
 	}
 	if strings.Contains(outcome.stderr, database.OwnerURL) {
 		t.Error("el error no debe mostrar la cadena de conexión")
-	}
-
-	withoutMail := testEnvironment(t, database)
-	delete(withoutMail, "KONTO_MAIL_DIR")
-	outcome = runCLI(t, context.Background(), withoutMail, "worker")
-	if outcome.code != exitError || !strings.Contains(outcome.stderr, "KONTO_MAIL_DIR") {
-		t.Errorf("sin destino para el correo, el worker debía explicarlo: %+v", outcome)
 	}
 
 	// Sin la llave maestra el worker no podría descifrar la cola: no arranca.
@@ -720,5 +815,52 @@ func TestAPICommandNeedsItsConfiguration(t *testing.T) {
 		if outcome.code != exitError || !strings.Contains(outcome.stderr, name) || strings.Contains(outcome.stderr, "API iniciada") {
 			t.Errorf("sin %s la API debía explicar qué falta y no arrancar: %+v", name, outcome)
 		}
+	}
+}
+
+// TestSendTestEmail comprueba «konto admin send-test-email» (paso 5 del prompt de la etapa 4):
+// sin servidor de correo explica qué falta; con el servidor SMTP de prueba local manda el
+// correo directo, sin pasar por la cola; y si el servidor no responde, lo dice.
+func TestSendTestEmail(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	environment := testEnvironment(t, database)
+	delete(environment, "KONTO_MAIL_DIR")
+
+	outcome := runCLI(t, context.Background(), environment, "admin", "send-test-email", "--to", "ana@example.test")
+	if outcome.code != exitError || !strings.Contains(outcome.stderr, "KONTO_SMTP_HOST") || !strings.Contains(outcome.stderr, "KONTO_SMTP_FROM") {
+		t.Errorf("sin servidor de correo debía explicar qué variables faltan: %+v", outcome)
+	}
+	if outcome := runCLI(t, context.Background(), environment, "admin", "send-test-email", "--to", "no-es-correo"); outcome.code != exitUsage {
+		t.Errorf("un correo inválido es un error de uso: %+v", outcome)
+	}
+
+	server := notifytest.StartSMTP(t)
+	environment["KONTO_SMTP_HOST"] = "127.0.0.1"
+	environment["KONTO_SMTP_PORT"] = strconv.Itoa(server.Port())
+	environment["KONTO_SMTP_FROM"] = "Konto <avisos@konto.example.test>"
+	outcome = runCLI(t, context.Background(), environment, "admin", "send-test-email", "--to", "ana@example.test")
+	if outcome.code != exitOK || !strings.Contains(outcome.stdout, "Correo de prueba enviado a ana@example.test") {
+		t.Fatalf("el correo de prueba debía salir: %+v", outcome)
+	}
+	deliveries := server.WaitFor(1, 5*time.Second)
+	if len(deliveries) != 1 || deliveries[0].To[0] != "ana@example.test" || deliveries[0].From != "avisos@konto.example.test" {
+		t.Fatalf("el servidor debía recibir un correo para ana@example.test: %+v", deliveries)
+	}
+	if !strings.Contains(deliveries[0].Data, "Correo de prueba de Konto (dev)") {
+		t.Errorf("el correo recibido no es el de prueba:\n%s", deliveries[0].Data)
+	}
+	if count(t, database, "SELECT count(*) FROM email_outbox") != 0 {
+		t.Error("el correo de prueba no pasa por la cola")
+	}
+
+	// Un servidor que no responde: el error lo dice, con el servidor que se intentó.
+	closed := notifytest.StartSMTP(t)
+	port := closed.Port()
+	closed.Close()
+	environment["KONTO_SMTP_PORT"] = strconv.Itoa(port)
+	outcome = runCLI(t, context.Background(), environment, "admin", "send-test-email", "--to", "ana@example.test")
+	if outcome.code != exitError || !strings.Contains(outcome.stderr, "no se pudo enviar el correo de prueba por 127.0.0.1:"+strconv.Itoa(port)) {
+		t.Errorf("con el servidor caído debía explicar que no se pudo enviar: %+v", outcome)
 	}
 }

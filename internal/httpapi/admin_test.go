@@ -65,6 +65,9 @@ var adminRoutes = []struct {
 	{http.MethodPatch, "/api/v1/admin/catalog/banks/3f0c5e0e-0000-4000-8000-000000000001"},
 	{http.MethodPost, "/api/v1/admin/catalog/currencies"},
 	{http.MethodPatch, "/api/v1/admin/catalog/currencies/MXN"},
+	{http.MethodGet, "/api/v1/admin/outbox"},
+	{http.MethodPost, "/api/v1/admin/outbox/3f0c5e0e-0000-4000-8000-000000000001/retry"},
+	{http.MethodGet, "/api/v1/admin/system"},
 }
 
 // TestAdminRequiresSuperadminWithTwoFactor comprueba que al panel solo entra un superadministrador
@@ -513,4 +516,58 @@ func TestAdminAudit(t *testing.T) {
 	}
 	admin.get("/api/v1/admin/audit?cursor=no-es-un-cursor").expectError(http.StatusBadRequest, "invalid_cursor")
 	admin.get("/api/v1/admin/audit?limit=0").expectError(http.StatusBadRequest, "validation_failed")
+}
+
+// TestResendInvitationShowsLinkWithoutMailServer comprueba el alta de un cliente sin servidor
+// de correo (paso 4 del prompt de la etapa 4, D-049): el superadministrador reenvía la
+// invitación del titular y recibe el enlace una sola vez, sin caché y sin que quede en el
+// registro; con ese enlace el titular entra. El titular, en cambio, no recibe enlaces: sus
+// invitaciones esperan en la cola.
+func TestResendInvitationShowsLinkWithoutMailServer(t *testing.T) {
+	t.Parallel()
+	f := newFixtureWith(t, settings{noMailServer: true})
+	admin, _ := f.adminBrowser()
+	client := f.createClient(admin, "Familia Robles", "rosa@example.test")
+
+	answer := admin.post("/api/v1/admin/users/"+client.OwnerID+"/resend-invitation", nil).expect(http.StatusOK)
+	var resent struct {
+		Status         string `json:"status"`
+		Email          string `json:"email"`
+		InvitationLink string `json:"invitation_link"`
+	}
+	answer.decode(&resent)
+	if resent.Status != "invited" || resent.Email != "rosa@example.test" || !strings.HasPrefix(resent.InvitationLink, f.publicURL+"/invitacion#token=") {
+		t.Fatalf("la respuesta debía traer al usuario y el enlace nuevo: %+v", resent)
+	}
+	if got := answer.header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("la respuesta con el enlace no debía guardarse en caché: %q", got)
+	}
+	token := tokenOf(t, resent.InvitationLink)
+	if strings.Contains(f.logs.String(), token) {
+		t.Error("el enlace no debía quedar en el registro del servidor")
+	}
+	if f.mailCount("invitation", "rosa@example.test") != 1 {
+		t.Error("sin servidor de correo no debía encolarse otra invitación")
+	}
+
+	// Con el enlace copiado, el titular entra; sus propias invitaciones van a la cola.
+	rosa := f.newBrowser()
+	rosa.remote = "198.51.100.20:40000"
+	rosa.accept(token)
+	var luis userView
+	rosa.post("/api/v1/client/users", map[string]string{"name": "Luis Robles", "email": "luis@example.test"}).
+		expect(http.StatusCreated).decode(&luis)
+	reply := rosa.post("/api/v1/client/users/"+luis.ID+"/resend-invitation", nil).expect(http.StatusOK)
+	if strings.Contains(string(reply.body), "invitation_link") || strings.Contains(string(reply.body), "token") {
+		t.Errorf("el titular no debía recibir el enlace: %s", reply.body)
+	}
+	const pending = `
+		SELECT count(*)
+		FROM email_outbox
+		WHERE kind = 'invitation'
+		  AND to_email = 'luis@example.test'
+		  AND status = 'pending'`
+	if f.count(pending) != 2 {
+		t.Error("las invitaciones del titular debían quedar pendientes en la cola")
+	}
 }

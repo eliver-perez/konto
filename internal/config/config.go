@@ -43,6 +43,10 @@ type SMTP struct {
 	Password string
 	// From es la dirección del remitente, por ejemplo «Konto <avisos@sicrat.com>».
 	From string
+	// LocalPlaintext permite hablarle sin cifrar a un servidor que no ofrece STARTTLS. Solo
+	// se activa en desarrollo y con un servidor de la propia máquina (localhost, 127.0.0.1 o
+	// ::1), para probar con un servidor SMTP local (D-050). En test y prod siempre es false.
+	LocalPlaintext bool
 }
 
 // Config es la configuración completa del programa.
@@ -138,6 +142,7 @@ func Load(getenv func(string) string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	smtp.LocalPlaintext = config.Env == EnvDev && isLoopbackHost(smtp.Host)
 	config.SMTP = smtp
 
 	if config.MailDir != "" {
@@ -163,6 +168,22 @@ func (config *Config) IsDev() bool {
 	return config.Env == EnvDev
 }
 
+// ProxyWithoutTrust dice si la configuración parece estar detrás de un proxy que no se
+// declaró: fuera de desarrollo, la API escucha en una dirección local (el tráfico de internet
+// le llega por Nginx) y KONTO_TRUSTED_PROXIES está vacío. Así todos los usuarios se verían con
+// la dirección del proxy y compartirían el límite de intentos por IP: un solo atacante podría
+// bloquear el acceso de todos. La API lo avisa al arrancar (D-056).
+func (config *Config) ProxyWithoutTrust() bool {
+	if config.IsDev() || len(config.TrustedProxies) > 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(config.Listen)
+	if err != nil {
+		return false
+	}
+	return isLoopbackHost(host)
+}
+
 // SecureCookies dice si las cookies llevan el atributo Secure. Fuera de desarrollo siempre:
 // en test y prod todo el tráfico llega por HTTPS.
 func (config *Config) SecureCookies() bool {
@@ -180,22 +201,37 @@ func (config *Config) RequireAPI() error {
 	})
 }
 
-// RequireWorker comprueba lo que necesita «konto worker»: la conexión de la aplicación, la
-// llave maestra (con ella descifra los correos de la cola, D-030) y a dónde entregar el correo.
+// RequireWorker comprueba lo que necesita «konto worker»: la conexión de la aplicación y la
+// llave maestra (con ella descifra los correos de la cola, D-030). No exige el servidor de
+// correo: sin él, el worker arranca y deja los correos pendientes (D-048).
 func (config *Config) RequireWorker() error {
-	if err := config.require(map[string]bool{
+	return config.require(map[string]bool{
 		"KONTO_DATABASE_URL": config.DatabaseURL != "",
 		"KONTO_DATA_KEY":     len(config.DataKey) == DataKeySize,
-	}); err != nil {
-		return err
+	})
+}
+
+// Formas de entregar el correo (MailDelivery).
+const (
+	// DeliverySMTP: por el servidor SMTP de KONTO_SMTP_*.
+	DeliverySMTP = "smtp"
+	// DeliveryFolder: en la carpeta de desarrollo, KONTO_MAIL_DIR (solo en dev).
+	DeliveryFolder = "folder"
+	// DeliveryNone: no hay a dónde entregarlo; los correos esperan en la cola (D-048).
+	DeliveryNone = "none"
+)
+
+// MailDelivery dice cómo se entrega el correo con esta configuración: por SMTP si hay
+// servidor; si no, en la carpeta de desarrollo si está definida; si no, de ninguna forma.
+func (config *Config) MailDelivery() string {
+	switch {
+	case config.SMTP.Host != "":
+		return DeliverySMTP
+	case config.MailDir != "":
+		return DeliveryFolder
+	default:
+		return DeliveryNone
 	}
-	if config.SMTP.Host == "" && config.MailDir == "" {
-		if config.IsDev() {
-			return errors.New("falta a dónde entregar el correo: define KONTO_MAIL_DIR (los correos se escriben en esa carpeta) o KONTO_SMTP_HOST")
-		}
-		return errors.New("falta KONTO_SMTP_HOST (el servidor de correo saliente)")
-	}
-	return nil
 }
 
 // RequireOwner comprueba lo que necesitan «konto admin» y «konto maintenance»: la conexión
@@ -325,6 +361,16 @@ func parseDataKey(value string) ([]byte, error) {
 		return nil, fmt.Errorf("KONTO_DATA_KEY debe tener %d bytes y tiene %d (se genera con: openssl rand -base64 32)", DataKeySize, len(key))
 	}
 	return key, nil
+}
+
+// isLoopbackHost dice si un servidor es la propia máquina: localhost o una dirección de
+// loopback. No consulta el DNS.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	address, err := netip.ParseAddr(host)
+	return err == nil && address.IsLoopback()
 }
 
 // parseSMTP lee las variables KONTO_SMTP_*. Si no hay servidor, las demás se ignoran.

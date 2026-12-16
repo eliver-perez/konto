@@ -1,0 +1,17 @@
+# Konto, entorno de pruebas: arranca konto-test-maintenance.service cada día de madrugada
+# (hora de Monterrey). Si el VPS estaba apagado a esa hora, corre al encender (Persistent).
+#
+# Se activa con: sudo systemctl enable --now konto-test-maintenance.timer
+# Próxima corrida: systemctl list-timers 'konto-test-*'
+
+[Unit]
+Description=Konto (pruebas): mantenimiento diario
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 America/Monterrey
+RandomizedDelaySec=10min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -12,6 +12,11 @@ import (
 // commandWorker implementa «konto worker»: entrega los correos de la cola hasta que recibe
 // SIGINT o SIGTERM. Usa la conexión del rol de la aplicación y la llave maestra, con la que
 // descifra cada correo en el momento de enviarlo.
+//
+// Sin servidor de correo (KONTO_SMTP_HOST vacío, y fuera de desarrollo sin KONTO_MAIL_DIR) el
+// worker arranca igual, comprueba la base, lo dice una vez en el registro y espera la señal sin
+// tocar la cola: los correos quedan pendientes, sin gastar reintentos, hasta que se configure el
+// servidor y se reinicie el worker (D-048).
 func (run *runner) commandWorker(ctx context.Context, arguments []string) error {
 	flags := flag.NewFlagSet("worker", flag.ContinueOnError)
 	flags.SetOutput(run.env.Stderr)
@@ -48,6 +53,13 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 
 	logger := run.newLogger(loaded)
 	logger.Info("worker de correo iniciado", "version", version.String(), "entorno", loaded.Env, "entrega", delivery)
+	if sender == nil {
+		logger.Warn("no hay servidor de correo configurado: los correos quedan pendientes en la cola " +
+			"hasta que se definan las variables KONTO_SMTP_* y se reinicie el worker")
+		<-ctx.Done()
+		logger.Info("worker de correo detenido")
+		return nil
+	}
 	err = notify.NewWorker(database, queue, sender, logger).Run(ctx)
 	logger.Info("worker de correo detenido")
 	return err

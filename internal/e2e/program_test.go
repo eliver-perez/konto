@@ -45,9 +45,11 @@ func (p program) run(t *testing.T, arguments ...string) string {
 	return stdout.String()
 }
 
-// start arranca un servicio del binario (api o worker) y lo deja corriendo. Al terminar la
-// prueba lo detiene con SIGINT, como haría systemd, y comprueba que salga sin error.
-func (p program) start(t *testing.T, service string) {
+// start arranca un servicio del binario (api o worker) y lo deja corriendo. Devuelve la
+// función que lo detiene con SIGINT, como haría systemd, y comprueba que salga sin error; la
+// prueba puede llamarla para reiniciar el servicio con otra configuración y, si no lo hace, se
+// llama sola al terminar.
+func (p program) start(t *testing.T, service string) (stop func()) {
 	t.Helper()
 
 	command := exec.Command(p.binary, service)
@@ -62,22 +64,51 @@ func (p program) start(t *testing.T, service string) {
 	finished := make(chan error, 1)
 	go func() { finished <- command.Wait() }()
 
-	t.Cleanup(func() {
-		_ = command.Process.Signal(os.Interrupt)
-		select {
-		case err := <-finished:
-			if err != nil {
-				t.Errorf("konto %s no terminó limpio al detenerlo: %v", service, err)
+	var once sync.Once
+	stop = func() {
+		once.Do(func() {
+			_ = command.Process.Signal(os.Interrupt)
+			select {
+			case err := <-finished:
+				if err != nil {
+					t.Errorf("konto %s no terminó limpio al detenerlo: %v", service, err)
+				}
+			case <-time.After(30 * time.Second):
+				_ = command.Process.Kill()
+				<-finished
+				t.Errorf("konto %s no se detuvo con SIGINT en 30 segundos", service)
 			}
-		case <-time.After(30 * time.Second):
-			_ = command.Process.Kill()
-			<-finished
-			t.Errorf("konto %s no se detuvo con SIGINT en 30 segundos", service)
+			if t.Failed() {
+				t.Logf("salida de konto %s:\n%s", service, output.String())
+			}
+		})
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+// with devuelve una copia del programa con las variables de entorno indicadas cambiadas
+// («NOMBRE=valor») o quitadas («NOMBRE=» sin valor), para correrlo con otra configuración.
+func (p program) with(changes ...string) program {
+	names := make(map[string]bool, len(changes))
+	for _, change := range changes {
+		name, _, _ := strings.Cut(change, "=")
+		names[name] = true
+	}
+	environment := make([]string, 0, len(p.environment)+len(changes))
+	for _, variable := range p.environment {
+		name, _, _ := strings.Cut(variable, "=")
+		if !names[name] {
+			environment = append(environment, variable)
 		}
-		if t.Failed() {
-			t.Logf("salida de konto %s:\n%s", service, output.String())
+	}
+	for _, change := range changes {
+		if name, value, _ := strings.Cut(change, "="); value != "" {
+			environment = append(environment, name+"="+value)
 		}
-	})
+	}
+	p.environment = environment
+	return p
 }
 
 // lockedBuffer es un búfer que se puede escribir desde el proceso y leer desde la prueba al

@@ -726,9 +726,9 @@ func TestResendInvitation(t *testing.T) {
 		t.Fatalf("una invitación vencida no debía mostrarse como vigente: %+v (error: %v)", expired.Users, err)
 	}
 
-	user, err := f.platform.ResendInvitation(f.ctx, f.admin, client.OwnerID)
-	if err != nil || user.InvitationExpiresAt == nil {
-		t.Fatalf("no se pudo reenviar la invitación: %+v (error: %v)", user, err)
+	user, shown, err := f.platform.ResendInvitation(f.ctx, f.admin, client.OwnerID)
+	if err != nil || user.InvitationExpiresAt == nil || shown != "" {
+		t.Fatalf("no se pudo reenviar la invitación, o se mostró el enlace con servidor de correo: %+v %q (error: %v)", user, shown, err)
 	}
 	if f.mailCount("invitation", "rosa@example.test") != 2 || f.auditCount("user.invitation_resent", client.OwnerID) != 1 {
 		t.Error("el reenvío debía encolar otro correo y quedar en la bitácora")
@@ -742,13 +742,48 @@ func TestResendInvitation(t *testing.T) {
 	}
 	f.acceptInvitation(second)
 
-	_, err = f.platform.ResendInvitation(f.ctx, f.admin, client.OwnerID)
+	_, _, err = f.platform.ResendInvitation(f.ctx, f.admin, client.OwnerID)
 	expectConflict(t, err, "invitación ya aceptada")
 	if _, err := f.platform.DisableUser(f.ctx, f.admin, client.OwnerID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.platform.ResendInvitation(f.ctx, f.admin, client.OwnerID)
+	_, _, err = f.platform.ResendInvitation(f.ctx, f.admin, client.OwnerID)
 	expectConflict(t, err, "usuario desactivado")
+}
+
+// TestResendInvitationWithoutMailServer comprueba el reenvío sin servidor de correo (paso 4 del
+// prompt de la etapa 4, D-049): el enlace nuevo se devuelve para copiarlo y no se encola nada;
+// la invitación de la alta, que llevaba el enlace anterior, se anula en la cola; y en la
+// bitácora queda que el enlace se mostró.
+func TestResendInvitationWithoutMailServer(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.platform.WithoutMailServer()
+	client := f.createClient("Familia Robles", "rosa@example.test")
+	first := f.mailToken("invitation", "rosa@example.test")
+
+	_, shown, err := f.platform.ResendInvitation(f.ctx, f.admin, client.OwnerID)
+	if err != nil || shown == "" {
+		t.Fatalf("sin servidor de correo debía devolverse el enlace: %q (error: %v)", shown, err)
+	}
+	const cancelled = `
+		SELECT count(*)
+		FROM email_outbox
+		WHERE kind = 'invitation'
+		  AND to_email = 'rosa@example.test'
+		  AND status = 'failed'
+		  AND error = 'Anulado: se generó otro enlace de invitación.'
+		  AND subject_enc IS NULL`
+	if f.mailCount("invitation", "rosa@example.test") != 1 || f.count(cancelled) != 1 {
+		t.Error("no debía encolarse otra invitación, y la de la alta debía quedar anulada")
+	}
+	if f.auditCount("user.invitation_link_shown", client.OwnerID) != 1 || f.auditCount("user.invitation_resent", client.OwnerID) != 0 {
+		t.Error("en la bitácora debía quedar que se mostró el enlace")
+	}
+	if _, err := f.access.CheckLink(f.ctx, first, auth.TokenInvitation); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Errorf("el enlace anterior debía dejar de valer: %v", err)
+	}
+	f.acceptInvitation(tokenOf(t, shown))
 }
 
 // TestUnlockUser comprueba que el superadministrador puede quitar un bloqueo por intentos

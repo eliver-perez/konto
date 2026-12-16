@@ -2,7 +2,7 @@
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { formatInstantDay, startOfLocalDay } from "../../lib/dates";
 import { apiError, fakeApi } from "../../test/fakeApi";
@@ -352,6 +352,43 @@ describe("usuarios", () => {
     // La fila de la tabla ya no muestra el bloqueo, sin volver a pedir la lista.
     expect(table.queryByText("Bloqueado")).toBeNull();
     expect(api.callsTo("GET /admin/users")).toHaveLength(1);
+  });
+
+  it("sin servidor de correo, al reenviar la invitación muestra el enlace para copiarlo", async () => {
+    const invited = adminUserOf({
+      id: "u-ines",
+      name: "Inés Invitada",
+      status: "invited",
+      active_sessions: 0,
+      last_login_at: null,
+      invitation_expires_at: "2026-12-16T18:00:00Z",
+    });
+    const link = "https://konto-test.example.test/invitacion#token=AbC_123";
+    fakeApi({
+      "GET /admin/users": { body: { items: [invited], next_cursor: "" } },
+      "POST /admin/users/u-ines/resend-invitation": {
+        body: { ...invited, invitation_link: link },
+      },
+    });
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderAdmin(<UsersPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Administrar" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Reenviar invitación" }),
+    );
+    const confirm = within(screen.getByRole("dialog"));
+    expect(confirm.getByText(/se mostrará aquí una sola vez/)).toBeTruthy();
+    fireEvent.click(confirm.getByRole("button", { name: "Reenviar invitación" }));
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Inés Invitada" }));
+    expect(await dialog.findByText("No hay servidor de correo: copia el enlace")).toBeTruthy();
+    expect(dialog.getByLabelText("Enlace de invitación").textContent).toBe(link);
+    expect(dialog.queryByText("Se envió una invitación nueva.")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Copiar enlace" }));
+    expect(await dialog.findByText("Enlace copiado.")).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(link);
   });
 
   it("muestra el motivo cuando el servidor rechaza la operación", async () => {

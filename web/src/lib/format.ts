@@ -73,6 +73,21 @@ export function formatCount(value: number): string {
   return `${whole < 0 ? "-" : ""}${groupThousands(String(Math.abs(whole)))}`;
 }
 
+/** Formatea un tamaño en bytes con la unidad que le queda: «512 B», «3.4 MB», «18.2 GB». */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return NO_VALUE;
+  }
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
+
 /** Importe con comas de miles bien puestas, como «12,345.50». */
 const THOUSANDS_PATTERN = /^-?\d{1,3}(,\d{3})+(\.\d{0,2})?$/;
 

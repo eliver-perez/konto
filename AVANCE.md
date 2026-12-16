@@ -836,3 +836,275 @@ Pendientes:
   - Siguen abiertos Nginx con `X-Forwarded-For`, el correo con el proveedor real y TypeScript 7.
 
 Siguiente etapa: `docs/etapas/ETAPA_04_despliegue_pruebas.md` (despliegue de pruebas en el VPS, respaldos y PWA).
+
+---
+
+## Etapa 4 — Despliegue de pruebas, respaldos, PWA y estado del sistema
+
+- Estado: terminada el 15 de diciembre de 2026 en lo que toca al código y la guía. La instalación en el VPS la
+  hace el propietario (sección 4).
+- Inicio: 15 de diciembre de 2026.
+- Versión: 0.4.0.
+- Prompt: `docs/etapas/ETAPA_04_despliegue_pruebas_v2.md`. Decisiones de la etapa: D-046 a D-057 en
+  `docs/DECISIONS.md`.
+
+### 1. Resumen
+
+Lo construido:
+
+- **Ajustes de la etapa 3:**
+  - La captura rápida de ingreso propone la fuente que toca: la de fecha esperada más cercana a hoy sin ingreso
+    en el mes; si no hay, la última que usó la persona; si no, ninguna (D-046).
+  - Una prueba reproduce la carrera de la doble verificación de saldo: falló 3 de 3 veces sin el candado y pasa
+    con él (D-047).
+- **Correo sin servidor SMTP** (D-048 a D-050):
+  - Sin `KONTO_SMTP_*`, la API y el worker arrancan. Los correos esperan en la cola sin gastar reintentos y el
+    worker lo avisa una vez.
+  - Cada correo tiene vigencia: invitación 48 horas, restablecimiento 30 minutos y avisos 7 días. Al vencer
+    quedan como fallidos con «Venció sin enviarse».
+  - Sin SMTP, «Reenviar invitación» del panel muestra el enlace una sola vez, anula el anterior y queda en la
+    bitácora. El titular no tiene esta opción.
+  - `konto admin send-test-email --to CORREO` prueba el SMTP directo, sin la cola.
+- **Panel** (D-051):
+  - Pestaña «Correo»: pendientes, enviados y fallidos, sin descifrar asunto ni cuerpo, y «Reintentar» para un
+    fallido vigente.
+  - Pestaña «Sistema»: versión, entorno, migración aplicada y esperada, correo, `pdftotext`, `pdftoppm` y
+    `tesseract` con su versión, espacio libre y último respaldo correcto.
+- **Respaldo** (D-052): `deploy/konto-backup.sh` hace el respaldo diario (`pg_dump` custom y archivos subidos,
+  14 días, un fallo no borra nada) y la prueba de restauración en una base temporal. Es el mismo script en la
+  Mac y en el VPS.
+- **Mantenimiento:** ahora también borra los envíos del tope diario de invitaciones (etapa 2) de más de 7 días.
+  Lo demás de las etapas 2 y 3 no vence.
+- **Despliegue** (D-053, D-055):
+  - `deploy/systemd/`: API, worker, y mantenimiento y respaldo con sus temporizadores, todos endurecidos.
+  - `deploy/nginx/`: el sitio de `konto-test.sicrat.com` con `X-Forwarded-For` propio, 20 MB y límite en las
+    rutas de acceso.
+  - La envoltura `deploy/konto-test` y los ejemplos con SMTP vacío.
+  - `scripts/build.sh --vps amd64|arm64` arma el paquete para el VPS con su SHA-256.
+  - `docs/DEPLOY_TEST_UBUNTU_24_04.md`: la guía paso a paso, con «Configurar el correo después», «Actualizar a
+    una versión nueva», respaldos, restauración e instalación de la PWA.
+- **PWA** (D-054): manifiesto, íconos de `docs/marca/` (incluidos el de iOS y los «maskable» de Android) y un
+  service worker sin dependencias que guarda solo la estructura de la app. Nunca toca `/api/`.
+- **Revisión para internet** (D-056): encabezados, cookies, IP real, límites y errores confirmados. Aviso
+  nuevo al arrancar si falta `KONTO_TRUSTED_PROXIES` detrás de un proxy.
+- **Pruebas:**
+  - 324 funciones de prueba en Go y 324 pruebas de Vitest (25 archivos).
+  - Dos pruebas de punta a punta nuevas: `TestMailWithoutServerAcceptance` y `TestBackupAndRestore`.
+
+Lo que quedó fuera y por qué:
+
+- **La instalación en el VPS:** la hace el propietario con la guía (CLAUDE.md). Por eso las unidades de systemd
+  no se verificaron con `systemd-analyze` (no hay Linux en la Mac): la guía lo pide en el VPS. El sitio de Nginx
+  sí se probó en la Mac.
+- **La copia de los respaldos fuera del VPS:** decisión pendiente del propietario (sección 17.3). La guía da
+  una forma manual mientras tanto.
+- **La cola de importaciones** de la sección 16: llega con la importación (etapa 6).
+- **Revisión visual en el navegador** de «Correo» y «Sistema»: no se hizo. Usan los componentes de las
+  etapas anteriores y las cubren las pruebas de Vitest; la guía las revisa en su paso 12.
+
+### 2. Cómo probarlo a mano
+
+En la Mac, con la base local:
+
+```
+scripts/dev-db.sh start
+scripts/build.sh
+bin/konto migrate
+```
+
+1. **Correo sin servidor.** Arranca sin la carpeta de correos de desarrollo (la variable vacía gana a
+   `.local/config.env`):
+
+   ```
+   KONTO_MAIL_DIR= bin/konto api       # terminal 1
+   KONTO_MAIL_DIR= bin/konto worker    # terminal 2: avisa que no hay servidor de correo
+   ```
+
+   - En el panel, da de alta un cliente: la invitación del titular queda en «Correo → Pendientes», con 0
+     intentos, y el aviso explica que no hay servidor.
+   - En «Usuarios», abre al titular y usa «Reenviar invitación»: aparece el enlace para copiar, una sola vez. En
+     «Correo → Fallidos», la invitación anterior dice «Anulado: se generó otro enlace de invitación».
+   - «Sistema» dice que no hay servidor de correo, cuántos esperan, la migración, las herramientas y el disco.
+2. **Correo con servidor.** Detén las dos terminales y arráncalas sin `KONTO_MAIL_DIR=`: los pendientes
+   vigentes se escriben en `.local/mail/`. Para probar SMTP de verdad necesitas un servidor local, por ejemplo
+   Mailpit (no viene con el proyecto).
+3. **Respaldo.**
+
+   ```
+   deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env backup
+   deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env restore-test
+   ```
+
+   El primero deja la carpeta en `.local/backups/` y «Sistema» muestra la fecha y el tamaño. El segundo
+   restaura en `konto_dev_restore_test`, lista las filas por tabla y la borra.
+4. **PWA.** Con `bin/konto api` corriendo, abre `http://localhost:8720` en Chrome. En las herramientas de
+   desarrollo, «Application» muestra el manifiesto con sus íconos y el service worker activo. Marca «Offline» y
+   recarga: abre la pantalla que dice que no se puede conectar, sin datos.
+5. **Captura rápida de ingreso.** Con dos fuentes de ingreso, una con día esperado cercano a hoy y sin ingreso
+   este mes, «Capturar → Ingreso» la propone. Al guardar un ingreso con ella, propone la siguiente.
+6. **Paquete para el VPS.** `scripts/build.sh --vps amd64` deja `bin/konto-0.4.0-linux-amd64.tar.gz` y su
+   `.sha256`.
+
+### 3. Resultado de las comprobaciones
+
+Todas se corrieron sobre el estado final del código el 15 de diciembre de 2026, después de incorporar la
+revisión independiente.
+
+| Comprobación | Resultado |
+| --- | --- |
+| `gofmt -l .` | Sin archivos por formatear. |
+| `go build ./...` | Correcto. |
+| `go vet ./...` | Sin avisos. |
+| `KONTO_REQUIRE_DB=1 go test -count=1 ./...` | Los 15 paquetes con pruebas pasan, incluidas las de integración. |
+| `npm run lint` | ESLint y Prettier sin avisos. |
+| `npm run typecheck` | Correcto, también el complemento del service worker (`tsconfig.node.json`). |
+| `npm test` | 25 archivos, 324 pruebas, todas pasan. |
+| `npm run build` | Correcto y sin avisos: JavaScript de 469 kB (135 kB comprimido), CSS de 27 kB, `sw.js` y el manifiesto. |
+| `scripts/e2e.sh` | Pasan las cinco pruebas con el binario 0.4.0: las de las etapas 1 a 3, `TestMailWithoutServerAcceptance` y `TestBackupAndRestore`. |
+| `scripts/build.sh --vps amd64` | Paquete `konto-0.4.0-linux-amd64.tar.gz` con sus sumas correctas y el binario estático para Linux x86-64. |
+
+Probado a mano en la Mac:
+
+- **Script de respaldo** contra `konto_dev`: respaldo, prueba de restauración, rechazo de destinos que no debe
+  tocar, un fallo que conserva los respaldos anteriores, candado viejo y retención.
+- **Sitio de Nginx** con `nginx -t` y en marcha contra un servidor de eco:
+  - redirección a HTTPS y `X-Forwarded-For` agregado por Nginx;
+  - 413 y 429 con el formato de error de Konto, y el límite solo en las rutas de acceso;
+  - la API sin comprimir aun con `gzip` global que incluya JSON, y el JavaScript de `/assets/` comprimido.
+- **La API en modo `test` detrás de Nginx:** aviso si falta `KONTO_TRUSTED_PROXIES`, encabezados de seguridad y
+  errores en JSON.
+- **El binario sirve** `sw.js` y el manifiesto con sus tipos y sin caché.
+
+Criterios de aceptación del prompt y dónde se comprueba cada uno:
+
+| Criterio | Dónde se comprueba |
+| --- | --- |
+| Sin SMTP, Konto arranca, el superadministrador da de alta un cliente copiando el enlace desde el panel y los correos quedan pendientes sin fallar; al configurar el SMTP de prueba y reiniciar el worker, salen. | `TestMailWithoutServerAcceptance`; `internal/notify/worker_test.go`; `admin.test.tsx`. |
+| La cola y el estado del sistema se ven en el panel sin mostrar el contenido de ningún correo. | `TestMailWithoutServerAcceptance` (la respuesta no trae asunto ni cuerpo); `internal/httpapi/admin_test.go`; `admin.test.tsx`. |
+| La doble verificación de saldo tiene una prueba que falla sin la corrección. | `TestConcurrentBalanceChecksAdjustOnce`: falló 3 de 3 veces sin el candado (D-047). |
+| La guía se puede seguir sin conocer el proyecto y termina con Konto funcionando por HTTPS. | Revisión independiente de la guía (abajo) y Nginx probado en la Mac. La prueba final es tu instalación. |
+| El respaldo y la restauración están probados en la Mac con el mismo script que usará el VPS. | `TestBackupAndRestore` y las corridas a mano de arriba. |
+| La app se instala desde Safari en iPhone y desde Chrome en Android con el ícono de Konto. | Manifiesto, íconos y service worker (`web/build/serviceWorker.test.ts`). La instalación en los teléfonos necesita HTTPS: queda para el paso 14 de la guía. |
+
+**Revisión independiente** (paso 16 del prompt; detalle en D-057). Un agente revisó `deploy/`,
+`scripts/build.sh` y la guía sin ver mis conclusiones. Cada hallazgo se comprobó aquí, contra el código:
+
+| Hallazgo | Gravedad | Qué se hizo |
+| --- | --- | --- |
+| El respaldo, como root, escribía la marca por un temporal de nombre fijo en la carpeta de `konto-test`: un enlace simbólico ahí le haría escribir o cambiar permisos de cualquier archivo. | Alta. | Corregido: nombre al azar, sin pisar nada y sin seguir enlaces. La prueba de aceptación prepara los enlaces. |
+| La restauración de emergencia fallaba si `konto_test` ya no existía. | Alta. | Corregido: el catálogo se consulta en `postgres`; la guía usa `dropdb --if-exists`. Cubierto por la prueba. |
+| `http2` en `listen` cambiaría también los sitios de ADEL POS Cloud. | Media. | Quitado. |
+| Si el `nginx.conf` global comprimiera JSON, se comprimiría la API. | Baja. | `gzip off` en el sitio; `text/javascript` en los recursos. |
+| Candado de carpeta con una carrera posible; variables de limpieza sin iniciar; `%XX` dependiente de la versión de bash. | Baja. | `flock` en Linux, variables al inicio y decodificación con `sed`. |
+| `certbot plugins` y `journalctl` sin `sudo`; `createdb` sin `template0`; escala de `systemd-analyze`; texto del registro del respaldo. | Baja. | Corregidos en la guía. |
+
+El revisor dio por correctos las directivas de systemd, las ubicaciones de Nginx, la retención, que la
+restauración nunca toca la base real y que las salidas que cita la guía coinciden con el código.
+
+### 4. Pasos para el propietario
+
+```
+git status
+git add --dry-run -A .  # lista lo que entraría; no debe aparecer nada de .local/, bin/, web/dist/ ni web/node_modules/
+git add -A .
+git commit              # con el mensaje de abajo
+git tag -a v0.4.0 -m "Konto 0.4.0: despliegue de pruebas, respaldos, PWA y estado del sistema"
+git push origin main
+git push origin v0.4.0
+```
+
+`git add -A .` registra también un archivo borrado: `docs/etapas/ETAPA_04_despliegue_pruebas.md`, que
+sustituiste por la versión 2 del prompt. Esta etapa no agrega migraciones: el VPS empieza con la 0001 a la 0006.
+
+El repositorio es público. Se comprobó:
+
+- Con `git add --dry-run -A .` (101 entradas), que no entra nada de `.local/`, `bin/`, `web/dist/` ni
+  `web/node_modules/`.
+- En los 96 archivos de texto que entran, que no hay correos reales, llaves, contraseñas ni números de tarjeta.
+  Los ejemplos de `deploy/` solo traen `CAMBIAR` y el SMTP vacío; ningún archivo de `deploy/` trae contraseñas
+  o llaves: la guía las genera en el VPS. Las imágenes nuevas son los íconos de `docs/marca/`.
+- No hay estados de cuenta, CFDI ni datos financieros reales.
+
+Archivos que conviene revisar antes del commit:
+
+- `deploy/` completo, porque se instala con root en el VPS que comparten ADEL POS Cloud y los demás proyectos:
+  las unidades de `systemd/`, el sitio de `nginx/`, `konto-backup.sh` y `konto-test`.
+- `docs/DEPLOY_TEST_UBUNTU_24_04.md`, completo, antes de seguirlo.
+- `docs/DECISIONS.md`, de D-046 a D-057. En especial:
+  - D-048: vigencia de cada correo.
+  - D-049: el enlace de invitación en el panel.
+  - D-053: el mantenimiento y el respaldo corren como root endurecido, y la configuración es `root:root 0600`.
+  - D-057: lo que corrigió la revisión.
+- `internal/notify/worker.go` (sin SMTP) e `internal/system/` (estado del sistema).
+
+Mensaje de commit sugerido:
+
+```
+Etapa 4: despliegue de pruebas, respaldos, PWA y estado del sistema
+
+- Captura rápida de ingreso: propone la fuente que toca por fecha.
+- Prueba que reproduce la carrera de la doble verificación de saldo.
+- Correo sin SMTP: la cola espera sin gastar reintentos, vigencia
+  por tipo, enlace de invitación en el panel y send-test-email.
+- Panel: pestañas Correo (cola sin contenido) y Sistema (versión,
+  migración, correo, herramientas, disco y último respaldo).
+- deploy/: unidades de systemd endurecidas, temporizadores de
+  mantenimiento y respaldo, sitio de Nginx, envoltura konto-test y
+  ejemplos de configuración.
+- Respaldo diario y prueba de restauración con konto-backup.sh.
+- PWA: manifiesto, íconos y service worker solo con la estructura.
+- Guía de instalación en Ubuntu 24.04 y paquete para el VPS.
+- Pruebas de punta a punta de la etapa y versión 0.4.0.
+```
+
+Etiqueta sugerida: `v0.4.0`.
+
+Lo que haces en el VPS, en orden. Los números son las secciones de `docs/DEPLOY_TEST_UBUNTU_24_04.md`, que
+trae los comandos y la comprobación de cada paso:
+
+1. Haz el commit y la etiqueta de arriba: el paquete toma la versión del código.
+2. Crea el registro DNS de `konto-test.sicrat.com` hacia el VPS (2).
+3. Instala `poppler-utils`, `tesseract-ocr` y `tesseract-ocr-spa`, y revisa PostgreSQL 18, Nginx y Certbot (3).
+4. Crea el usuario `konto-test` y las carpetas de `/srv/konto/test` (4).
+5. En la Mac, arma el paquete con `scripts/build.sh --vps amd64` (o `arm64`, según `uname -m` en el VPS),
+   cópialo y compara la suma (5).
+6. Instala el binario, el script de respaldo, la envoltura, las unidades y el sitio (6).
+7. Genera los secretos, guarda `KONTO_DATA_KEY` en tu gestor de contraseñas, escribe `config.env` y
+   `owner.env`, y crea los roles y la base `konto_test` (7).
+8. Migra la base (8).
+9. Activa la API, el worker y los dos temporizadores (9).
+10. Saca el certificado, activa el sitio y comprueba que los sitios de ADEL POS Cloud siguen igual (10).
+11. Crea el superadministrador y activa los dos pasos (11).
+12. Haz la verificación final, incluido `systemd-analyze security` (12).
+13. Corre el primer respaldo y la prueba de restauración (13.1 y 13.2).
+14. Baja una copia del respaldo a la Mac mientras decides dónde guardarla fuera del VPS (13.3).
+15. Instala la app en el iPhone y en el Android (14).
+16. Cuando tengas el proveedor de correo, configura el SMTP (15).
+
+### 5. Pendientes y dudas
+
+Dudas para ti (ninguna bloquea el commit):
+
+- **¿Dónde va la copia de los respaldos fuera del VPS?** Sigue pendiente, igual que en ADEL POS Cloud. Mientras
+  tanto, la guía la baja a la Mac a mano (13.3).
+- **¿Qué proveedor de correo y qué remitente?** Sin SMTP todo funciona copiando los enlaces desde el panel;
+  cuando lo decidas, la sección 15 de la guía lo configura sin reinstalar.
+- **El mantenimiento y el respaldo corren como root endurecido** y no como `konto-test` (D-053), para que la
+  API nunca tenga a su alcance la conexión del dueño ni los respaldos. ¿De acuerdo?
+- **HTTP/2:** el sitio no lo activa por su cuenta para no cambiar los sitios de ADEL POS Cloud. Si alguno ya lo
+  tiene en el puerto 443, Konto lo usa también.
+
+Pendientes:
+
+- **La instalación en el VPS** y lo que solo se puede comprobar allá:
+  - `systemd-analyze verify` y `security` de las unidades;
+  - `flock` y `mv -T` del script de respaldo, que en la Mac no existen (ahí usa sus alternativas);
+  - que la guía termine con Konto por HTTPS;
+  - la instalación de la app en los teléfonos.
+
+  Son criterios de aceptación que dependen de tu instalación.
+- **Revisión visual en el navegador** de las pestañas «Correo» y «Sistema»: no se hizo (sección 1).
+- **Riesgo aceptado (D-045):** capturar justo cuando el Titular mueve el inicio de una cuenta. Se revisa con los
+  periodos de tarjeta de la etapa 5.
+
+Siguiente etapa: `docs/etapas/ETAPA_05_tarjetas_msi_avisos.md` (periodos de tarjeta, pagos, meses sin intereses y avisos de pago).

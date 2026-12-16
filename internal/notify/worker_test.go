@@ -185,7 +185,8 @@ func TestWorkerSendsAndClearsBody(t *testing.T) {
 }
 
 // TestWorkerRetriesAndGivesUp comprueba los reintentos: cada fallo anota el error y programa
-// el siguiente intento con más espera; al acabarse, el correo queda como fallido y sin cuerpo.
+// el siguiente intento con más espera; al acabarse, el correo queda como fallido. Mientras siga
+// vigente conserva su contenido cifrado, para poder reintentarlo desde el panel (D-048).
 func TestWorkerRetriesAndGivesUp(t *testing.T) {
 	t.Parallel()
 	database := testdb.New(t)
@@ -227,8 +228,8 @@ func TestWorkerRetriesAndGivesUp(t *testing.T) {
 	if row.Status != "failed" || row.Attempts != len(retryDelays)+1 {
 		t.Errorf("agotados los reintentos, el correo debía quedar como fallido: %+v", row)
 	}
-	if !row.isEmpty() {
-		t.Error("un correo que ya no va a salir no debe conservar su cuerpo: puede traer un enlace de acceso")
+	if !row.hasContent() {
+		t.Error("un correo fallido y todavía vigente conserva su contenido cifrado, para reintentarlo desde el panel")
 	}
 	makeDue(t, database)
 	if sent, failed, err := worker.ProcessDue(context.Background()); err != nil || sent+failed != 0 {
@@ -643,5 +644,140 @@ func TestWorkerKeepsWhatItCannotOpen(t *testing.T) {
 	sent, failed, err = NewWorker(database.App, testQueue(t), sender, quietLogger()).ProcessDue(context.Background())
 	if err != nil || sent != 1 || failed != 0 || sender.count() != 1 || sender.sent[0] != sampleMessage() {
 		t.Errorf("con la llave correcta el correo debía salir: %d, %d (error: %v)", sent, failed, err)
+	}
+}
+
+// outboxStatus resume el estado de los correos de la cola por destinatario, como
+// «estado/con contenido o vacío/error».
+func outboxStatus(t *testing.T, database *testdb.Database) map[string]string {
+	t.Helper()
+	const query = `
+		SELECT
+			to_email,
+			status,
+			subject_enc IS NOT NULL,
+			error
+		FROM email_outbox`
+	rows, err := database.Owner.Pool().Query(context.Background(), query)
+	if err != nil {
+		t.Fatalf("no se pudo leer la cola: %v", err)
+	}
+	defer rows.Close()
+	states := map[string]string{}
+	for rows.Next() {
+		var to, status, message string
+		var content bool
+		if err := rows.Scan(&to, &status, &content, &message); err != nil {
+			t.Fatalf("no se pudo leer la cola: %v", err)
+		}
+		kept := "vacío"
+		if content {
+			kept = "con contenido"
+		}
+		states[to] = status + "/" + kept + "/" + message
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("no se pudo leer la cola: %v", err)
+	}
+	return states
+}
+
+// TestWorkerExpiresStaleMail comprueba la vigencia de los correos (D-048): al tomar la cola,
+// el worker no envía lo que venció, lo da por fallido y borra su contenido; lo vigente sale.
+// Pasa cuando el servidor de correo se configura después de un tiempo.
+func TestWorkerExpiresStaleMail(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	sender := &recordingSender{}
+	worker := NewWorker(database.App, testQueue(t), sender, quietLogger())
+
+	notice := func(to string, kind string) Message {
+		return Message{To: to, Subject: "Aviso de prueba", HTML: "<p>Aviso</p>", Text: "Aviso", Kind: kind}
+	}
+	ages := map[string]string{
+		// Su enlace duraba 48 horas.
+		"invitacion-vieja@example.test": "49 hours",
+		"invitacion-nueva@example.test": "1 hour",
+		// Su enlace duraba 30 minutos.
+		"restablecer@example.test": "31 minutes",
+		// Un aviso sin enlace vale una semana.
+		"aviso-reciente@example.test": "6 days",
+		"aviso-viejo@example.test":    "8 days",
+		// Fallido y vencido: se le borra el contenido, conserva su error.
+		"fallido@example.test": "49 hours",
+	}
+	enqueueTest(t, database, notice("invitacion-vieja@example.test", KindInvitation))
+	enqueueTest(t, database, notice("invitacion-nueva@example.test", KindInvitation))
+	enqueueTest(t, database, notice("restablecer@example.test", KindPasswordReset))
+	enqueueTest(t, database, notice("aviso-reciente@example.test", KindNewDevice))
+	enqueueTest(t, database, notice("aviso-viejo@example.test", KindPasswordChanged))
+	enqueueTest(t, database, notice("fallido@example.test", KindInvitation))
+	for to, age := range ages {
+		const update = `
+			UPDATE email_outbox
+			SET created_at = now() - $2::interval
+			WHERE to_email = $1`
+		if _, err := database.Owner.Pool().Exec(context.Background(), update, to, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const markFailed = `
+		UPDATE email_outbox
+		SET
+			status = 'failed',
+			attempts = 8,
+			error = '550 buzón lleno'
+		WHERE to_email = 'fallido@example.test'`
+	if _, err := database.Owner.Pool().Exec(context.Background(), markFailed); err != nil {
+		t.Fatal(err)
+	}
+
+	sent, failed, err := worker.ProcessDue(context.Background())
+	if err != nil || sent != 2 || failed != 0 {
+		t.Fatalf("debían salir solo los dos vigentes: %d enviados, %d fallidos (error: %v)", sent, failed, err)
+	}
+	want := map[string]string{
+		"invitacion-vieja@example.test": "failed/vacío/Venció sin enviarse.",
+		"invitacion-nueva@example.test": "sent/vacío/",
+		"restablecer@example.test":      "failed/vacío/Venció sin enviarse.",
+		"aviso-reciente@example.test":   "sent/vacío/",
+		"aviso-viejo@example.test":      "failed/vacío/Venció sin enviarse.",
+		"fallido@example.test":          "failed/vacío/550 buzón lleno",
+	}
+	got := outboxStatus(t, database)
+	for to, state := range want {
+		if got[to] != state {
+			t.Errorf("%s quedó %q y se esperaba %q", to, got[to], state)
+		}
+	}
+}
+
+// TestValidityByKind comprueba la vigencia de cada tipo de correo y que la expresión SQL dé
+// la misma que Validity.
+func TestValidityByKind(t *testing.T) {
+	t.Parallel()
+	cases := map[string]time.Duration{
+		KindInvitation:       48 * time.Hour,
+		KindPasswordReset:    30 * time.Minute,
+		KindNewDevice:        7 * 24 * time.Hour,
+		KindAccountLocked:    7 * 24 * time.Hour,
+		"tipo-de-otra-etapa": 7 * 24 * time.Hour,
+	}
+	for kind, want := range cases {
+		if got := Validity(kind); got != want {
+			t.Errorf("%s: vigencia %v, se esperaba %v", kind, got, want)
+		}
+	}
+	database := testdb.New(t)
+	enqueueTest(t, database, sampleMessage())
+	query := `
+		SELECT extract(epoch FROM ` + ExpiresAtSQL + ` - created_at)::bigint
+		FROM email_outbox`
+	var seconds int64
+	if err := database.Owner.Pool().QueryRow(context.Background(), query).Scan(&seconds); err != nil {
+		t.Fatal(err)
+	}
+	if time.Duration(seconds)*time.Second != Validity(KindInvitation) {
+		t.Errorf("la expresión SQL da %d segundos para una invitación", seconds)
 	}
 }

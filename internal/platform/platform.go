@@ -153,6 +153,9 @@ type Service struct {
 	access   *auth.Service
 	mail     *notify.Queue
 	clock    func() time.Time
+	// manualInvitations dice que no hay servidor de correo: el panel entrega a mano los
+	// enlaces de invitación (D-049).
+	manualInvitations bool
 }
 
 // NewService crea el servicio de plataforma. access es el servicio de acceso, con el que se
@@ -163,6 +166,14 @@ func NewService(database *db.DB, access *auth.Service, mail *notify.Queue, clock
 		clock = time.Now
 	}
 	return &Service{database: database, access: access, mail: mail, clock: clock}
+}
+
+// WithoutMailServer indica que no hay servidor de correo configurado (D-049). Desde entonces,
+// reenviar una invitación desde el panel devuelve el enlace nuevo para copiarlo en lugar de
+// dejarlo en la cola. Se llama una vez, al armar la API, antes de atender peticiones.
+func (service *Service) WithoutMailServer() *Service {
+	service.manualInvitations = true
+	return service
 }
 
 // now devuelve la hora actual en UTC, con la precisión de PostgreSQL (microsegundos).

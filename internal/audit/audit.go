@@ -41,25 +41,31 @@ const (
 // invitar, reenviar la invitación y cambiar el cliente también las hace el titular de un
 // cliente sobre el suyo.
 const (
-	ActionClientCreated         = "client.created"
-	ActionClientUpdated         = "client.updated"
-	ActionClientSuspended       = "client.suspended"
-	ActionClientReactivated     = "client.reactivated"
-	ActionUserInvited           = "user.invited"
-	ActionUserInvitationResent  = "user.invitation_resent"
-	ActionUserDisabled          = "user.disabled"
-	ActionUserEnabled           = "user.enabled"
-	ActionUserSessionsRevoked   = "user.sessions_revoked"
-	ActionUserTwoFactorReset    = "user.2fa_reset"
-	ActionUserUnlocked          = "user.unlocked"
-	ActionSuperadminCreated     = "superadmin.created"
-	ActionSuperadminLinkReissue = "superadmin.invitation_reissued"
+	ActionClientCreated        = "client.created"
+	ActionClientUpdated        = "client.updated"
+	ActionClientSuspended      = "client.suspended"
+	ActionClientReactivated    = "client.reactivated"
+	ActionUserInvited          = "user.invited"
+	ActionUserInvitationResent = "user.invitation_resent"
+	// ActionUserInvitationLinkShown es un reenvío de invitación sin servidor de correo: el
+	// enlace nuevo se mostró en el panel para copiarlo, en lugar de mandarse (D-049).
+	ActionUserInvitationLinkShown = "user.invitation_link_shown"
+	ActionUserDisabled            = "user.disabled"
+	ActionUserEnabled             = "user.enabled"
+	ActionUserSessionsRevoked     = "user.sessions_revoked"
+	ActionUserTwoFactorReset      = "user.2fa_reset"
+	ActionUserUnlocked            = "user.unlocked"
+	ActionSuperadminCreated       = "superadmin.created"
+	ActionSuperadminLinkReissue   = "superadmin.invitation_reissued"
 	// Catálogo global de bancos y monedas (sección 7.3). Las monedas no tienen identificador
 	// UUID: su código va en el después del registro.
 	ActionBankCreated     = "catalog.bank_created"
 	ActionBankUpdated     = "catalog.bank_updated"
 	ActionCurrencyCreated = "catalog.currency_created"
 	ActionCurrencyUpdated = "catalog.currency_updated"
+	// ActionMailRetried es un correo fallido que el superadministrador volvió a poner en la
+	// cola desde el panel (D-051).
+	ActionMailRetried = "mail.retried"
 )
 
 // Acciones del titular de un cliente sobre el acceso de sus usuarios (sección 6.3). No son de
@@ -156,6 +162,8 @@ const (
 	// EntityBank y EntityCurrency son las filas del catálogo global.
 	EntityBank     = "bank"
 	EntityCurrency = "currency"
+	// EntityEmail es un correo de la cola.
+	EntityEmail = "email"
 )
 
 // SpaceEntities son las entidades que pueden aparecer en la bitácora de un espacio, para el

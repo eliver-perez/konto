@@ -261,3 +261,20 @@ func orUnknown(text string) string {
 	}
 	return text
 }
+
+// TestEmail arma el correo de prueba de «konto admin send-test-email» (paso 5 del prompt de la
+// etapa 4): sirve para comprobar que el servidor de correo está bien configurado. Dice el
+// entorno y la hora de envío, y enlaza a Konto. No pasa por la cola.
+func TestEmail(to string, env string, publicURL string, at time.Time) Message {
+	return render(to, KindTest, content{
+		Subject:  "Correo de prueba de Konto (" + env + ")",
+		Greeting: "Hola:",
+		Paragraphs: []string{
+			fmt.Sprintf("Este es un correo de prueba de Konto, entorno %s. Si lo recibiste, el servidor de correo está bien configurado.", env),
+			"Se envió el " + FormatLocalTime(at, "") + ".",
+		},
+		ActionLabel: "Abrir Konto",
+		ActionURL:   publicURL,
+		Closing:     []string{"No hace falta hacer nada más."},
+	})
+}

@@ -25,6 +25,7 @@ const CATEGORIES: ReadonlyArray<AuditCategory> = [
   "user",
   "superadmin",
   "catalog",
+  "mail",
 ];
 
 /** Opciones del filtro por tipo de acción. */

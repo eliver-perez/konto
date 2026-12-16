@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 )
 
 // balanceCheckView es una verificación de saldo como la devuelve la API.
@@ -281,9 +282,40 @@ func TestBalanceChecks(t *testing.T) {
 		expectError(http.StatusConflict, "conflict")
 }
 
+// waitForLockWaiters espera a que haya want conexiones de la base de la prueba detenidas
+// esperando un candado (de fila, de transacción o consultivo). Falla si no ocurre en 10 segundos.
+func (f *fixture) waitForLockWaiters(want int) {
+	f.t.Helper()
+	const query = `
+		SELECT count(DISTINCT l.pid)
+		FROM pg_locks l
+		JOIN pg_stat_activity a
+			ON a.pid = l.pid
+		WHERE NOT l.granted
+		  AND a.datname = current_database()`
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got := f.count(query)
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("debían quedar %d conexiones esperando un candado y hay %d", want, got)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // TestConcurrentBalanceChecksAdjustOnce comprueba que dos verificaciones con ajuste de la misma
 // cuenta al mismo tiempo (un doble clic, un reintento) no crean dos ajustes: la segunda ve el
-// saldo ya ajustado y solo deja su registro.
+// saldo ya ajustado y solo deja su registro (D-045, paso 2 del prompt de la etapa 4).
+//
+// Para que la carrera ocurra siempre, la prueba retiene la fila de la cuenta con FOR UPDATE.
+// Cada verificación calcula el saldo y se detiene al insertar su ajuste, porque la llave foránea
+// del movimiento necesita leer esa fila. Sin el candado consultivo de CheckBalance las dos
+// calculan el mismo saldo sin ajustar y las dos se quedan ahí; al soltar la fila, las dos
+// insertan su ajuste. Con el candado, la segunda espera en él y calcula después de que la
+// primera termina. En los dos casos hay dos conexiones esperando antes de soltar.
 func TestConcurrentBalanceChecksAdjustOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -291,15 +323,29 @@ func TestConcurrentBalanceChecksAdjustOnce(t *testing.T) {
 	s.rosa.post(s.base+"/transfers", map[string]any{"from_account_id": s.debit.ID, "to_account_id": s.cash.ID, "amount_cents": 300000, "date": "2026-12-02"}).
 		expect(http.StatusCreated)
 
+	hold, err := f.database.Owner.Pool().Begin(f.ctx)
+	if err != nil {
+		t.Fatalf("no se pudo abrir la transacción que retiene la cuenta: %v", err)
+	}
+	defer func() {
+		_ = hold.Rollback(f.ctx)
+	}()
+	const lockAccount = `
+		SELECT id
+		FROM accounts
+		WHERE id = $1
+		FOR UPDATE`
+	if _, err := hold.Exec(f.ctx, lockAccount, s.cash.ID); err != nil {
+		t.Fatalf("no se pudo retener la cuenta: %v", err)
+	}
+
 	// Titular y Editor verifican a la vez; cada uno con su navegador, que no se comparten.
 	checks := make([]balanceCheckView, 2)
-	start := make(chan struct{})
 	var wait sync.WaitGroup
 	for index, who := range []*browser{s.rosa, s.luis} {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			<-start
 			answer := who.post(s.base+"/accounts/"+s.cash.ID+"/balance-checks", map[string]any{"real_balance_cents": 290000, "adjust": true})
 			if answer.status != http.StatusCreated {
 				t.Errorf("la verificación %d respondió %d: %s", index, answer.status, answer.body)
@@ -308,7 +354,10 @@ func TestConcurrentBalanceChecksAdjustOnce(t *testing.T) {
 			answer.decode(&checks[index])
 		}()
 	}
-	close(start)
+	f.waitForLockWaiters(2)
+	if err := hold.Rollback(f.ctx); err != nil {
+		t.Fatalf("no se pudo soltar la cuenta: %v", err)
+	}
 	wait.Wait()
 
 	adjusted := 0

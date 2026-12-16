@@ -17,6 +17,7 @@ import (
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/platform"
 	"github.com/eliver-perez/konto/internal/spaces"
+	"github.com/eliver-perez/konto/internal/system"
 	"github.com/eliver-perez/konto/internal/version"
 	"github.com/eliver-perez/konto/internal/webui"
 	"github.com/eliver-perez/konto/web"
@@ -86,11 +87,17 @@ func (run *runner) commandAPI(ctx context.Context, arguments []string) error {
 	}
 	logger := run.newLogger(loaded)
 	spacesService := spaces.NewService(database, nil)
+	platformService := platform.NewService(database, access, mail, nil)
+	if loaded.MailDelivery() == config.DeliveryNone {
+		// Sin servidor de correo, el panel entrega a mano los enlaces de invitación (D-049).
+		platformService.WithoutMailServer()
+	}
 	handler, err := httpapi.New(httpapi.Options{
 		Access:         access,
-		Platform:       platform.NewService(database, access, mail, nil),
+		Platform:       platformService,
 		Spaces:         spacesService,
 		Ledger:         ledger.NewService(spacesService, nil),
+		System:         system.New(systemSettings(loaded), database, nil),
 		Database:       database,
 		Logger:         logger,
 		PublicURL:      loaded.PublicURL,
@@ -122,6 +129,15 @@ func (run *runner) commandAPI(ctx context.Context, arguments []string) error {
 		"url", loaded.PublicURL,
 		"frontend_compilado", static.Compiled(),
 	)
+	if loaded.MailDelivery() == config.DeliveryNone {
+		logger.Warn("no hay servidor de correo configurado: los correos esperan en la cola y el panel muestra " +
+			"el enlace al reenviar una invitación")
+	}
+	if loaded.ProxyWithoutTrust() {
+		logger.Warn("la API escucha en una dirección local y KONTO_TRUSTED_PROXIES está vacío: detrás de Nginx " +
+			"todos los usuarios se verían con la dirección del proxy y compartirían el límite de intentos por IP; " +
+			"define KONTO_TRUSTED_PROXIES=127.0.0.1")
+	}
 	if !static.Compiled() {
 		logger.Warn("el binario no trae el frontend: se muestra la página de frontend no compilado (scripts/build.sh lo compila)")
 	}
@@ -145,6 +161,23 @@ func (run *runner) commandAPI(ctx context.Context, arguments []string) error {
 	}
 	logger.Info("API detenida")
 	return nil
+}
+
+// systemSettings toma de la configuración lo que necesita el estado del sistema del panel. No
+// pasa contraseñas ni la llave maestra: del SMTP, solo el servidor y el puerto.
+func systemSettings(loaded *config.Config) system.Settings {
+	settings := system.Settings{
+		Env:          loaded.Env,
+		DataDir:      loaded.DataDir,
+		MailDelivery: loaded.MailDelivery(),
+		Pdftotext:    loaded.Pdftotext,
+		Pdftoppm:     loaded.Pdftoppm,
+		Tesseract:    loaded.Tesseract,
+	}
+	if loaded.SMTP.Host != "" {
+		settings.SMTPServer = fmt.Sprintf("%s:%d", loaded.SMTP.Host, loaded.SMTP.Port)
+	}
+	return settings
 }
 
 // totpIssuer devuelve el nombre con el que Konto aparece en las apps autenticadoras. Fuera

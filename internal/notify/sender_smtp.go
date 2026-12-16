@@ -39,8 +39,8 @@ type SMTPSender struct {
 	// from es el remitente ya interpretado: su dirección va en el sobre y el nombre completo
 	// en el encabezado.
 	from *mail.Address
-	// allowPlaintext permite enviar sin TLS. Solo lo usan las pruebas, contra un servidor
-	// falso en la propia máquina.
+	// allowPlaintext permite enviar sin TLS a un servidor que no ofrece STARTTLS. Lo activa
+	// config.SMTP.LocalPlaintext (desarrollo y servidor local) y lo usan las pruebas.
 	allowPlaintext bool
 	// rootCAs son las autoridades con las que se valida el certificado del servidor. Nil usa
 	// las del sistema; las pruebas ponen la de su servidor falso.
@@ -53,7 +53,7 @@ func NewSMTPSender(settings config.SMTP) (*SMTPSender, error) {
 	if err != nil {
 		return nil, errors.New("la dirección del remitente (KONTO_SMTP_FROM) no es válida")
 	}
-	return &SMTPSender{settings: settings, from: from}, nil
+	return &SMTPSender{settings: settings, from: from, allowPlaintext: settings.LocalPlaintext}, nil
 }
 
 // Send entrega el mensaje. Abre una conexión por correo: el volumen de Konto es bajo y así

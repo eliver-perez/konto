@@ -18,19 +18,23 @@ interface QuickIncomeFormProps {
   options: LedgerOptions;
   /** Día de hoy en la zona del espacio. */
   today: string;
+  /** Fuente con la que arranca, la que propone el servidor (D-046); vacía si no hay. */
+  suggestedSourceId: string;
   /** Cuenta con la que arranca si la fuente no trae una: el efectivo. */
   defaultAccountId: string;
   onSaved: (transaction: Transaction) => void;
 }
 
 /**
- * Captura rápida de un ingreso (sección 8.2): importe, fuente, cuenta y fecha. Elegir la fuente
- * pone su cuenta; su categoría y la marca de negocio las pone el servidor (D-042).
+ * Captura rápida de un ingreso (sección 8.2): importe, fuente, cuenta y fecha. Arranca con la
+ * fuente que propone el servidor (D-046) y su cuenta. Elegir la fuente pone su cuenta; su
+ * categoría y la marca de negocio las pone el servidor (D-042).
  */
 export function QuickIncomeForm({
   spaceId,
   options,
   today,
+  suggestedSourceId,
   defaultAccountId,
   onSaved,
 }: QuickIncomeFormProps) {
@@ -42,11 +46,13 @@ export function QuickIncomeForm({
     )?.id;
   };
 
-  const firstSource = options.sources.find((source) => source.archived_at === null);
+  const suggested = options.sources.find(
+    (source) => source.id === suggestedSourceId && source.archived_at === null,
+  );
   const [amount, setAmount] = useState("");
-  const [sourceId, setSourceId] = useState(firstSource?.id ?? "");
+  const [sourceId, setSourceId] = useState(suggested?.id ?? "");
   const [accountId, setAccountId] = useState(
-    () => accountOfSource(firstSource?.id) ?? defaultAccountId,
+    () => accountOfSource(suggested?.id) ?? defaultAccountId,
   );
   const [date, setDate] = useState(today);
   const submit = useSubmit();

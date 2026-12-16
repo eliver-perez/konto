@@ -7,6 +7,7 @@ import { Notice } from "../../components/Notice";
 import { useSubmit } from "../../hooks/useSubmit";
 import * as endpoints from "../../lib/endpoints";
 import type { AdminUser } from "../../lib/types";
+import { InvitationLinkNotice } from "./InvitationLinkNotice";
 import { availableUserActions, type UserActionSpec } from "./userActions";
 import { UserSummary } from "./UserSummary";
 
@@ -22,22 +23,29 @@ interface UserDialogProps {
 
 /**
  * Diálogo para administrar a un usuario desde el panel: muestra su situación y las
- * operaciones que le aplican. Cada operación se explica y se confirma antes de hacerse.
+ * operaciones que le aplican. Cada operación se explica y se confirma antes de hacerse. Si al
+ * reenviar una invitación el servidor devuelve el enlace (no hay servidor de correo), se
+ * muestra para copiarlo; al cerrar el diálogo ya no se puede volver a ver.
  */
 export function UserDialog({ user, onClose, onChanged }: UserDialogProps) {
   // El diálogo guarda su propia copia para mostrar al usuario como quedó tras una operación.
   const [current, setCurrent] = useState(user);
   const [pending, setPending] = useState<UserActionSpec | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [link, setLink] = useState<string | null>(null);
   const submit = useSubmit();
 
   /** Ejecuta la operación que se está confirmando. */
   const handleConfirm = (spec: UserActionSpec) => {
     void submit.run(async () => {
-      const updated = await endpoints.runUserAction(current.id, spec.action);
+      const { invitation_link: shownLink, ...updated } = await endpoints.runUserAction(
+        current.id,
+        spec.action,
+      );
       setCurrent(updated);
       setPending(null);
-      setMessage(spec.done);
+      setLink(shownLink ?? null);
+      setMessage(shownLink === undefined ? spec.done : null);
       onChanged(updated);
     });
   };
@@ -90,6 +98,12 @@ export function UserDialog({ user, onClose, onChanged }: UserDialogProps) {
     >
       <DialogBody>
         {message !== null && <Notice tone="success">{message}</Notice>}
+        {link !== null && (
+          <InvitationLinkNotice
+            link={link}
+            name={current.name}
+          />
+        )}
         <UserSummary user={current} />
         <div className="cluster">
           {availableUserActions(current).map((spec) => (
@@ -99,6 +113,7 @@ export function UserDialog({ user, onClose, onChanged }: UserDialogProps) {
               small
               onClick={() => {
                 setMessage(null);
+                setLink(null);
                 setPending(spec);
               }}
             >

@@ -48,6 +48,29 @@
       rel="apple-touch-icon"
       href="/apple-touch-icon.png"
     />
+    <!-- Aplicación instalable (PWA): nombre, íconos y colores para la pantalla de inicio. -->
+    <link
+      rel="manifest"
+      href="/manifest.webmanifest"
+    />
+    <!-- En el iPhone, al abrirla desde la pantalla de inicio se ve como app, sin barra del
+         navegador, con el nombre corto debajo del ícono. -->
+    <meta
+      name="mobile-web-app-capable"
+      content="yes"
+    />
+    <meta
+      name="apple-mobile-web-app-capable"
+      content="yes"
+    />
+    <meta
+      name="apple-mobile-web-app-title"
+      content="Konto"
+    />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="default"
+    />
     <!-- Aplica el tema guardado antes de pintar. Es un archivo aparte porque la política de
          seguridad del sitio no permite scripts en línea. -->
     <script src="/theme-init.js"></script>

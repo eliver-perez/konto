@@ -1,6 +1,6 @@
 // Pruebas de la captura rápida de gastos e ingresos, con la API simulada y datos sintéticos.
 
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { todayInZone } from "../../lib/dates";
@@ -27,7 +27,17 @@ function captureRoutes(): Record<string, FakeRoute> {
     "GET /spaces/e-casa/people": {
       body: { items: [personOf({ id: "p-ana", name: "Ana Ejemplo" })], colors: ["blue"] },
     },
-    "GET /spaces/e-casa/income-sources": { body: { items: [incomeSourceOf()] } },
+    "GET /spaces/e-casa/income-sources": {
+      body: {
+        items: [
+          incomeSourceOf(),
+          incomeSourceOf({ id: "s-renta", name: "Renta", account_id: "a-efectivo" }),
+        ],
+      },
+    },
+    "GET /spaces/e-casa/income-sources/suggested": {
+      body: { source_id: "s-sueldo", reason: "expected" },
+    },
     "GET /catalog": { body: catalogOf() },
     "GET /spaces/e-casa/categories/quick": {
       body: {
@@ -138,6 +148,50 @@ describe("captura rápida", () => {
     });
   });
 
+  it("sin fuente propuesta arranca sin fuente y con el efectivo", async () => {
+    fakeApi({
+      ...captureRoutes(),
+      "GET /spaces/e-casa/income-sources/suggested": { body: { source_id: null, reason: "none" } },
+    });
+    renderCapture("/capturar?modo=ingreso");
+
+    expect(((await screen.findByLabelText("Fuente")) as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText("Cuenta") as HTMLSelectElement).value).toBe("a-efectivo");
+  });
+
+  it("al guardar un ingreso vuelve a pedir la propuesta y arranca con la siguiente", async () => {
+    let asked = 0;
+    const api = fakeApi({
+      ...captureRoutes(),
+      "GET /spaces/e-casa/income-sources/suggested": () => {
+        asked += 1;
+        return {
+          body:
+            asked === 1
+              ? { source_id: "s-sueldo", reason: "expected" }
+              : { source_id: "s-renta", reason: "expected" },
+        };
+      },
+      "POST /spaces/e-casa/transactions": {
+        status: 201,
+        body: transactionOf({ type: "income", direction: "in", amount_cents: 1_500_000 }),
+      },
+    });
+    renderCapture("/capturar?modo=ingreso");
+
+    const source = (await screen.findByLabelText("Fuente")) as HTMLSelectElement;
+    expect(source.value).toBe("s-sueldo");
+    fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "15000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar ingreso" }));
+
+    expect(await screen.findByText(/Ingreso de \$15,000\.00 guardado/)).toBeTruthy();
+    await waitFor(() => {
+      expect((screen.getByLabelText("Fuente") as HTMLSelectElement).value).toBe("s-renta");
+    });
+    expect((screen.getByLabelText("Cuenta") as HTMLSelectElement).value).toBe("a-efectivo");
+    expect(api.callsTo("GET /spaces/e-casa/income-sources/suggested")).toHaveLength(2);
+  });
+
   it("quien solo puede ver no captura ni pide las categorías", async () => {
     const api = fakeApi(captureRoutes());
     renderCapture("/capturar", "viewer");
@@ -145,5 +199,6 @@ describe("captura rápida", () => {
     expect(await screen.findByText("Tu rol en este espacio es Lector")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Guardar gasto" })).toBeNull();
     expect(api.callsTo("GET /spaces/e-casa/categories/quick")).toHaveLength(0);
+    expect(api.callsTo("GET /spaces/e-casa/income-sources/suggested")).toHaveLength(0);
   });
 });

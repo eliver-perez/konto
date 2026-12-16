@@ -1,0 +1,66 @@
+# Konto, entorno de pruebas: respaldo diario (deploy/konto-backup.sh backup).
+#
+# Lo arranca konto-test-backup.timer una vez al día. Guarda en /srv/konto/test/backups la base
+# (pg_dump en formato custom) y los archivos subidos, conserva 14 días y deja la marca
+# /srv/konto/test/data/backup-status.json que el panel enseña en «Sistema». Un fallo no borra
+# respaldos anteriores.
+#
+# Corre como root para que los respaldos (carpeta root:root 0700) y la conexión del dueño
+# queden fuera del alcance del usuario konto-test. Solo conserva dos capacidades: leer la
+# carpeta de datos de konto-test (CAP_DAC_READ_SEARCH) y escribir en ella la marca
+# (CAP_DAC_OVERRIDE). No recibe config.env: no necesita KONTO_DATA_KEY.
+#
+# A mano (por ejemplo, antes de actualizar): sudo systemctl start konto-test-backup.service
+# Resultado: journalctl -u konto-test-backup.service -n 30
+
+[Unit]
+Description=Konto (pruebas): respaldo diario
+Documentation=https://github.com/eliver-perez/konto/blob/main/docs/DEPLOY_TEST_UBUNTU_24_04.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=KONTO_DATA_DIR=/srv/konto/test/data
+Environment=KONTO_BACKUP_DIR=/srv/konto/test/backups
+EnvironmentFile=/srv/konto/test/shared/owner.env
+WorkingDirectory=/srv/konto/test
+ExecStart=/srv/konto/test/bin/konto-backup.sh backup
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+
+# Archivos: todo de solo lectura salvo los respaldos y la carpeta de datos (para la marca).
+ProtectSystem=strict
+ReadWritePaths=/srv/konto/test/backups /srv/konto/test/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+# Red: solo PostgreSQL, en la propia máquina.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# root con solo las dos capacidades que necesita.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+
+# Núcleo, procesos y llamadas al sistema.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM

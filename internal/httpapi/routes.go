@@ -124,7 +124,7 @@ func (server *Server) routes() []route {
 		admin("POST", "/api/v1/admin/users/{id}/enable", server.handleUserAction(server.platform.EnableUser)),
 		admin("POST", "/api/v1/admin/users/{id}/revoke-sessions", server.handleUserAction(server.platform.RevokeUserSessions)),
 		admin("POST", "/api/v1/admin/users/{id}/reset-2fa", server.handleUserAction(server.platform.ResetUserTwoFactor)),
-		admin("POST", "/api/v1/admin/users/{id}/resend-invitation", server.handleUserAction(server.platform.ResendInvitation)),
+		admin("POST", "/api/v1/admin/users/{id}/resend-invitation", server.handleResendInvitation),
 		admin("POST", "/api/v1/admin/users/{id}/unlock", server.handleUserAction(server.platform.UnlockUser)),
 		admin("GET", "/api/v1/admin/audit", server.handleListAudit),
 		admin("GET", "/api/v1/admin/catalog", server.handlePanelCatalog),
@@ -132,6 +132,9 @@ func (server *Server) routes() []route {
 		admin("PATCH", "/api/v1/admin/catalog/banks/{id}", server.handleUpdateBank),
 		admin("POST", "/api/v1/admin/catalog/currencies", server.handleCreateCurrency),
 		admin("PATCH", "/api/v1/admin/catalog/currencies/{code}", server.handleUpdateCurrency),
+		admin("GET", "/api/v1/admin/outbox", server.handleOutbox),
+		admin("POST", "/api/v1/admin/outbox/{id}/retry", server.handleRetryMail),
+		admin("GET", "/api/v1/admin/system", server.handleSystemStatus),
 
 		// Catálogo de bancos y monedas, para los formularios de cuentas y movimientos.
 		app("GET", "/api/v1/catalog", server.handleCatalog),
@@ -208,6 +211,7 @@ func (server *Server) routes() []route {
 		app("DELETE", "/api/v1/spaces/{space_id}/rules/{rule_id}", server.handleDeleteRule),
 		app("POST", "/api/v1/spaces/{space_id}/rules/{rule_id}/move", server.handleMoveRule),
 		app("GET", "/api/v1/spaces/{space_id}/income-sources", server.handleListIncomeSources),
+		app("GET", "/api/v1/spaces/{space_id}/income-sources/suggested", server.handleSuggestedIncomeSource),
 		app("POST", "/api/v1/spaces/{space_id}/income-sources", server.handleCreateIncomeSource),
 		app("PUT", "/api/v1/spaces/{space_id}/income-sources/{source_id}", server.handleUpdateIncomeSource),
 		app("POST", "/api/v1/spaces/{space_id}/income-sources/{source_id}/archive", server.handleIncomeSourceAction(server.ledger.ArchiveIncomeSource)),

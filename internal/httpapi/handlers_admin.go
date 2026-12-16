@@ -14,7 +14,7 @@ import (
 
 // auditCategories son los grupos de acciones por los que se puede filtrar la bitácora de
 // plataforma: el prefijo de la acción (auth.login, client.created, etcétera).
-var auditCategories = []string{"", "auth", "client", "user", "superadmin", "catalog"}
+var auditCategories = []string{"", "auth", "client", "user", "superadmin", "catalog", "mail"}
 
 // handleListClients devuelve una página de clientes. Parámetros: q (búsqueda), status,
 // cursor y limit.
@@ -157,6 +157,25 @@ func (server *Server) handleUserAction(action userAction) panelHandler {
 		}
 		writeJSON(w, http.StatusOK, user)
 	}
+}
+
+// resentInvitation es la respuesta de reenviar una invitación desde el panel: el usuario como
+// quedó y, solo si no hay servidor de correo, el enlace nuevo para copiarlo (D-049).
+type resentInvitation struct {
+	platform.User
+	InvitationLink string `json:"invitation_link,omitempty"`
+}
+
+// handleResendInvitation genera una invitación nueva para un usuario. Sin servidor de correo
+// la respuesta trae el enlace, que no se vuelve a mostrar: no queda en el registro del servidor
+// (que no anota cuerpos) y la respuesta no se guarda en caché.
+func (server *Server) handleResendInvitation(w http.ResponseWriter, r *http.Request, actor platform.Actor) {
+	user, link, err := server.platform.ResendInvitation(r.Context(), actor, r.PathValue("id"))
+	if err != nil {
+		server.writeServiceError(w, r, err, passwordField{})
+		return
+	}
+	writeJSON(w, http.StatusOK, resentInvitation{User: user, InvitationLink: link})
 }
 
 // handleListAudit devuelve una página de la bitácora de plataforma, de lo más reciente a lo

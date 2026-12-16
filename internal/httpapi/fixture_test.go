@@ -24,6 +24,7 @@ import (
 	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/platform"
 	"github.com/eliver-perez/konto/internal/spaces"
+	"github.com/eliver-perez/konto/internal/system"
 	"github.com/eliver-perez/konto/internal/testdb"
 )
 
@@ -95,6 +96,10 @@ type settings struct {
 	static http.Handler
 	// probe agrega la ruta de sondeo de httpapi.NewWithProbe.
 	probe bool
+	// noMailServer arma los servicios como si no hubiera servidor de correo (D-049).
+	noMailServer bool
+	// dataDir es KONTO_DATA_DIR para el estado del sistema; vacío usa una carpeta temporal.
+	dataDir string
 }
 
 // fixture reúne lo que necesita una prueba de la API: la base temporal, los servicios, un
@@ -148,16 +153,27 @@ func newFixtureWith(t *testing.T, options settings) *fixture {
 	}
 	logs := &logBuffer{}
 	services := platform.NewService(database.App, access, mail, clock.Now)
+	if options.noMailServer {
+		services.WithoutMailServer()
+	}
 	build := httpapi.New
 	if options.probe {
 		build = httpapi.NewWithProbe
 	}
 	spacesService := spaces.NewService(database.App, clock.Now)
+	systemSettings := system.Settings{Env: "test", DataDir: options.dataDir, MailDelivery: "smtp", SMTPServer: "smtp.example.test:587"}
+	if systemSettings.DataDir == "" {
+		systemSettings.DataDir = t.TempDir()
+	}
+	if options.noMailServer {
+		systemSettings.MailDelivery, systemSettings.SMTPServer = "none", ""
+	}
 	handler, err := build(httpapi.Options{
 		Access:         access,
 		Platform:       services,
 		Spaces:         spacesService,
 		Ledger:         ledger.NewService(spacesService, clock.Now),
+		System:         system.New(systemSettings, database.App, clock.Now),
 		Database:       database.App,
 		Logger:         slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		PublicURL:      publicURL,

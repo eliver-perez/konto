@@ -182,12 +182,20 @@ export interface UserFilter {
   client_id?: string;
 }
 
+/**
+ * Resultado de una operación del panel sobre un usuario: cómo quedó y, solo al reenviar una
+ * invitación sin servidor de correo, el enlace nuevo para copiarlo (D-049).
+ */
+export interface UserActionResult extends AdminUser {
+  invitation_link?: string;
+}
+
 /** Operaciones del panel sobre un usuario. Es el último tramo de la ruta de la API. */
 export type UserAction =
   "disable" | "enable" | "revoke-sessions" | "reset-2fa" | "resend-invitation" | "unlock";
 
 /** Grupo de acciones de la bitácora de plataforma. */
-export type AuditCategory = "" | "auth" | "client" | "user" | "superadmin" | "catalog";
+export type AuditCategory = "" | "auth" | "client" | "user" | "superadmin" | "catalog" | "mail";
 
 /** Filtros de la bitácora. from y to son instantes RFC 3339: desde from hasta antes de to. */
 export interface AuditFilter {
@@ -370,4 +378,77 @@ export interface SpaceAuditFilter {
   user_id: string;
   entity: string;
   action: string;
+}
+
+/** Estado de un correo en la cola. */
+export type OutboxStatus = "pending" | "sent" | "failed";
+
+/** Cómo se entrega el correo: por SMTP, en la carpeta de desarrollo o de ninguna forma. */
+export type MailDelivery = "smtp" | "folder" | "none";
+
+/**
+ * Correo de la cola como lo ve el panel: solo lo que está en claro. Nunca trae el asunto ni
+ * los cuerpos (D-030).
+ */
+export interface OutboxItem {
+  id: string;
+  to_email: string;
+  kind: string;
+  status: OutboxStatus;
+  attempts: number;
+  /** Último error del servidor de correo, o el motivo por el que se anuló o venció. */
+  error: string;
+  created_at: string;
+  updated_at: string;
+  /** Siguiente intento; solo en los pendientes. */
+  next_attempt_at: string | null;
+  sent_at: string | null;
+  /** Cuándo deja de poder enviarse. */
+  expires_at: string;
+  /** Fallido, vigente y con contenido: se puede reintentar. */
+  retryable: boolean;
+}
+
+/** Cola de correo del panel: los correos de un estado y cuántos hay en cada uno. */
+export interface Outbox {
+  status: OutboxStatus;
+  delivery: MailDelivery;
+  counts: Record<OutboxStatus, number>;
+  items: OutboxItem[];
+  /** Cuántos correos de un estado se muestran como mucho. */
+  limit: number;
+}
+
+/** Herramienta externa para leer estados de cuenta en PDF. */
+export interface SystemTool {
+  name: string;
+  path: string;
+  found: boolean;
+  version: string;
+  problem: string;
+}
+
+/** Estado del sistema del panel (sección 16). */
+export interface SystemStatus {
+  version: string;
+  env: "dev" | "test" | "prod";
+  schema: { version: number; name: string; applied_at: string | null; expected: number };
+  mail: {
+    delivery: MailDelivery;
+    server: string;
+    pending: number;
+    failed: number;
+    oldest_pending: string | null;
+  };
+  tools: SystemTool[];
+  disk: { path: string; free_bytes: number; total_bytes: number; problem: string };
+  backup: {
+    found: boolean;
+    finished_at: string | null;
+    dump: string;
+    dump_bytes: number;
+    stale: boolean;
+    problem: string;
+  };
+  checked_at: string;
 }

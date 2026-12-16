@@ -1094,3 +1094,313 @@ Lo que ambos revisores dieron por correcto:
   Titular, tanto en el servidor como en las políticas de la base.
 - Cada consulta se limita a su espacio, y no hay SQL armado con texto.
 - La edición conserva persona, negocio, plástico, moneda y fuente.
+
+## Etapa 4
+
+### D-046 — Fuente propuesta en la captura rápida de ingreso
+
+Paso 1 del prompt de la etapa 4. Ruta nueva `GET /api/v1/spaces/{id}/income-sources/suggested` (la piden quienes
+capturan), con `source_id` (o nulo) y `reason` (`expected`, `last_used` o `none`). Lógica en
+`internal/ledger/quick.go`.
+
+- **Por fecha:** compiten las fuentes en uso con frecuencia y día esperado que no tengan ningún ingreso vivo en el
+  mes, en la zona del espacio. Cada una tiene sus fechas esperadas del mes: la del día (el último del mes si es más
+  corto) si es mensual; ese día y quince después si es quincenal; cada vez que cae su día si es semanal. Gana la de
+  fecha más cercana a hoy, antes o después; en empate, la que ya debió llegar y luego la de nombre menor. Solo cuenta
+  el mes en curso: el día 30, una fuente del día 1 está a 29 días, no a 2.
+- **Se tomó la regla al pie de la letra:** una fuente quincenal o semanal deja de competir por fecha en cuanto recibe
+  un ingreso en el mes. Para los pagos siguientes la cubre la segunda regla, porque casi siempre es la última que se
+  usó.
+- **Última usada:** la fuente en uso del ingreso vivo más reciente (por fecha de captura) que capturó quien llama.
+  Un ingreso borrado no cuenta como uso y una fuente archivada no se propone.
+- **Pantalla:** la captura rápida arranca con la fuente propuesta y su cuenta; al guardar un ingreso vuelve a pedir
+  la propuesta y, si cambia, el formulario empieza con la nueva.
+
+### D-047 — La carrera de la doble verificación de saldo, reproducida
+
+Paso 2 del prompt de la etapa 4. `TestConcurrentBalanceChecksAdjustOnce` ya no depende de la suerte: la prueba
+retiene la fila de la cuenta con `FOR UPDATE` desde la conexión del dueño. Cada verificación calcula el saldo y se
+detiene al insertar su ajuste, porque la llave foránea del movimiento lee esa fila. La prueba espera a ver dos
+conexiones detenidas en un candado (`pg_locks` de su propia base) y entonces suelta la fila.
+
+- **Sin el candado consultivo (quitado a mano):** falló 3 de 3 corridas, con dos ajustes, el efectivo en 280 000
+  en lugar de 290 000 y «Sin registrar» en 20 000.
+- **Con el candado:** pasa siempre; la segunda verificación espera en él y calcula con el ajuste de la primera.
+- La protección de D-045 es real. Lo que fallaba era la prueba: las dos peticiones casi nunca coincidían entre el
+  cálculo y la inserción.
+
+### D-048 — Correo sin servidor SMTP y vigencia de los correos en cola
+
+Paso 3 del prompt de la etapa 4.
+
+- **Sin servidor de correo el worker arranca igual.** `RequireWorker` ya no exige `KONTO_SMTP_HOST`.
+  `Config.MailDelivery()` dice cómo se entrega: `smtp`, `folder` (`KONTO_MAIL_DIR`, solo en desarrollo) o `none`.
+  Con `none`, `konto worker` abre la base (comprueba el rol y el esquema, para que systemd marque el error si algo
+  está mal), escribe una sola vez en el registro que no hay servidor de correo y espera la señal sin tocar la cola:
+  los correos quedan pendientes, sin gastar intentos ni marcarse como fallidos. Al definir `KONTO_SMTP_*` y
+  reiniciar, salen los que siguen vigentes. La API también lee `KONTO_SMTP_*` (para el enlace del panel y el
+  estado del sistema), así que la guía pide reiniciar los dos servicios.
+- **Vigencia de un correo en la cola**, contada desde que se encola (`notify.Validity`): una invitación, 48 horas, y
+  un restablecimiento de contraseña, 30 minutos, lo mismo que sus enlaces (una prueba de `auth` lo amarra), porque
+  mandarlo después solo entregaría un enlace vencido. Los avisos sin enlace (seguridad y los de etapas siguientes),
+  7 días.
+- **Al vencer** (`notify.Expire`): un pendiente pasa a fallido con el error «Venció sin enviarse.» (y el último
+  error, si lo hubo), y se borra el contenido cifrado. Lo hacen el worker antes de cada pasada y
+  `konto maintenance` a diario, para que la cola no guarde contenido vencido mientras no hay servidor. No hace falta
+  migración: la vigencia sale del tipo y de `created_at`.
+- **Cambio a D-030: un fallido conserva su contenido cifrado mientras está vigente**, para que el panel pueda
+  reintentarlo (paso 6). Antes se borraba al fallar. Como mucho son 7 días; al vencer lo borra `Expire`.
+- Los reintentos siguen como en la etapa 1 (1, 5 y 15 minutos; 1, 3, 6 y 12 horas: unas 22 horas), no como dice la
+  sección 13.2.
+
+### D-049 — Enlace de invitación en el panel sin servidor de correo
+
+Paso 4 del prompt de la etapa 4.
+
+- **`platform.Service.WithoutMailServer()`** lo llama `konto api` cuando `MailDelivery()` es `none`. Desde entonces,
+  «Reenviar invitación» del panel (`POST /api/v1/admin/users/{id}/resend-invitation`, ahora con manejador propio)
+  no encola el correo: la respuesta trae, además del usuario, `invitation_link`. Es la única vez que se ve, porque
+  la base solo guarda la huella del token; la respuesta lleva `Cache-Control: no-store` y el registro del servidor
+  no anota cuerpos. Con servidor de correo, la respuesta es la de siempre.
+- **No se encola también el correo** cuando se muestra el enlace: el superadministrador ya lo entrega a mano, y si
+  saliera días después, cuando se configure el SMTP, llegaría con un enlace usado.
+- **Al reenviar desde el panel se anulan las invitaciones que seguían en la cola** para ese correo
+  (`notify.CancelPending`, error «Anulado: se generó otro enlace de invitación.»), con o sin servidor: llevaban el
+  enlace anterior, que ya no sirve. Sirve sobre todo para la invitación de la alta del cliente, que espera en la
+  cola. El reenvío del titular no las anula, porque con su alcance la seguridad por fila no le deja modificar la
+  cola; al configurar el SMTP saldrían las dos, y la vieja con un enlace que ya no sirve. Se acepta: el titular no
+  reenvía mientras no hay SMTP salvo por error.
+- **Bitácora:** acción nueva `user.invitation_link_shown` («Enlace de invitación mostrado en el panel») en lugar de
+  `user.invitation_resent`, con la fecha de vencimiento del enlace.
+- **El titular no tiene esta opción:** su reenvío (`/api/v1/client/users/{id}/resend-invitation`) encola como
+  siempre y la invitación espera al SMTP.
+- **Pantalla:** el diálogo del usuario explica que, sin servidor de correo, el enlace se mostrará una sola vez; al
+  terminar muestra el enlace con «Copiar enlace» (`InvitationLinkNotice`). La alta de un cliente no muestra
+  enlace: el prompt lo pide en «Reenviar invitación», y el aviso del panel sin SMTP (paso 6) lo explica.
+
+### D-050 — `konto admin send-test-email` y SMTP local sin cifrar en desarrollo
+
+Paso 5 del prompt de la etapa 4.
+
+- **`konto admin send-test-email --to CORREO`** manda el correo de prueba (`notify.TestEmail`, con la plantilla de
+  la marca, el entorno y la hora) directo por el SMTP de `config.env`, sin pasar por la cola ni abrir la base: así
+  el resultado es inmediato y, si el servidor lo rechaza, la consola muestra su error. Sin `KONTO_SMTP_HOST` explica
+  qué variables llenar y que después hay que reiniciar la API y el worker. No queda en la bitácora: no cambia nada.
+- **SMTP sin cifrar solo en desarrollo y con un servidor de la propia máquina** (`SMTP.LocalPlaintext`, para
+  `localhost`, `127.0.0.1` o `::1` con `KONTO_ENV=dev`). Konto sigue exigiendo TLS en test y prod. Hacía falta para
+  probar con un servidor SMTP local (Mailpit, o el servidor de prueba `notifytest.StartSMTP`) desde el binario
+  compilado: la prueba de la consola y la de punta a punta (paso 15). Si el servidor local ofrece STARTTLS, se usa.
+- **`notifytest.StartSMTP`**: servidor SMTP mínimo, sin cifrar y en 127.0.0.1, que guarda lo que recibe. Lo usan
+  las pruebas de otros paquetes; las de `notify` conservan su servidor propio con TLS.
+
+### D-051 — Cola de correo y estado del sistema en el panel
+
+Pasos 6 y 7 del prompt de la etapa 4. Rutas nuevas del panel: `GET /api/v1/admin/outbox?status=`,
+`POST /api/v1/admin/outbox/{id}/retry` y `GET /api/v1/admin/system`. Pestañas «Correo» (`/admin/correo`) y
+«Sistema» (`/admin/sistema`).
+
+- **Cola** (`notify.ListOutbox`, `CountOutbox`, `RetryFailed`; `platform.Outbox` y `RetryMail`): por estado, hasta
+  100 correos (la cola se limpia a los 30 días) y los totales de cada estado. Solo columnas en claro: destinatario,
+  tipo, estado, intentos, error, fechas y la vigencia. El asunto y los cuerpos nunca salen de la base ni se
+  descifran (una prueba revisa la respuesta cruda). La respuesta trae `delivery` para el aviso sin SMTP.
+- **«Reintentar»** solo para un fallido vigente que conserva su contenido (D-048): vuelve a pendiente con los
+  intentos en cero y queda en la bitácora (`mail.retried`, categoría nueva «Correo», con destinatario y tipo). Uno
+  vencido o anulado responde 409.
+- **Estado del sistema** (paquete nuevo `internal/system`, opción `System` de la API): versión del binario, entorno,
+  última migración aplicada (de `schema_migrations`) y la que espera el binario, entrega del correo (servidor y
+  puerto, nunca el usuario ni la contraseña) con pendientes, fallidos y el pendiente más antiguo; `pdftotext`,
+  `pdftoppm` y `tesseract` (ruta configurada o el `PATH`, versión de la primera línea que escriben, sin shell y con
+  5 segundos como máximo); espacio libre y total de `KONTO_DATA_DIR` (`statfs`); y el último respaldo correcto.
+- **Marca del respaldo:** el script de respaldo escribe `KONTO_DATA_DIR/backup-status.json` al terminar bien
+  (`finished_at`, `dump`, `dump_bytes`). Va en la carpeta de datos porque es la que el servicio puede leer con su
+  endurecimiento. Konto solo la lee. Si tiene más de 26 horas, el panel avisa que el respaldo está atrasado.
+- **Avisos en pantalla:** sin servidor de correo, la cola y el estado explican que los correos esperan, cuánto
+  valen y que el enlace de invitación se copia desde «Reenviar invitación»; con menos del 10 % de disco libre o sin
+  respaldo, el estado lo dice.
+- La cola de importaciones de la sección 16 va con la importación (etapa 6).
+
+### D-052 — Respaldo diario y prueba de restauración con un solo script
+
+Paso 11 del prompt de la etapa 4 y sección 17.3. `deploy/konto-backup.sh` con dos órdenes: `backup` (la corre
+el temporizador del VPS) y `restore-test`. Es el mismo archivo en la Mac y en el VPS, y lo prueba
+`internal/e2e/backup_acceptance_test.go` con la base temporal de la prueba de punta a punta.
+
+- **Configuración** igual que el binario: variables de entorno o `--env-file` (mismas reglas de lectura; el
+  entorno gana). Usa `KONTO_OWNER_DATABASE_URL` y `KONTO_DATA_DIR`. Variables nuevas, opcionales y solo del
+  script: `KONTO_BACKUP_DIR` (por omisión `backups` junto a `KONTO_DATA_DIR`: `/srv/konto/test/backups`),
+  `KONTO_BACKUP_KEEP_DAYS` (14) y `KONTO_PG_BIN` (por omisión `/usr/lib/postgresql/18/bin`, Homebrew o el
+  `PATH`; exige `pg_dump` 18 o posterior).
+- **Rol dueño** para `pg_dump`: es dueño de todas las tablas y no está sujeto a la seguridad por fila (no se usa
+  `FORCE ROW LEVEL SECURITY`). La contraseña va en `PGPASSWORD` y no en la línea de comandos, que se ve con `ps`.
+- **Cada respaldo** es una carpeta con la fecha UTC: `<base>-<fecha>.dump` (formato custom, comprobado con
+  `pg_restore --list`), `uploads.tar` (si existe `KONTO_DATA_DIR/uploads`; ya va cifrado), `MANIFEST` (versión de
+  esquema, número de tablas, tamaños) y `SHA256SUMS`. Se arma en `.partial-<fecha>` y se renombra al terminar;
+  un candado evita dos corridas a la vez (`flock` en Linux; en la Mac, que no lo tiene, una carpeta con el número
+  de proceso). Permisos solo del dueño (umask 077).
+- **Retención** de 14 días por el nombre de la carpeta, solo después de un respaldo correcto y nunca sobre el
+  recién hecho ni sobre carpetas con otro nombre: un fallo no borra nada.
+- **Marca** `backup-status.json` (D-051) con permisos 0644, porque la escribe otro usuario y la API la lee. La
+  carpeta de datos es del usuario del servicio y el script corre como root: el temporal lleva nombre al azar, se
+  crea sin pisar nada que exista y se renombra encima de la marca sin seguir enlaces (D-057).
+- **`restore-test`** restaura el más reciente (o `--from`) en una base temporal (por omisión
+  `<base>_restore_test`) en una sola transacción, comprueba sumas SHA-256, versión de esquema, número de tablas y
+  archivos subidos, lista las filas por tabla y borra la base al terminar (salvo `--keep`). Nunca usa la base del
+  entorno, y una base que ya existe solo se acepta si es del rol dueño y está vacía. Si no existe y el rol no
+  tiene `CREATEDB` (el caso del VPS, donde no se le da), indica el `createdb` que corre el propietario con el
+  usuario `postgres`. El catálogo se consulta en la base del entorno o, si ya no existe (emergencia), en
+  `postgres` o `template1`.
+- La copia fuera del VPS sigue pendiente del propietario (sección 17.3); la guía lo dice junto con el respaldo de
+  `KONTO_DATA_KEY`.
+
+### D-053 — Archivos de despliegue: usuarios, permisos, endurecimiento y Nginx
+
+Pasos 8 y 12 del prompt de la etapa 4. No se encontraron los archivos de despliegue de ADEL POS Cloud en la Mac
+(su carpeta solo tiene documentos), así que la envoltura y las unidades siguen la sección 17.2 de la
+especificación.
+
+- **Quién corre qué.** La API y el worker corren como `konto-test` (sin shell ni home) y solo reciben
+  `config.env`. El mantenimiento y el respaldo necesitan `owner.env` y corren como root endurecido, no como
+  `konto-test`: un proceso del mismo usuario que la API pondría la conexión del dueño al alcance de la API (podría
+  leer su entorno en `/proc`), y los respaldos quedan en una carpeta `root:root 0700` que la API no puede leer ni
+  borrar. El mantenimiento corre sin ninguna capacidad; el respaldo conserva solo `CAP_DAC_READ_SEARCH` (leer la
+  carpeta de datos) y `CAP_DAC_OVERRIDE` (escribir la marca en ella), y no recibe `config.env` (no necesita
+  `KONTO_DATA_KEY`). Si el mantenimiento llega a borrar archivos (PDF a los 30 días, etapa 6), se le dará
+  entonces la capacidad y la carpeta de datos.
+- **Permisos de la configuración.** `config.env` y `owner.env` son `root:root 0600`: systemd los lee como root
+  antes de arrancar cada servicio y la envoltura se usa con `sudo`. Sustituye el «solo root y el grupo del
+  servicio» de la sección 17.2: el grupo no necesita leerlos.
+- **Endurecimiento** común: `ProtectSystem=strict` con escritura solo donde hace falta, `PrivateTmp`,
+  `PrivateDevices`, `ProtectProc=invisible`, `NoNewPrivileges`, sin capacidades, filtro `@system-service` sin
+  `@privileged` (con `EPERM` en lugar de matar el proceso), `MemoryDenyWriteExecute` y familias de direcciones
+  limitadas. La API, el mantenimiento y el respaldo solo pueden hablar con la propia máquina
+  (`IPAddressAllow=localhost`); el worker sale a internet por el SMTP. La API y el worker además con
+  `PrivateUsers`. No se usa `ProcSubset=pid` porque `tesseract` puede leer `/proc` para contar procesadores.
+- **Temporizadores** en hora de Monterrey: mantenimiento a las 03:30 y respaldo a las 04:15, con hasta 10 minutos
+  al azar y `Persistent=true`.
+- **Envoltura `/usr/local/bin/konto-test`**: corre el binario con `config.env` y `owner.env`; exige `sudo` salvo
+  para `version` y `help`, rechaza `api` y `worker` (son servicios) y pasa `backup` y `restore-test` al script de
+  respaldo.
+- **Nginx**: sitio propio con zonas `konto_test_*`. Límite de 10 peticiones por minuto por IP con ráfagas de 20 en
+  las seis rutas de acceso (`login`, `login/2fa`, `password/forgot`, `password/reset`, `link/check`,
+  `invitation/accept`): más holgado que el de Konto (20 intentos por IP cada 15 minutos y bloqueo de la cuenta a
+  los 5 fallos), para que una persona siempre reciba el mensaje de Konto y Nginx solo corte ráfagas. Las
+  respuestas 429 y 413 de Nginx usan el formato de error de Konto. Los encabezados de seguridad los pone Konto
+  y no se repiten. Solo se comprimen los archivos de `/assets/`, no las respuestas de la API (BREACH): el sitio
+  apaga `gzip`, que el `nginx.conf` de Ubuntu enciende para todos. Sin `http2` en `listen`: en Nginx 1.24 vale
+  para todo el puerto 443 y cambiaría los sitios de ADEL POS Cloud. El certificado se saca antes con
+  `certbot certonly --nginx` y un `--deploy-hook` que recarga Nginx.
+- Probado en la Mac: el sitio de Nginx con `nginx -t` y en marcha contra un servidor de eco (límite, 429, 413,
+  redirección y `X-Forwarded-For`); las unidades de systemd no se pueden verificar sin Linux: la guía pide
+  `systemd-analyze verify` y `systemd-analyze security` en el VPS.
+
+### D-054 — PWA: manifiesto, íconos y service worker solo con la estructura
+
+Paso 13 del prompt de la etapa 4 y sección 15.2.
+
+- **Manifiesto** `web/public/manifest.webmanifest`: `standalone`, inicio y alcance `/`, `es-MX`, fondo y color de
+  tema `#ffffff` (los mismos de la etiqueta `theme-color` del tema claro, para que no cambie de color al cargar;
+  el tema oscuro lo siguen ajustando las etiquetas de `index.html`). La CSP ya lo permite (`manifest-src 'self'`,
+  D-017) y el service worker entra por `script-src 'self'`: no cambia la política.
+- **Íconos** generados con `scripts/pwa-icons.sh` (ImageMagick) desde `docs/marca/` y guardados en el
+  repositorio: el isotipo de 192 y 512 (propósito `any`), el primer plano de Android sobre blanco `#FFFFFF` como
+  `maskable` (192 y 512; el original ya trae el margen de seguridad) y el ícono de iOS a 180×180 como
+  `apple-touch-icon` (antes era la copia de 1024). Etiquetas de iOS en `index.html` para abrirla como app.
+- **Service worker sin dependencias nuevas.** Plantilla `web/serviceWorker/sw.js`; el complemento de Vite
+  `web/build/serviceWorker.ts` escribe `dist/sw.js` con la lista de archivos de la compilación (index.html, JS,
+  CSS, fuentes, imágenes y los de `public/`) y una versión calculada de esa lista y del contenido de lo que no
+  lleva huella en el nombre. Instala la lista en `konto-shell-<versión>`, borra los cachés anteriores al
+  activarse, abre las páginas siempre desde la red (sin conexión, `index.html` guardado, que muestra «No se pudo
+  conectar») y sirve del caché solo los archivos de la lista. Nunca atiende `/api/`, otros métodos ni otros
+  dominios, y no guarda ninguna respuesta en tiempo de ejecución: no hay datos que guardar. Se registra solo en la
+  compilación de producción (`src/lib/serviceWorker.ts`). Se descartó `vite-plugin-pwa` por no sumar una
+  dependencia para algo de 100 líneas.
+- Pruebas en `web/build/serviceWorker.test.ts`: la lista y la versión, y el service worker compilado corrido en un
+  contexto aislado con caché y red de mentira (instalación, activación, que nunca toca la API, páginas sin
+  conexión y archivos desde el caché).
+
+### D-055 — Paquete para el VPS y guía de despliegue
+
+Pasos 9 y 10 del prompt de la etapa 4. Guía en `docs/DEPLOY_TEST_UBUNTU_24_04.md`.
+
+- **`scripts/build.sh --vps amd64|arm64`** arma `bin/konto-<versión>-linux-<arq>.tar.gz` y su `.sha256`: el
+  binario (`CGO_ENABLED=0`, `-trimpath`), el script de respaldo, la envoltura, las unidades, el sitio de Nginx,
+  los dos ejemplos y un `SHA256SUMS` interno. Sin metadatos de la Mac y con dueño root. La guía compara la suma
+  impresa en la Mac con la del VPS (el `.sha256` viaja con el paquete y por sí solo no prueba nada).
+- **Secretos sin pasar por la línea de comandos:** la guía los genera en variables de la sesión y escribe
+  `config.env`, `owner.env` y el SQL de los roles por la entrada estándar (`sudo tee`, `psql <<EOF`), con
+  `log_statement`, `log_min_duration_statement` y `log_min_error_statement` apagados en esa sesión para que
+  PostgreSQL no registre las contraseñas. La llave se copia al gestor de contraseñas en ese momento.
+- **Base:** además de lo de la sección 17.2, `REVOKE ALL ON DATABASE konto_test FROM PUBLIC` y `CONNECT` solo
+  para el rol de la aplicación (el dueño la tiene por serlo): los roles de ADEL POS Cloud no pueden conectarse.
+- **Actualización:** se detienen el worker y la API (unos minutos fuera de línea), se respalda, se guarda el
+  binario anterior, se migra y se arranca. La API se detiene porque un binario viejo no acepta el esquema nuevo.
+- **Restauración de emergencia:** como `postgres`, sobre una base nueva y vacía, en una sola transacción, después
+  de probar el respaldo con `restore-test --from`. El respaldo se lee con `sudo` y se pasa por la entrada
+  estándar (comprobado en la Mac).
+
+### D-056 — Revisión para exponer Konto en internet
+
+Paso 14 del prompt de la etapa 4. Se revisó el código y se probó en la Mac el binario en modo `test` detrás del
+sitio de Nginx de `deploy/` (certificado de prueba y la base local).
+
+Confirmado sin cambios:
+
+- **Encabezados** de Konto en todas las respuestas: CSP sin nada en línea ni de otros dominios, `nosniff`,
+  `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options: DENY`, COOP, CORP y HSTS de un año fuera de
+  desarrollo. Nginx no los repite y no dice su versión (`server_tokens off`).
+- **Cookies** `__Host-konto_session`, `__Host-konto_trusted` y `__Host-konto_device`: `Secure`, `HttpOnly`,
+  `SameSite=Lax`, `Path=/` y sin dominio fuera de desarrollo (cubierto por las pruebas de `httpapi`).
+- **IP real:** `X-Forwarded-For` lo escribe Nginx y Konto lo lee de derecha a izquierda solo si la conexión viene
+  de un proxy de confianza.
+- **Tamaños y tiempos:** 64 KB por petición JSON en Konto y 20 MB en Nginx (respuesta 413 con el formato de
+  Konto); `ReadHeaderTimeout` 10 s, `ReadTimeout` 30 s, `WriteTimeout` 60 s y encabezados de hasta 64 KB. Nginx
+  recibe el cuerpo completo antes de pasarlo, así que una subida lenta no ocupa a Konto.
+- **Errores:** solo salen los mensajes fijos de errores conocidos; lo demás es un 500 genérico con el
+  identificador de la petición y el detalle en el registro. Los pánicos se recuperan igual. La API responde
+  siempre `Cache-Control: no-store` y el service worker no la toca (D-054).
+- **Origen:** las peticiones que modifican datos sin el `Origin` de `KONTO_PUBLIC_URL` se rechazan.
+
+Cambio:
+
+- **Aviso por proxy sin declarar** (`Config.ProxyWithoutTrust`): fuera de desarrollo, si la API escucha en una
+  dirección local y `KONTO_TRUSTED_PROXIES` está vacío, avisa al arrancar. Sin esa variable, detrás de Nginx
+  todos los usuarios tendrían la IP del proxy y compartirían el límite de intentos por IP: un solo atacante
+  bloquearía el acceso de todos.
+
+Aceptado:
+
+- `/api/v1/health` dice la versión. El código es público y la guía la usa para comprobar las instalaciones.
+
+### D-057 — Revisión independiente de los archivos de despliegue y la guía
+
+Paso 16 del prompt de la etapa 4. Un agente revisó, sin ver mis conclusiones, `deploy/`, `scripts/build.sh` y la
+guía. Cada hallazgo se comprobó contra el código antes de corregirlo.
+
+Corregido:
+
+- **Marca del respaldo escrita como root en una carpeta ajena (importante).** El temporal tenía un nombre fijo
+  (`.backup-status.json.tmp`) dentro de la carpeta de datos, que es de `konto-test`, y después se le aplicaba
+  `chmod`. Quien controlara ese usuario podía dejar ahí un enlace simbólico y hacer que root escribiera o cambiara
+  permisos de cualquier archivo; con `sudo konto-test backup`, sin el aislamiento de systemd, en todo el sistema.
+  Ahora el temporal lleva un nombre al azar y se crea con `noclobber`, con 0644 desde la máscara, y se renombra con
+  `mv -T` (GNU) o `mv -h` (Mac) para no entrar en una carpeta si la marca apunta a una. Si falla, el respaldo ya
+  quedó y solo se avisa. La prueba de aceptación prepara los dos enlaces y comprueba que no se escribió a través
+  de ellos.
+- **Restauración de emergencia sin la base del entorno (importante).** `restore-test` consultaba el catálogo en
+  `konto_test`, que en una emergencia puede no existir. Ahora usa `postgres` o `template1` si no puede abrirla
+  (cubierto por la prueba de aceptación), y la guía usa `dropdb --if-exists`.
+- **Candado con `flock`** en Linux (el de carpeta podía dejar entrar a dos corridas que encontraran a la vez un
+  candado viejo); la carpeta queda solo para la Mac.
+- **Variables de limpieza definidas desde el inicio** del script, y decodificación de `%XX` de la contraseña con
+  `sed`, porque bash 5.2 cambió el reemplazo de `${var//...}`.
+- **Nginx:** `gzip off` en el sitio, `text/javascript` en los tipos comprimidos de `/assets/` y sin `http2` en
+  `listen` (D-053).
+- **Guía:** `sudo` en `certbot plugins` y `journalctl`; `createdb --template=template0 --encoding=UTF8`; la escala
+  real de `systemd-analyze security`, y el texto exacto del registro del respaldo.
+- Además, `backupEntries` de la prueba ignora los archivos ocultos: en Linux el archivo de `flock` se queda en la
+  carpeta de respaldos.
+
+Confirmado sin cambios: las directivas de systemd, la semántica de las ubicaciones de Nginx, los arreglos vacíos
+con bash 3.2, `PGPASSWORD`, la retención, que la restauración nunca toca la base real y que las salidas que cita
+la guía coinciden con el código. Sin probar: `flock`, `mv -T` y las unidades en Linux (no hay Linux en la Mac);
+los cubre la verificación de la guía en el VPS.

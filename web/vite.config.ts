@@ -3,11 +3,15 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
+// Con la extensión: así lo pide el cargador nativo de configuración de Vite.
+import { kontoServiceWorker } from "./build/serviceWorker.ts";
+
 // Dirección de la API en desarrollo. La define scripts/dev.sh; si no, es la de costumbre.
 const apiUrl = process.env.KONTO_DEV_API_URL ?? "http://127.0.0.1:8720";
 
 export default defineConfig({
-  plugins: [react()],
+  // kontoServiceWorker escribe dist/sw.js al compilar (PWA, D-054).
+  plugins: [react(), kontoServiceWorker()],
   server: {
     port: 5173,
     strictPort: true,

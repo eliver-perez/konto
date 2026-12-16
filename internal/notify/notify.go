@@ -35,6 +35,8 @@ const (
 	KindTwoFactorReset           = "two_factor_reset"
 	KindRecoveryCodesRegenerated = "recovery_codes_regenerated"
 	KindRecoveryCodeUsed         = "recovery_code_used"
+	// KindTest es el correo de prueba de «konto admin send-test-email». No pasa por la cola.
+	KindTest = "test"
 )
 
 // sealPurpose es el propósito con el que se deriva de la llave maestra la llave de la cola.

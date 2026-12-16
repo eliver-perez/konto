@@ -643,6 +643,18 @@
   font-size: var(--text-sm);
 }
 
+/* Enlace de invitación que el panel muestra una sola vez cuando no hay servidor de correo. */
+.invitation-link {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* --- Bitácora ------------------------------------------------------------------------ */
 
 /* Antes y después de los campos de un registro, un campo por renglón. */

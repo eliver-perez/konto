@@ -2,79 +2,65 @@
 
 ## 1. Etapa vigente
 
-**Etapa 3 — Catálogos, cuentas, tarjetas, categorías, movimientos e ingresos** (versión 0.3.0).
-**Etapa terminada** el 15 de diciembre de 2026; falta que el propietario haga el commit y la etiqueta `v0.3.0`.
-Siguiente: **Etapa 4 — Despliegue de pruebas en el VPS, respaldos y PWA**,
-`docs/etapas/ETAPA_04_despliegue_pruebas.md`.
-Prompt: `docs/etapas/ETAPA_03_cuentas_y_movimientos_v2.md` (sustituye al de la v1, que el propietario borró).
-La etapa 2 está en el commit `bb363f8` con la etiqueta `v0.2.0`: las migraciones 0001 a 0004 ya no se editan.
+**Etapa terminada: Etapa 4 — Despliegue de pruebas en el VPS, respaldos, PWA y estado del sistema** (versión
+0.4.0). Prompt: `docs/etapas/ETAPA_04_despliegue_pruebas_v2.md`. Falta que el propietario haga el commit, la
+etiqueta `v0.4.0` y la instalación en el VPS con `docs/DEPLOY_TEST_UBUNTU_24_04.md` (lista en `AVANCE.md`).
 
-## 2. Plan de la etapa 3
+**Siguiente etapa:** `docs/etapas/ETAPA_05_tarjetas_msi_avisos.md` (periodos de tarjeta, pagos, meses sin
+intereses y avisos de pago; versión 0.5.0). La siguiente sesión empieza leyendo ese prompt completo y reescribe
+este archivo para la etapa 5.
+
+## 2. Plan de la etapa 4
 
 Entre paréntesis, el número de paso del prompt.
 
-Parte A — ajustes a la etapa 2 (migración `0005_ajustes_del_titular.sql`, D-036):
-- [x] A. (1) Exigir dos pasos solo con los dos pasos activos: función de la base, servicio, pantalla, pruebas.
-- [x] B. (2) "N de M usuarios" y botón "Invitar usuario" desactivado en el límite.
-- [x] C. (3) Cancelar invitación pendiente (libera lugar y correo) y tope de 10 envíos al día por cliente en su
-      zona horaria, con bitácora y pruebas de integración.
+Parte A — ajustes a la etapa 3:
+- [x] A. (1) Fuente propuesta en la captura rápida de ingreso: la más cercana a hoy sin ingreso en el mes; si
+      no hay, la última que usó el usuario; si no, ninguna (D-046). `GET …/income-sources/suggested`.
+- [x] B. (2) Prueba que reproduce la carrera de la doble verificación de saldo; comprobar que falla sin el
+      candado de D-045 y pasa con él (D-047).
 
-Parte B — cuentas y movimientos (backend; migración `0006`):
-- [x] D. (4) Migración: catálogos, cuentas, plásticos, categorías, movimientos, transferencias, reglas, tipos de
-      cambio, fuentes de ingreso y verificaciones de saldo; índices, seguridad por fila, permisos por columna.
-      Medir el costo de `konto_space_role` por fila (nota de D-031). Pruebas de seguridad por fila.
-- [x] E. (5) Datos iniciales del espacio (categorías 7.10 y cuenta Efectivo), también para los espacios que ya existen.
-- [x] F. (11) `merchant_key` (sección 12.1) con pruebas: `internal/merchant`.
-- [x] G. (6) Catálogo de bancos y monedas en el panel: servicio y rutas `/api/v1/admin/catalog...` y
-      `GET /api/v1/catalog` (`internal/platform/catalog.go`). La pantalla del panel va en el paso O.
-- [x] H. (7) Cuentas y tarjetas con plásticos; categorías del espacio (alta, edición, archivo): `internal/ledger`,
-      rutas `/api/v1/spaces/{id}/accounts…` y `/categories…`, pruebas en `internal/httpapi/ledger_config_test.go`.
-- [x] I. (8, 10) Movimientos: captura, edición, borrado lógico, lista con filtros y búsqueda, detalle con
-      historial; monedas y tipos de cambio manuales; el Editor solo toca lo suyo (`transactions.go`,
-      `exchange_rates.go`, pruebas en `internal/httpapi/transactions_test.go`).
-- [x] J. (9) Transferencias, pagos de tarjeta y retiros de efectivo (dos patas que se crean y borran juntas):
-      `transfers.go`, pruebas en `internal/httpapi/transfers_test.go`.
-- [x] K. (12) Reglas de categorización, palabras clave de intereses y comisiones, "¿aplicar a futuros?":
-      `rules.go`, rutas `/rules…`, pruebas en `internal/httpapi/rules_test.go`.
-- [x] L. (13) Fuentes de ingreso; esperado contra recibido por mes: `income.go`, `money.go` (moneda base),
-      rutas `/income-sources…` y `/income?month=`, pruebas en `internal/httpapi/income_test.go`.
-- [x] M. (14, 15, 16) Saldos, verificación de saldo con ajuste "Sin registrar", tablero provisional y las 8
-      categorías de la captura rápida: `balances.go`, `dashboard.go`, `quick.go`; pruebas en
-      `internal/httpapi/balances_test.go` y `quick_test.go`. El backend de la etapa está completo.
+Parte B — correo sin SMTP:
+- [x] C. (3) Worker sin `KONTO_SMTP_*`: no envía, los pendientes no gastan reintentos ni fallan, aviso único
+      al arrancar; vigencia por tipo y `notify.Expire` en worker y mantenimiento (D-048).
+- [x] D. (4) "Reenviar invitación" en el panel muestra el enlace una vez sin SMTP (solo superadministrador,
+      bitácora, anula el anterior); el titular no tiene esta opción (D-049).
+- [x] E. (5) `konto admin send-test-email --to`; SMTP local sin cifrar solo en dev (D-050).
 
-Parte C — frontend:
-- [x] N. (17) Componente de lista responsivo: `DataList` (tabla en escritorio, `CardList` bajo 640 px, con
-      `useNarrowScreen`); las 10 listas de la etapa 2 y del panel ya lo usan. Columnas con `card` (title, aside,
-      actions, hidden); `renderCard` y `cardLink` para tarjetas propias. Pruebas en `base.test.tsx`.
-- [x] O. Catálogo en el panel (`/admin/catalogo`); cuentas y tarjetas (`/cuentas`, `/tarjetas`, `/cuentas/:id`,
-      con verificación de saldo y plásticos; guardia `SpaceRequired`); categorías, reglas y tipos de cambio en
-      `/espacio/…`. Datos de prueba en `web/src/test/ledgerFixtures.ts`; pruebas `accounts.test.tsx`,
-      `ledgerSettings.test.tsx`, `catalog.test.tsx`.
-- [x] P. Movimientos (`web/src/pages/movements`): lista `/movimientos` con filtros en la dirección (panel y
-      resumen en el celular), detalle `/movimientos/:id` con historia, editar, borrar y restaurar,
-      «¿aplicar a futuros?», captura completa (`TransactionDialog`, lógica en `transactionForm.ts`) y
-      transferencias. Pruebas `movements.test.tsx` y `transactionForm.test.ts`.
-- [x] Q. (14) Captura rápida `/capturar` (`pages/capture`), ingresos `/ingresos` (`pages/income`) y tablero
-      provisional en el inicio (`pages/home/MonthDashboard.tsx`). Se retiró «Próximamente». `npm run build` pasa.
-- [x] R. Revisión en Chrome a 390 × 844 y 1280 × 900, claro y oscuro: sin desborde ni errores de consola.
-      Ajustes anotados al final de D-044 (`.facts`, tarjetas en el celular, pestañas, transferencias).
+Parte C — panel:
+- [x] F. (6) Cola de correo: pendientes, enviados recientes y fallidos sin descifrar nada; "Reintentar" en
+      fallidos vigentes; aviso sin SMTP. API y pantalla (D-051).
+- [x] G. (7) Estado del sistema: versión, última migración, entorno, SMTP, `pdftotext`/`pdftoppm`/`tesseract`
+      con versión, espacio libre, último respaldo (`KONTO_DATA_DIR/backup-status.json`); `internal/system` (D-051).
 
-Parte D — cierre:
-- [x] S. (18) `internal/e2e/ledger_acceptance_test.go` (`TestLedgerAcceptance`): ajustes de la parte A y
-      criterios de aceptación (saldos, tablero, dólares, ajuste «Sin registrar», Editor, borrar transferencia).
-- [x] T. (19) Pruebas del paso 19, comprobaciones, revisión independiente (D-045), versión 0.3.0, `AVANCE.md`
-      y reporte.
+Parte D — despliegue:
+- [x] H. (11) `deploy/konto-backup.sh` (`backup` y `restore-test`), probado en la Mac y en la prueba de punta
+      a punta `internal/e2e/backup_acceptance_test.go` (D-052).
+- [x] I. (12) `konto maintenance` también borra `invitation_sends` de más de 7 días (`platform.PurgeInvitationSends`);
+      lo demás de las etapas 2 y 3 no vence. Unidad y timer en `deploy/systemd/` (D-053).
+- [x] J. (13) PWA: `web/public/manifest.webmanifest`, íconos con `scripts/pwa-icons.sh`, service worker de
+      `web/serviceWorker/sw.js` escrito por `web/build/serviceWorker.ts` al compilar (D-054).
+- [x] K. (8) `deploy/systemd/` (api, worker, mantenimiento y respaldo con timers), `deploy/nginx/`, ejemplos con
+      SMTP vacío (prueba `TestDeployExamplesLoad`) y envoltura `deploy/konto-test` (D-053).
+- [x] L. (9, 10) `docs/DEPLOY_TEST_UBUNTU_24_04.md` y `scripts/build.sh --vps amd64|arm64` (D-055).
+- [x] M. (14) Revisión para internet: todo confirmado; aviso nuevo si falta `KONTO_TRUSTED_PROXIES` detrás de
+      un proxy (`Config.ProxyWithoutTrust`) (D-056).
+
+Parte E — cierre:
+- [x] N. (15) `internal/e2e/mail_acceptance_test.go` (sin SMTP → cola, estado, enlace; worker reiniciado con
+      `notifytest.StartSMTP` envía; `send-test-email`). `scripts/e2e.sh` pasa completo (5 pruebas).
+- [x] O. (16) Comprobaciones, revisión independiente, versión 0.4.0, `AVANCE.md` y reporte (con la lista de
+      pasos del propietario en el VPS y la confirmación de que no entró nada de `.local/` ni secretos).
 
 ## 3. En curso
 
-Nada. Etapa 3 terminada: todas las comprobaciones pasan (Go con la base, 23 archivos y 309 pruebas de Vitest,
-build, y las tres pruebas de `scripts/e2e.sh`). El reporte está en `AVANCE.md`.
+Nada. La etapa 4 quedó completa: batería de Go con base, frontend, `scripts/e2e.sh` (5 de 5 con 0.4.0) y paquete
+del VPS en verde después de la revisión independiente (D-057).
 
 ## 4. Siguiente paso
 
-Etapa 4. Primera sesión: confirmar que el propietario hizo el commit y la etiqueta `v0.3.0`. Desde ahí, las
-migraciones 0005 y 0006 ya no se editan. Leer completo `docs/etapas/ETAPA_04_despliegue_pruebas.md` y rehacer
-este archivo para la etapa 4.
+Empezar la etapa 5: leer completo `docs/etapas/ETAPA_05_tarjetas_msi_avisos.md`, comprobar que el commit de la
+etapa 4 existe (`git log --oneline -1`) y rehacer este archivo con el plan de la etapa 5.
 
 ## 5. Comandos
 
@@ -86,26 +72,24 @@ cd web && npm run lint && npm run typecheck && npm test && npm run build
 scripts/e2e.sh                                            # compila bin/konto y corre las pruebas de punta a punta
 go run ./cmd/konto migrate                                # aplica migraciones a konto_dev
 go run ./cmd/konto api                                    # API y frontend en http://127.0.0.1:8720
+deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env backup        # respaldo en .local/backups
+deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env restore-test  # restaura en base temporal
 ```
 
-Si `web/node_modules` no existe: `cd web && npm ci`. Las pruebas de integración crean sus propias bases
-temporales; `konto_dev` solo cambia con `konto migrate`.
+Si `web/node_modules` no existe: `cd web && npm ci`.
 
 ## 6. Decisiones
 
-D-001 a D-028 (etapa 1), D-029 a D-035 (etapa 2). Etapa 3: D-036 (ajustes del titular), D-037 (tablas de cuentas y movimientos), D-038 (catálogo y
-configuración financiera por la API), D-039 (movimientos),
-D-040 (transferencias), D-041 (reglas), D-042 (ingresos), D-043 (saldos, tablero y captura rápida), D-044 (pantallas
-de finanzas), D-045 (revisión independiente). La siguiente es D-046.
+D-001 a D-028 (etapa 1), D-029 a D-035 (etapa 2), D-036 a D-045 (etapa 3). Etapa 4: D-046 (fuente propuesta), D-047
+(carrera de la verificación de saldo), D-048 (correo sin SMTP y vigencia), D-049 (enlace en el panel),
+D-050 (`send-test-email` y SMTP local en dev), D-051 (cola y estado en el panel), D-052 (respaldo y
+restauración), D-053 (archivos de despliegue), D-054 (PWA), D-055 (paquete y guía), D-056 (revisión para internet), D-057 (revisión independiente). La
+siguiente es D-058.
 
 ## 7. Problemas abiertos
 
-- `konto_dev` sigue solo con la migración 0001: el propietario aplica las siguientes con `bin/konto migrate`.
-- Para el VPS (etapa 4): `konto worker` y `konto admin reset-2fa` exigen `KONTO_DATA_KEY`; migrar con la cola
-  de correo vacía (los pendientes quedan como fallidos).
-- Fuera de esta etapa (prompt): periodos de tarjeta, MSI, importación, CFDI, recurrentes, topes, vista de la
-  cola de correo y estado del sistema. El abono a tarjeta sin cuenta de origen (sección 9.2) va con los periodos.
-- Riesgo aceptado (D-045): capturar en el mismo instante en que el Titular mueve el inicio de una cuenta puede dejar
-  un movimiento anterior; se revisa con los periodos de tarjeta (etapa 5).
-- Dudas para el propietario (sección 5 de la etapa 3 en `AVANCE.md`): el Editor verifica saldos, «¿Aplicar a
-  futuros?» para cualquier movimiento y la fuente que propone la captura rápida de ingreso.
+- Del propietario: instalación en el VPS; ahí se comprueban `systemd-analyze`, `flock` y `mv -T` del respaldo,
+  HTTPS y la PWA en los teléfonos. Dudas abiertas en `AVANCE.md` (copia fuera del VPS, proveedor de correo,
+  servicios como root).
+- Riesgo aceptado (D-045): capturar en el instante en que el Titular mueve el inicio de una cuenta; se revisa
+  con los periodos de tarjeta (etapa 5).

@@ -10,6 +10,11 @@
 #   Etapa 2: crear espacios, invitar usuarios hasta el límite, asignar roles por espacio,
 #            revocar un acceso, exigir la verificación en dos pasos, cambiar de app
 #            autenticadora, y revisar la cola de correo cifrada y la bitácora del espacio.
+#   Etapa 3: cuentas, tarjetas, movimientos, transferencias, ingresos y verificación de saldo.
+#   Etapa 4: arrancar sin servidor de correo (los correos esperan en la cola, el panel muestra
+#            la cola, el estado del sistema y el enlace de invitación) y enviarlos al reiniciar el
+#            worker con un SMTP de prueba; respaldo diario y prueba de restauración con
+#            deploy/konto-backup.sh.
 #
 # Uso:
 #   scripts/e2e.sh                compila el binario y corre las pruebas

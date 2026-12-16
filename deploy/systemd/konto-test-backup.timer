@@ -1,0 +1,18 @@
+# Konto, entorno de pruebas: arranca konto-test-backup.service cada día de madrugada (hora de
+# Monterrey), después del mantenimiento. Si el VPS estaba apagado a esa hora, corre al encender
+# (Persistent). El panel avisa si el último respaldo correcto tiene más de 26 horas.
+#
+# Se activa con: sudo systemctl enable --now konto-test-backup.timer
+# Próxima corrida: systemctl list-timers 'konto-test-*'
+
+[Unit]
+Description=Konto (pruebas): respaldo diario
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 America/Monterrey
+RandomizedDelaySec=10min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
