@@ -35,6 +35,8 @@ const (
 	KindTwoFactorReset           = "two_factor_reset"
 	KindRecoveryCodesRegenerated = "recovery_codes_regenerated"
 	KindRecoveryCodeUsed         = "recovery_code_used"
+	// KindPaymentDue es el aviso de límite de pago de una tarjeta (sección 13.2, etapa 5).
+	KindPaymentDue = "payment_due"
 	// KindTest es el correo de prueba de «konto admin send-test-email». No pasa por la cola.
 	KindTest = "test"
 )

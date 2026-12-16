@@ -221,6 +221,24 @@ func (server *Server) routes() []route {
 		app("GET", "/api/v1/spaces/{space_id}/accounts/{account_id}/balance-checks", server.handleListBalanceChecks),
 		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/balance-checks", server.handleCheckBalance),
 		app("GET", "/api/v1/spaces/{space_id}/dashboard", server.handleDashboard),
+
+		// Tarjetas de crédito (sección 9): periodos con su estado, datos del estado de cuenta,
+		// abonos sin cuenta de origen y meses sin intereses.
+		app("GET", "/api/v1/spaces/{space_id}/cards", server.handleListCards),
+		app("GET", "/api/v1/spaces/{space_id}/cards/{account_id}", server.handleGetCard),
+		app("PUT", "/api/v1/spaces/{space_id}/cards/{account_id}/periods/{period_id}", server.handleUpdateCardPeriod),
+		app("POST", "/api/v1/spaces/{space_id}/cards/{account_id}/credits", server.handleCreateCardCredit),
+		app("GET", "/api/v1/spaces/{space_id}/cards/{account_id}/installment-plans", server.handleListInstallmentPlans),
+		app("POST", "/api/v1/spaces/{space_id}/cards/{account_id}/installment-plans", server.handleCreateInstallmentPlan),
+		app("POST", "/api/v1/spaces/{space_id}/installment-plans/{plan_id}/cancel", server.handleCancelInstallmentPlan),
+		app("DELETE", "/api/v1/spaces/{space_id}/installment-plans/{plan_id}", server.handleDeleteInstallmentPlan),
+		app("GET", "/api/v1/spaces/{space_id}/installment-commitments", server.handleInstallmentCommitments),
+
+		// «Mis avisos» (sección 13.2): cada usuario activa o desactiva los avisos de cada uno de
+		// sus espacios. Son rutas de la aplicación, no de Mi cuenta: tocan los espacios, así que
+		// piden los dos pasos activos a quien está obligado.
+		app("GET", "/api/v1/account/notifications", server.handleListNotificationPrefs),
+		app("PUT", "/api/v1/account/notifications/{space_id}/{kind}", server.handleSetNotificationPref),
 		app("GET", "/api/v1/spaces/{space_id}/categories/quick", server.handleQuickCategories),
 	}
 }

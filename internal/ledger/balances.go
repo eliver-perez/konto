@@ -72,6 +72,7 @@ func accountBalances(ctx context.Context, tx pgx.Tx, spaceID string, asOf string
 		LEFT JOIN transactions t
 			ON t.account_id = a.id
 			AND t.deleted_at IS NULL
+			AND t.type <> 'installment'
 			AND t.date >= a.opening_date
 			AND t.date <= $2
 		WHERE a.space_id = $1
@@ -331,7 +332,7 @@ func (service *Service) CheckBalance(ctx context.Context, caller platform.Caller
 		return nil
 	})
 	if err != nil {
-		return BalanceCheck{}, err
+		return BalanceCheck{}, openingDateError(err, "check_date")
 	}
 	return check, nil
 }

@@ -10,7 +10,10 @@
 #   sudo konto-test admin create-superadmin --email ... --name ...
 #   sudo konto-test admin send-test-email --to ...
 #   sudo konto-test maintenance
-#   sudo konto-test restore-test          prueba de restauración (deploy/konto-backup.sh)
+#   sudo konto-test restore-test --identity ~/konto-respaldo.key
+#                                         prueba de restauración (deploy/konto-backup.sh); la
+#                                         llave privada de age se sube solo para la prueba y se
+#                                         borra al terminar (ver la guía de despliegue)
 #   konto-test version                    no necesita sudo
 #
 # La API y el worker no se corren desde aquí: son servicios de systemd

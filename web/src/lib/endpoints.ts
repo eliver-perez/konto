@@ -20,6 +20,8 @@ import type {
   LinkKind,
   MemberInput,
   MemberList,
+  NoticeKind,
+  NotificationPref,
   Outbox,
   OutboxItem,
   OutboxStatus,
@@ -158,6 +160,25 @@ export function fetchTrustedDevices(): Promise<ItemList<TrustedDevice>> {
 /** Olvida un dispositivo recordado. */
 export function deleteTrustedDevice(id: string): Promise<void> {
   return request("DELETE", `/account/trusted-devices/${encodeURIComponent(id)}`);
+}
+
+/** Configuración de avisos del usuario en cada uno de sus espacios («Mis avisos»). */
+export function fetchNotificationPrefs(): Promise<ItemList<NotificationPref>> {
+  return request("GET", "/account/notifications");
+}
+
+/** Activa o desactiva un aviso en un espacio y fija sus días de anticipación. */
+export function setNotificationPref(
+  spaceId: string,
+  kind: NoticeKind,
+  enabled: boolean,
+  daysBefore: number[],
+): Promise<NotificationPref> {
+  return request(
+    "PUT",
+    `/account/notifications/${encodeURIComponent(spaceId)}/${encodeURIComponent(kind)}`,
+    { enabled, days_before: daysBefore },
+  );
 }
 
 // --- Panel de administración -------------------------------------------------------------

@@ -133,6 +133,9 @@ type Backup struct {
 	// Dump es el nombre del archivo de la base y DumpBytes su tamaño.
 	Dump      string `json:"dump"`
 	DumpBytes int64  `json:"dump_bytes"`
+	// Encrypted dice que el respaldo se cifró con age (desde la versión 0.5.0 siempre); una marca
+	// sin ese dato es de un script anterior, que guardaba la base sin cifrar.
+	Encrypted bool `json:"encrypted"`
 	// Stale dice que el último respaldo correcto tiene más de 26 horas.
 	Stale   bool   `json:"stale"`
 	Problem string `json:"problem"`
@@ -257,6 +260,8 @@ type backupStatus struct {
 	FinishedAt time.Time `json:"finished_at"`
 	Dump       string    `json:"dump"`
 	DumpBytes  int64     `json:"dump_bytes"`
+	// Encryption es el cifrado del respaldo: «age», o vacío en las marcas anteriores a 0.5.0.
+	Encryption string `json:"encryption"`
 }
 
 // backup lee la marca del último respaldo correcto.
@@ -282,6 +287,7 @@ func (reporter *Reporter) backup() Backup {
 		FinishedAt: &finished,
 		Dump:       filepath.Base(marker.Dump),
 		DumpBytes:  marker.DumpBytes,
+		Encrypted:  marker.Encryption == "age",
 		Stale:      reporter.clock().Sub(finished) > backupStaleAfter,
 	}
 }

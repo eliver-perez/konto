@@ -9,15 +9,20 @@
 # Uso:
 #   konto-backup.sh [--env-file ARCHIVO]... backup
 #       Respalda la base del entorno (pg_dump en formato custom) y la carpeta
-#       KONTO_DATA_DIR/uploads (ya cifrada). Borra los respaldos con más de 14 días, pero solo
-#       después de terminar bien uno nuevo: un fallo nunca borra respaldos anteriores.
-#       Al terminar bien deja la marca KONTO_DATA_DIR/backup-status.json, que el panel enseña
-#       en «Sistema».
+#       KONTO_DATA_DIR/uploads, cifradas con age para las llaves públicas de
+#       KONTO_BACKUP_AGE_RECIPIENT. Todo pasa por tuberías hacia age: nada se escribe en disco
+#       sin cifrar, ni siquiera de forma temporal. Sin llave pública, el respaldo no corre (no
+#       hay modo sin cifrado). Borra los respaldos con más de 14 días, pero solo después de
+#       terminar bien uno nuevo: un fallo nunca borra respaldos anteriores. Al terminar bien deja
+#       la marca KONTO_DATA_DIR/backup-status.json, que el panel enseña en «Sistema».
 #
-#   konto-backup.sh [--env-file ARCHIVO]... restore-test [--from CARPETA] [--target-db NOMBRE] [--keep]
-#       Restaura un respaldo (por omisión, el más reciente) en una base TEMPORAL y comprueba
-#       que quedó completo. Nunca restaura sobre la base del entorno: la base destino debe ser
-#       otra, y estar vacía o no existir. Al terminar la borra, salvo con --keep.
+#   konto-backup.sh [--env-file ARCHIVO]... restore-test --identity LLAVE [--from CARPETA]
+#                   [--target-db NOMBRE] [--keep]
+#       Descifra un respaldo (por omisión, el más reciente) con la llave privada de age del
+#       archivo LLAVE, lo restaura en una base TEMPORAL y comprueba que quedó completo. La llave
+#       privada nunca vive en el servidor: se sube solo para la prueba y se borra al terminar.
+#       Nunca restaura sobre la base del entorno: la base destino debe ser otra, y estar vacía o
+#       no existir. Al terminar la borra, salvo con --keep.
 #
 #   konto-backup.sh help
 #
@@ -26,6 +31,9 @@
 # binario). Lee:
 #   KONTO_OWNER_DATABASE_URL   conexión del rol dueño (owner.env). Obligatoria.
 #   KONTO_DATA_DIR             carpeta de datos (config.env). Obligatoria para «backup».
+#   KONTO_BACKUP_AGE_RECIPIENT llaves públicas de age (age1…) a las que se cifran los
+#                              respaldos, separadas por comas o espacios (owner.env).
+#                              Obligatoria para «backup». Nunca una llave privada.
 #   KONTO_BACKUP_DIR           dónde guardar los respaldos. Por omisión, la carpeta «backups»
 #                              junto a KONTO_DATA_DIR (en el VPS: /srv/konto/test/backups).
 #   KONTO_BACKUP_KEEP_DAYS     días de retención. Por omisión, 14.
@@ -33,14 +41,16 @@
 #                              el PATH y, en la Mac, en el postgresql@18 de Homebrew.
 #
 # Cada respaldo es una carpeta con la fecha en UTC (por ejemplo 20261215T090000Z) con:
-#   <base>-<fecha>.dump   la base, en formato custom de pg_dump
-#   uploads.tar           los archivos subidos (si hay carpeta uploads), ya cifrados
-#   MANIFEST              qué se respaldó: fecha, base, versión del esquema, tablas, tamaños
-#   SHA256SUMS            sumas de verificación de los archivos anteriores
+#   <base>-<fecha>.dump.age  la base, en formato custom de pg_dump, cifrada con age
+#   uploads.tar.age          los archivos subidos (si hay carpeta uploads), cifrados con age
+#   MANIFEST                 qué se respaldó: fecha, base, versión del esquema, tablas, tamaños
+#                            y las llaves públicas a las que se cifró (no lleva datos)
+#   SHA256SUMS               sumas de los archivos anteriores: se comprueban sin la llave
 #
-# Sin KONTO_DATA_KEY los archivos subidos, los secretos de dos pasos y los correos en cola no
-# se pueden leer: esa llave se respalda aparte, fuera del VPS (ver la guía de despliegue).
-# Este script no la lee ni la copia.
+# Para restaurar hacen falta dos llaves que no viven en el servidor: la privada de age (abre el
+# respaldo) y KONTO_DATA_KEY (sin ella los archivos subidos, los secretos de dos pasos y los
+# correos en cola no se pueden leer). Las dos van en el gestor de contraseñas del propietario
+# (ver la guía de despliegue). Este script no lee ni copia ninguna de las dos.
 
 set -euo pipefail
 
@@ -53,6 +63,7 @@ export TZ=UTC
 
 SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
 DEFAULT_KEEP_DAYS=14
+UPLOADS_FILE="uploads.tar.age"
 STAMP_PATTERN='^[0-9]{8}T[0-9]{6}Z$'
 IDENTIFIER_PATTERN='^[a-z_][a-z0-9_]{0,62}$'
 
@@ -61,10 +72,11 @@ IDENTIFIER_PATTERN='^[a-z_][a-z0-9_]{0,62}$'
 # definir (set -u la haría fallar y taparía el error real).
 PARTIAL_DIR=""
 LOCK_DIR=""
-RESTORE_SCRATCH=""
 DROP_TARGET=0
 TARGET_DB=""
 CATALOG_DB=""
+STREAM_REPORT_FILE=""
+AGE_RECIPIENT_LIST=""
 
 # --- Mensajes ------------------------------------------------------------------------------
 
@@ -79,9 +91,10 @@ fail() {
     exit 1
 }
 
-# Muestra la ayuda: las primeras líneas de comentario de este archivo.
+# Muestra la ayuda: el primer bloque de comentarios de este archivo, sin la línea del intérprete
+# ni la línea en blanco que le sigue.
 usage() {
-    sed -n '3,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    awk 'NR <= 2 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
 }
 
 # --- Configuración -------------------------------------------------------------------------
@@ -239,6 +252,108 @@ resolve_backup_dir() {
     [[ "$BACKUP_DIR" != *[\"\\]* ]] || fail "La carpeta de respaldos no puede llevar comillas ni diagonales invertidas."
 }
 
+# --- Cifrado con age -----------------------------------------------------------------------
+
+# Deja, de los mensajes de age, la primera línea de error («age: error: …») sin el prefijo; si
+# no hay ninguna, la primera línea. age agrega después consejos que no hacen falta aquí.
+first_error_line() {
+    local line
+    line="$(printf '%s\n' "$1" | sed -n 's/^age: error: //p' | head -n 1)"
+    [[ -n "$line" ]] || line="$(printf '%s\n' "$1" | head -n 1)"
+    printf '%s' "$line"
+}
+
+# Comprueba que esté age, que cifra los respaldos y los descifra al restaurar.
+find_age() {
+    command -v age >/dev/null 2>&1 \
+        || fail "No se encontró age, que cifra los respaldos. En Ubuntu: sudo apt install age. En la Mac: brew install age."
+}
+
+# Lee las llaves públicas de KONTO_BACKUP_AGE_RECIPIENT (age1…, separadas por comas o
+# espacios). Sin ninguna no hay respaldo: no existe un modo sin cifrado. Deja las opciones de
+# age en AGE_RECIPIENT_ARGS (un «-r llave» por cada una) y las llaves, separadas por comas, en
+# AGE_RECIPIENT_LIST (van al MANIFEST, para saber qué llave privada abre el respaldo).
+load_recipients() {
+    local raw="${KONTO_BACKUP_AGE_RECIPIENT:-}" key
+    local -a keys
+    if [[ -z "$(printf '%s' "$raw" | tr -d ', \t\r\n')" ]]; then
+        fail "Falta KONTO_BACKUP_AGE_RECIPIENT: los respaldos siempre se cifran con age y no hay llave pública a la cual cifrarlos. Genera el par de llaves en tu computadora (age-keygen -pq=false), guarda la privada en tu gestor de contraseñas y pon solo la pública (age1…) en owner.env. El respaldo no corrió."
+    fi
+    find_age
+    IFS=$', \t\r\n' read -r -a keys <<<"$raw"
+    AGE_RECIPIENT_ARGS=()
+    AGE_RECIPIENT_LIST=""
+    for key in "${keys[@]}"; do
+        [[ -n "$key" ]] || continue
+        case "$key" in
+            AGE-SECRET-KEY-*)
+                fail "KONTO_BACKUP_AGE_RECIPIENT tiene una llave PRIVADA (AGE-SECRET-KEY-…). Ahí va solo la pública (age1…): borra la privada de este servidor y guárdala en tu gestor de contraseñas."
+                ;;
+            age1*) ;;
+            *) fail "KONTO_BACKUP_AGE_RECIPIENT tiene algo que no es una llave pública de age («${key:0:12}…»): cada llave empieza con age1." ;;
+        esac
+        AGE_RECIPIENT_ARGS+=(-r "$key")
+        AGE_RECIPIENT_LIST="${AGE_RECIPIENT_LIST:+$AGE_RECIPIENT_LIST,}$key"
+    done
+    # Cifra una entrada vacía para probar las llaves antes de empezar: un error de copia, o una
+    # llave que el age instalado no conoce, se ve aquí con un mensaje claro y no a la mitad.
+    local problem
+    if ! problem="$(age "${AGE_RECIPIENT_ARGS[@]}" </dev/null 2>&1 >/dev/null)"; then
+        problem="$(first_error_line "$problem")"
+        if [[ "$AGE_RECIPIENT_LIST" == *age1pq1* ]]; then
+            fail "age no aceptó las llaves de KONTO_BACKUP_AGE_RECIPIENT ($problem). Las llaves age1pq1… (post-cuánticas) necesitan age 1.3 o posterior y Ubuntu 24.04 trae la 1.1: genera el par con «age-keygen -pq=false»."
+        fi
+        fail "age no aceptó las llaves de KONTO_BACKUP_AGE_RECIPIENT ($problem)."
+    fi
+}
+
+# Cifra la entrada estándar con age para las llaves públicas y la escribe en DESTINO. Mientras
+# pasa, una copia va por una tubería con nombre (FIFO: no guarda nada en disco) a la función
+# REVISION, que comprueba lo respaldado sin que exista una copia sin cifrar. REVISION lee su
+# entrada estándar y escribe en su salida lo que quiera informar, que queda en
+# STREAM_REPORT_FILE; lo que no lea se descarta. Falla si falla el cifrado o la revisión.
+# Uso: PRODUCTOR | encrypt_stream DESTINO REVISION
+encrypt_stream() {
+    local destination="$1" inspector="$2"
+    local fifo="$PARTIAL_DIR/.stream" status=0 reader
+    rm -f "$fifo" "$STREAM_REPORT_FILE"
+    # Esta función corre a la derecha de un «||», donde set -e no aplica: cada fallo se revisa a
+    # mano. Sin la FIFO, tee crearía un archivo normal y escribiría ahí el respaldo sin cifrar (por
+    # ejemplo, en un disco montado por red que no admite FIFO).
+    if ! mkfifo -m 600 "$fifo" || [[ ! -p "$fifo" ]]; then
+        echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) ERROR: No se pudo crear la tubería con nombre $fifo: la carpeta de respaldos debe estar en un disco que admita FIFO (no CIFS, sshfs ni exFAT). No se escribió nada sin cifrar." >&2
+        return 1
+    fi
+    (
+        if "$inspector" >"$STREAM_REPORT_FILE"; then
+            result=0
+        else
+            result=$?
+        fi
+        # Lo que la revisión no leyó se descarta, para que tee no se quede sin lector.
+        cat >/dev/null
+        exit "$result"
+    ) <"$fifo" &
+    reader=$!
+    tee "$fifo" | age "${AGE_RECIPIENT_ARGS[@]}" -o "$destination" || status=$?
+    if ! wait "$reader"; then
+        [[ "$status" -ne 0 ]] || status=1
+    fi
+    rm -f "$fifo"
+    return "$status"
+}
+
+# Revisión del volcado: pg_restore lee su índice, así que el archivo se podrá restaurar.
+check_dump() {
+    "${PG_BIN}pg_restore" --list >/dev/null
+}
+
+# Revisión del paquete de archivos subidos: tar lo lee completo e informa cuántos archivos trae,
+# sin contar las carpetas.
+count_archive_files() {
+    tar -tf - | awk '!/\/$/ { count++ } END { print count + 0 }'
+}
+
 # --- Candado -------------------------------------------------------------------------------
 
 # Evita dos respaldos a la vez sobre la misma carpeta (por ejemplo, el temporizador y una
@@ -313,7 +428,7 @@ write_status_marker() {
     if ! (
         set -C
         umask 022
-        printf '{\n  "finished_at": "%s",\n  "dump": "%s",\n  "dump_bytes": %s\n}\n' \
+        printf '{\n  "finished_at": "%s",\n  "dump": "%s",\n  "dump_bytes": %s,\n  "encryption": "age"\n}\n' \
             "$finished" "$dump" "$bytes" >"$temporary"
     ); then
         log "AVISO: no se pudo escribir la marca del respaldo en $KONTO_DATA_DIR; el panel seguirá mostrando el respaldo anterior."
@@ -347,6 +462,8 @@ prune_old_backups() {
 # backup: respalda la base y los archivos subidos, verifica lo respaldado y aplica la retención.
 command_backup() {
     [[ $# -eq 0 ]] || fail "backup no recibe opciones. Uso: $SCRIPT_NAME [--env-file ARCHIVO]... backup"
+    # Lo primero: sin llave pública de age no hay respaldo.
+    load_recipients
     find_postgres_tools
     parse_owner_url
     [[ -n "${KONTO_DATA_DIR:-}" ]] || fail "Falta KONTO_DATA_DIR (está en config.env)."
@@ -369,51 +486,60 @@ command_backup() {
     [[ ! -e "$BACKUP_DIR/$stamp" ]] || fail "Ya existe un respaldo con la fecha $stamp."
     PARTIAL_DIR="$BACKUP_DIR/.partial-$stamp"
     mkdir "$PARTIAL_DIR"
-    log "Respaldo $stamp de la base $DB_NAME en $BACKUP_DIR"
+    STREAM_REPORT_FILE="$PARTIAL_DIR/.report"
+    log "Respaldo $stamp de la base $DB_NAME en $BACKUP_DIR, cifrado con age."
 
     # Lo que debe tener el respaldo, para comprobarlo después al restaurar.
     local schema_version tables
     schema_version="$(query "$DB_NAME" "SELECT coalesce(max(version), 0) FROM schema_migrations")"
     tables="$(query "$DB_NAME" "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")"
 
-    # La base: formato custom (comprimido, se restaura con pg_restore). Si alguien tiene una
-    # tabla bloqueada por más de un minuto (una migración, por ejemplo), falla en lugar de
-    # quedarse esperando.
-    local dump_name="$DB_NAME-$stamp.dump"
+    # La base: formato custom (comprimido, se restaura con pg_restore), por la salida estándar
+    # directo a age; pg_restore revisa la copia que pasa por la FIFO. Si alguien tiene una tabla
+    # bloqueada por más de un minuto (una migración, por ejemplo), falla en lugar de quedarse
+    # esperando.
+    local dump_name="$DB_NAME-$stamp.dump.age"
     "${PG_BIN}pg_dump" --no-password --format=custom --lock-wait-timeout=60s \
-        --file "$PARTIAL_DIR/$dump_name" --dbname "$(database_url "$DB_NAME")"
-    # Comprueba que el archivo se puede leer de vuelta.
-    "${PG_BIN}pg_restore" --list "$PARTIAL_DIR/$dump_name" >/dev/null
+        --dbname "$(database_url "$DB_NAME")" | encrypt_stream "$PARTIAL_DIR/$dump_name" check_dump \
+        || fail "No se pudo volcar, revisar o cifrar la base."
     local dump_bytes
     dump_bytes="$(file_bytes "$PARTIAL_DIR/$dump_name")"
-    log "Base respaldada: $dump_name ($dump_bytes bytes, esquema versión $schema_version, $tables tablas)."
+    log "Base respaldada y cifrada: $dump_name ($dump_bytes bytes, esquema versión $schema_version, $tables tablas)."
 
-    # Los archivos subidos ya están cifrados con KONTO_DATA_KEY: se copian tal cual.
+    # Los archivos subidos ya están cifrados con KONTO_DATA_KEY; el paquete se cifra además con
+    # age, para que tampoco se vean sus nombres. Cuántos son sí queda en el MANIFEST, que va en
+    # claro (restore-test lo compara), junto con los demás metadatos.
     local uploads_files=0 uploads="no"
     if [[ -d "$KONTO_DATA_DIR/uploads" ]]; then
-        tar -C "$KONTO_DATA_DIR" -cf "$PARTIAL_DIR/uploads.tar" uploads
-        uploads_files="$(tar -tf "$PARTIAL_DIR/uploads.tar" | grep -vc '/$' || true)"
+        tar -C "$KONTO_DATA_DIR" -cf - uploads \
+            | encrypt_stream "$PARTIAL_DIR/$UPLOADS_FILE" count_archive_files \
+            || fail "No se pudieron empaquetar o cifrar los archivos subidos."
+        uploads_files="$(cat "$STREAM_REPORT_FILE")"
         uploads="yes"
-        log "Archivos subidos respaldados: $uploads_files."
+        log "Archivos subidos respaldados y cifrados: $uploads_files."
     else
         log "No hay carpeta $KONTO_DATA_DIR/uploads: no hay archivos subidos que respaldar."
     fi
 
+    rm -f "$STREAM_REPORT_FILE"
     cat >"$PARTIAL_DIR/MANIFEST" <<EOF
 created_at=$(date -u -d "@$started" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$started" +%Y-%m-%dT%H:%M:%SZ)
 database=$DB_NAME
 schema_version=$schema_version
 tables=$tables
+encryption=age
+recipients=$AGE_RECIPIENT_LIST
 dump_file=$dump_name
 dump_bytes=$dump_bytes
 uploads=$uploads
+uploads_file=$UPLOADS_FILE
 uploads_files=$uploads_files
 pg_dump=$("${PG_BIN}pg_dump" --version)
 EOF
     (
         cd "$PARTIAL_DIR"
         if [[ "$uploads" == "yes" ]]; then
-            sha256 "$dump_name" uploads.tar MANIFEST >SHA256SUMS
+            sha256 "$dump_name" "$UPLOADS_FILE" MANIFEST >SHA256SUMS
         else
             sha256 "$dump_name" MANIFEST >SHA256SUMS
         fi
@@ -447,9 +573,6 @@ cleanup_restore() {
     if [[ "$status" -ne 0 ]]; then
         echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) ERROR: la prueba de restauración falló (código $status)." >&2
     fi
-    if [[ -n "${RESTORE_SCRATCH:-}" && -d "$RESTORE_SCRATCH" ]]; then
-        rm -rf "$RESTORE_SCRATCH"
-    fi
     if [[ "${DROP_TARGET:-0}" -eq 1 && -n "$CATALOG_DB" ]]; then
         if query "$CATALOG_DB" "DROP DATABASE IF EXISTS \"$TARGET_DB\"" >/dev/null 2>&1; then
             log "Base temporal $TARGET_DB borrada."
@@ -479,12 +602,18 @@ choose_catalog_db() {
     fail "No se pudo conectar como $DB_USER a $DB_NAME, postgres ni template1. Revisa KONTO_OWNER_DATABASE_URL y que PostgreSQL esté en línea."
 }
 
-# restore-test: restaura un respaldo en una base temporal y comprueba que quedó completo.
+# restore-test: descifra un respaldo con la llave privada, lo restaura en una base temporal y
+# comprueba que quedó completo.
 command_restore_test() {
-    local from="" keep=0
+    local from="" keep=0 identity=""
     TARGET_DB=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --identity)
+                [[ $# -ge 2 ]] || fail "--identity necesita el archivo con la llave privada de age."
+                identity="$2"
+                shift 2
+                ;;
             --from)
                 [[ $# -ge 2 ]] || fail "--from necesita la carpeta de un respaldo."
                 from="$2"
@@ -503,6 +632,10 @@ command_restore_test() {
         esac
     done
 
+    # La llave privada no vive en el servidor: se pide en cada prueba.
+    [[ -n "$identity" ]] || fail "restore-test necesita la llave privada de age: --identity ARCHIVO. No vive en el servidor: súbela solo para la prueba y bórrala al terminar (guía de despliegue, sección 13.2)."
+    [[ -f "$identity" && -r "$identity" ]] || fail "No se puede leer la llave privada $identity."
+    find_age
     find_postgres_tools
     parse_owner_url
     resolve_backup_dir
@@ -516,6 +649,8 @@ command_restore_test() {
         [[ -n "$from" ]] || fail "No hay respaldos en $BACKUP_DIR."
     fi
     [[ -f "$from/MANIFEST" && -f "$from/SHA256SUMS" ]] || fail "$from no parece un respaldo de Konto (falta MANIFEST o SHA256SUMS)."
+    [[ "$(manifest_value "$from" encryption)" == "age" ]] \
+        || fail "$from no está cifrado: es de una versión anterior de este script. Haz un respaldo nuevo y prueba con ese."
 
     # La base destino: nunca la del entorno.
     [[ -n "$TARGET_DB" ]] || TARGET_DB="${DB_NAME}_restore_test"
@@ -533,13 +668,24 @@ command_restore_test() {
     (cd "$from" && sha256 -c SHA256SUMS >/dev/null) || fail "Las sumas SHA-256 de $from no coinciden: el respaldo está dañado."
     log "Sumas SHA-256 correctas."
 
-    local dump_file schema_version tables uploads uploads_files
+    local dump_file schema_version tables uploads uploads_file uploads_files
     dump_file="$(manifest_value "$from" dump_file)"
     schema_version="$(manifest_value "$from" schema_version)"
     tables="$(manifest_value "$from" tables)"
     uploads="$(manifest_value "$from" uploads)"
+    uploads_file="$(manifest_value "$from" uploads_file)"
     uploads_files="$(manifest_value "$from" uploads_files)"
     [[ -f "$from/$dump_file" ]] || fail "Falta el archivo de la base: $from/$dump_file"
+
+    # La llave abre el respaldo: age descifra la base completa (sin escribirla) y comprueba que
+    # no cambió. Se hace antes de crear la base temporal, para fallar pronto con la llave
+    # equivocada.
+    local problem
+    if ! problem="$(age -d -i "$identity" -o /dev/null "$from/$dump_file" 2>&1)"; then
+        problem="$(first_error_line "$problem")"
+        fail "La llave $identity no abre $from/$dump_file ($problem). Usa la llave privada de alguna de las llaves públicas del MANIFEST."
+    fi
+    log "La llave privada descifra el respaldo."
 
     # 2. La base temporal: si no existe, se crea (el rol dueño necesita permiso CREATEDB; si no
     #    lo tiene, como en el VPS, se indica cómo crearla). Si existe, debe estar vacía.
@@ -566,9 +712,12 @@ y vuelve a correr la prueba. Este script la borra al terminar."
     fi
     [[ "$keep" -eq 1 ]] || DROP_TARGET=1
 
-    # 3. Restaura en una sola transacción: o queda completa o no queda nada.
-    "${PG_BIN}pg_restore" --no-password --exit-on-error --single-transaction \
-        --dbname "$(database_url "$TARGET_DB")" "$from/$dump_file"
+    # 3. Descifra por una tubería (nada sin cifrar toca el disco) y restaura en una sola
+    #    transacción: o queda completa o no queda nada.
+    age -d -i "$identity" "$from/$dump_file" \
+        | "${PG_BIN}pg_restore" --no-password --exit-on-error --single-transaction \
+            --dbname "$(database_url "$TARGET_DB")" \
+        || fail "No se pudo descifrar o restaurar $from/$dump_file en $TARGET_DB."
     log "Base restaurada en $TARGET_DB."
 
     # 4. La base restaurada tiene la versión de esquema y las tablas que tenía la original.
@@ -592,14 +741,15 @@ y vuelve a correr la prueba. Este script la borra al terminar."
           AND table_type = 'BASE TABLE'
         ORDER BY table_name" --field-separator ' ' | sed 's/^/    /'
 
-    # 5. Los archivos subidos se pueden extraer y están todos.
+    # 5. Los archivos subidos se pueden descifrar y leer completos, y están todos. Se leen por
+    #    una tubería, sin extraerlos: age comprueba que ningún pedazo cambió y tar recorre el
+    #    paquete entero.
     if [[ "$uploads" == "yes" ]]; then
-        RESTORE_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/konto-restore-test.XXXXXX")"
-        tar -C "$RESTORE_SCRATCH" -xf "$from/uploads.tar"
         local extracted
-        extracted="$(find "$RESTORE_SCRATCH/uploads" -type f | wc -l | tr -d '[:space:]')"
-        [[ "$extracted" == "$uploads_files" ]] || fail "Se extrajeron $extracted archivos subidos; se esperaban $uploads_files."
-        log "Archivos subidos extraídos: $extracted, como en el original."
+        extracted="$(age -d -i "$identity" "$from/$uploads_file" | count_archive_files)" \
+            || fail "No se pudo descifrar o leer $from/$uploads_file."
+        [[ "$extracted" == "$uploads_files" ]] || fail "El paquete de archivos subidos tiene $extracted; se esperaban $uploads_files."
+        log "Archivos subidos descifrados y leídos: $extracted, como en el original."
     else
         log "El respaldo no tiene archivos subidos."
     fi

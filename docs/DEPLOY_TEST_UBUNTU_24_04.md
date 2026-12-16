@@ -32,9 +32,11 @@ Lo corre el propietario. Claude Code escribió la guía y los archivos de `deplo
 **Necesitas:**
 
 - Acceso por SSH al VPS con un usuario que pueda usar `sudo`.
-- La Mac con el repositorio de Konto en la versión a instalar (etiqueta `v0.4.0`), Go y Node.js.
+- La Mac con el repositorio de Konto en la versión a instalar (etiqueta `v0.5.0`), Go y Node.js.
 - Acceso al panel del DNS de `sicrat.com`.
-- Un gestor de contraseñas (o un lugar seguro **fuera del VPS**) para guardar la llave de cifrado.
+- Un gestor de contraseñas (o un lugar seguro **fuera del VPS**) para guardar la llave de cifrado y la llave
+  privada de los respaldos.
+- `age` en la Mac (`brew install age`), para generar las llaves de los respaldos.
 
 **Cómo queda instalado:**
 
@@ -43,7 +45,7 @@ Lo corre el propietario. Claude Code escribió la guía y los archivos de `deplo
 | Binario y script de respaldo | `/srv/konto/test/bin/` | root, 0755 |
 | Configuración (`config.env`, `owner.env`) | `/srv/konto/test/shared/` | root, 0700 la carpeta y 0600 los archivos |
 | Archivos subidos (cifrados) y marca del respaldo | `/srv/konto/test/data/` | `konto-test`, 0700 |
-| Respaldos | `/srv/konto/test/backups/` | root, 0700 |
+| Respaldos (cifrados con `age`) | `/srv/konto/test/backups/` | root, 0700 |
 | Envoltura de la consola | `/usr/local/bin/konto-test` | root, 0755 |
 | Servicios y temporizadores | `/etc/systemd/system/konto-test-*` | root, 0644 |
 | Sitio de Nginx | `/etc/nginx/sites-available/konto-test.sicrat.com` | root, 0644 |
@@ -78,24 +80,27 @@ En el VPS:
 
 ```bash
 sudo apt update
-sudo apt install poppler-utils tesseract-ocr tesseract-ocr-spa
+sudo apt install poppler-utils tesseract-ocr tesseract-ocr-spa age
 ```
 
 `poppler-utils` trae `pdftotext` y `pdftoppm`; `tesseract-ocr` y `tesseract-ocr-spa` leen estados de cuenta
-escaneados (se usan desde la etapa de importación, pero el panel ya revisa que estén).
+escaneados (se usan desde la etapa de importación, pero el panel ya revisa que estén). `age` cifra los respaldos:
+sin él, el respaldo no corre.
 
 PostgreSQL 18, Nginx y Certbot ya los instaló ADEL POS Cloud. Revisa que estén:
 
 ```bash
 pdftotext -v 2>&1 | head -1
 tesseract --list-langs 2>&1 | grep -x spa
+age --version
 pg_lsclusters
 ls /usr/lib/postgresql/18/bin/pg_dump
 nginx -v
 sudo certbot plugins 2>/dev/null | grep -i nginx
 ```
 
-**Comprobación:** `pdftotext` dice su versión; `tesseract` lista `spa`; `pg_lsclusters` muestra un clúster `18`
+**Comprobación:** `pdftotext` dice su versión; `tesseract` lista `spa`; `age` dice su versión (Ubuntu 24.04 trae
+la 1.1.1); `pg_lsclusters` muestra un clúster `18`
 en línea (`online`) — **anota su puerto** (columna `Port`, normalmente 5432); existe `pg_dump` de la versión 18;
 Nginx dice su versión, y Certbot lista el complemento `nginx`. Si falta Certbot con Nginx:
 `sudo apt install certbot python3-certbot-nginx`.
@@ -136,9 +141,9 @@ En la Mac, desde la carpeta del repositorio, en la versión a instalar:
 
 ```bash
 git status                        # sin cambios pendientes
-git describe --tags               # debe decir v0.4.0
+git describe --tags               # debe decir v0.5.0
 scripts/build.sh --vps amd64
-scp bin/konto-0.4.0-linux-amd64.tar.gz bin/konto-0.4.0-linux-amd64.tar.gz.sha256 USUARIO@IP_DEL_VPS:~/
+scp bin/konto-0.5.0-linux-amd64.tar.gz bin/konto-0.5.0-linux-amd64.tar.gz.sha256 USUARIO@IP_DEL_VPS:~/
 ```
 
 `scripts/build.sh` imprime al final la suma SHA-256 del paquete: **déjala a la vista**.
@@ -147,10 +152,10 @@ En el VPS:
 
 ```bash
 cd ~
-sha256sum -c konto-0.4.0-linux-amd64.tar.gz.sha256
-cat konto-0.4.0-linux-amd64.tar.gz.sha256
-tar -xzf konto-0.4.0-linux-amd64.tar.gz
-cd konto-0.4.0-linux-amd64
+sha256sum -c konto-0.5.0-linux-amd64.tar.gz.sha256
+cat konto-0.5.0-linux-amd64.tar.gz.sha256
+tar -xzf konto-0.5.0-linux-amd64.tar.gz
+cd konto-0.5.0-linux-amd64
 sha256sum -c SHA256SUMS
 ```
 
@@ -160,7 +165,7 @@ la de la Mac prueba que nadie lo cambió en el camino).
 
 ## 6. Instalar los archivos
 
-En el VPS, dentro de `~/konto-0.4.0-linux-amd64`:
+En el VPS, dentro de `~/konto-0.5.0-linux-amd64`:
 
 ```bash
 sudo install -o root -g root -m 0755 konto konto-backup.sh /srv/konto/test/bin/
@@ -179,7 +184,7 @@ konto-test version
 sudo systemd-analyze verify /etc/systemd/system/konto-test-*.service /etc/systemd/system/konto-test-*.timer
 ```
 
-`konto-test version` dice `0.4.0 (…)`. `systemd-analyze verify` no imprime nada, o solo avisos de otras unidades
+`konto-test version` dice `0.5.0 (…)`. `systemd-analyze verify` no imprime nada, o solo avisos de otras unidades
 del sistema que no son de Konto. Si menciona una de `konto-test-*`, revisa que copiaste los archivos tal cual.
 
 ## 7. Secretos, configuración y base de datos
@@ -195,9 +200,9 @@ DATA_KEY="$(openssl rand -base64 32)"
 PG_PORT=5432      # el puerto que anotaste con pg_lsclusters en el paso 3
 ```
 
-### 7.2 Respaldar la llave de cifrado fuera del VPS
+### 7.2 Llaves que se guardan fuera del VPS
 
-`KONTO_DATA_KEY` cifra los archivos subidos, los secretos de la verificación en dos pasos y los correos que
+**La llave de cifrado de los datos.** `KONTO_DATA_KEY` cifra los archivos subidos, los secretos de la verificación en dos pasos y los correos que
 esperan en la cola. La necesitan la API, `konto worker` y `konto admin reset-2fa`. **Sin ella esos datos no se
 pueden leer, ni siquiera restaurando un respaldo**, y no se puede cambiar sin volver a cifrarlos.
 
@@ -208,6 +213,43 @@ echo "$DATA_KEY"
 Cópiala **ahora** a tu gestor de contraseñas, con el nombre «Konto pruebas — KONTO_DATA_KEY». No la guardes en el
 repositorio, ni en un correo, ni en otra carpeta del VPS. (Las contraseñas de la base no hace falta guardarlas:
 si se pierden, se cambian con `ALTER ROLE`.)
+
+**Las llaves de los respaldos.** Los respaldos se cifran con `age` para una llave **pública** que vive en el
+servidor; solo la llave **privada** los abre, y esa nunca vive en el servidor. El par se genera **en la Mac**, no
+en el VPS.
+
+En la Mac (en otra terminal; la sesión SSH sigue abierta):
+
+```bash
+mkdir -p -m 700 ~/LlavesKonto
+age-keygen -pq=false -o ~/LlavesKonto/konto-test-respaldo.key
+cat ~/LlavesKonto/konto-test-respaldo.key
+```
+
+`-pq=false` pide una llave clásica (X25519): el `age` 1.1 de Ubuntu 24.04 no entiende las llaves post-cuánticas
+(`age1pq1…`) que `age` 1.3 o posterior genera por omisión. Si tu `age-keygen` dice que no conoce `-pq`, es una
+versión anterior: córrelo sin esa opción, que de por sí genera llaves clásicas.
+
+El archivo tiene tres líneas: la fecha, `# public key: age1…` y la llave privada `AGE-SECRET-KEY-1…`. Copia **el
+archivo completo** a tu gestor de contraseñas, junto a `KONTO_DATA_KEY`, con el nombre «Konto pruebas — llave
+privada de respaldos (age)». Para restaurar hacen falta las dos: sin la llave privada no se abre el respaldo, y
+sin `KONTO_DATA_KEY` no se leen los archivos subidos ni los secretos de dos pasos.
+
+El archivo puede quedarse en la Mac (con el disco cifrado por FileVault) para las pruebas de restauración. Si
+prefieres borrarlo, lo vuelves a crear desde el gestor cuando haga falta: copia el contenido y corre
+`(umask 077; pbpaste > ~/LlavesKonto/konto-test-respaldo.key)`.
+
+En la sesión SSH del VPS, guarda **solo la llave pública** (lo que sigue a `# public key: `):
+
+```bash
+AGE_RECIPIENT="age1…"      # pega aquí tu llave pública; nunca la que empieza con AGE-SECRET-KEY
+```
+
+Puedes cifrar a más de una llave pública (por ejemplo, una de reserva guardada en otro lugar): sepáralas con comas
+y sin espacios. Cualquiera de sus llaves privadas abre el respaldo.
+
+**Comprobación:** en la Mac, `age-keygen -y ~/LlavesKonto/konto-test-respaldo.key` imprime la misma llave pública
+que pegaste en `AGE_RECIPIENT`, que empieza con `age1` y **no** con `age1pq1`.
 
 ### 7.3 Escribir la configuración
 
@@ -242,8 +284,10 @@ EOF
 
 sudo install -o root -g root -m 0600 /dev/null /srv/konto/test/shared/owner.env
 sudo tee /srv/konto/test/shared/owner.env >/dev/null <<EOF
-# Konto, entorno de pruebas: conexión del rol dueño. Ver deploy/owner.env.example.
+# Konto, entorno de pruebas: conexión del rol dueño y llave pública de los respaldos.
+# Ver deploy/owner.env.example.
 KONTO_OWNER_DATABASE_URL=postgres://konto_owner_test:${OWNER_PW}@127.0.0.1:${PG_PORT}/konto_test
+KONTO_BACKUP_AGE_RECIPIENT=${AGE_RECIPIENT}
 EOF
 ```
 
@@ -254,7 +298,15 @@ sudo ls -la /srv/konto/test/shared
 sudo grep -c '^KONTO_' /srv/konto/test/shared/config.env /srv/konto/test/shared/owner.env
 ```
 
-Los dos archivos son de root con `-rw-------`. `config.env` tiene 15 variables y `owner.env`, 1.
+Los dos archivos son de root con `-rw-------`. `config.env` tiene 15 variables y `owner.env`, 2. Además:
+
+```bash
+sudo grep -c '^KONTO_BACKUP_AGE_RECIPIENT=age1' /srv/konto/test/shared/owner.env
+sudo grep -c 'AGE-SECRET-KEY' /srv/konto/test/shared/owner.env
+```
+
+El primero debe decir `1` (si dice `0`, la variable `AGE_RECIPIENT` estaba vacía: vuelve a definirla como en 7.2 y
+repite este paso) y el segundo, `0`: en el servidor solo va la llave pública.
 
 ### 7.4 Crear la base y sus roles
 
@@ -298,8 +350,8 @@ En el VPS:
 sudo konto-test migrate
 ```
 
-**Comprobación:** dice `Base al día (versión 6). Permisos para el rol konto_app_test.` Si lo corres otra vez,
-dice `La base ya estaba al día (versión 6).` Si falla la conexión, revisa el puerto y que copiaste bien los
+**Comprobación:** dice `Base al día (versión 8). Permisos para el rol konto_app_test.` Si lo corres otra vez,
+dice `La base ya estaba al día (versión 8).` Si falla la conexión, revisa el puerto y que copiaste bien los
 pasos 7.3 y 7.4.
 
 ## 9. Servicios y temporizadores
@@ -322,7 +374,7 @@ systemctl list-timers 'konto-test-*' --no-pager
 ```
 
 - Los dos servicios dicen `active (running)`.
-- La salud responde `{"status":"ok","version":"0.4.0"}`.
+- La salud responde `{"status":"ok","version":"0.5.0"}`.
 - `ss` muestra `127.0.0.1:8720` (nunca `0.0.0.0:8720`): la API no se ve desde internet.
 - El worker avisa, una sola vez, que «no hay servidor de correo configurado»: es lo esperado en el primer
   despliegue. Los correos esperan en la cola sin gastar reintentos.
@@ -374,7 +426,7 @@ curl -sI https://konto-test.sicrat.com/ | grep -iE '^HTTP|strict-transport|conte
 curl -sI http://konto-test.sicrat.com/ | head -1
 ```
 
-- La salud responde `{"status":"ok","version":"0.4.0"}`.
+- La salud responde `{"status":"ok","version":"0.5.0"}`.
 - La página responde `HTTP/2 200` o `HTTP/1.1 200` (según lo que ya use el puerto 443 del VPS) con
   `strict-transport-security`, `content-security-policy` y `x-frame-options: DENY` (los pone Konto).
 - Por `http://` responde `301` (redirige a `https://`).
@@ -410,7 +462,7 @@ Sin SMTP, las invitaciones a otros usuarios tampoco llegan por correo: en el pan
 1. **Inicio de sesión:** en `https://konto-test.sicrat.com`, cierra sesión y vuelve a entrar con contraseña y
    código de dos pasos.
 2. **Estado del sistema:** en el panel, pestaña «Sistema»:
-   - versión `0.4.0` y entorno «Pruebas»;
+   - versión `0.5.0` y entorno «Pruebas»;
    - última migración `6`, igual a la que espera el binario;
    - correo «sin servidor de correo», con 0 pendientes;
    - `pdftotext`, `pdftoppm` y `tesseract` con su versión;
@@ -437,9 +489,12 @@ Sin SMTP, las invitaciones a otros usuarios tampoco llegan por correo: en el pan
 ## 13. Respaldos y prueba de restauración
 
 El respaldo diario (`konto-test-backup.timer`) guarda en `/srv/konto/test/backups/<fecha>/` la base (`pg_dump`
-en formato custom), los archivos subidos (ya cifrados), un `MANIFEST` y sus sumas SHA-256. Conserva 14 días; un
-fallo nunca borra respaldos anteriores. Al terminar bien deja la marca que el panel enseña en «Sistema» y avisa
-si el último respaldo correcto tiene más de 26 horas.
+en formato custom, `konto_test-<fecha>.dump.age`) y los archivos subidos (`uploads.tar.age`), los dos cifrados con
+`age` para la llave pública de `owner.env`, además de un `MANIFEST` (solo metadatos) y sus sumas SHA-256. Todo
+pasa por tuberías hacia `age`: nada sin cifrar se escribe en disco, ni siquiera de forma temporal. Sin llave
+pública, el respaldo no corre. Conserva 14 días; un fallo nunca borra respaldos anteriores. Al terminar bien deja
+la marca que el panel enseña en «Sistema» y avisa si el último respaldo correcto tiene más de 26 horas o no está
+cifrado.
 
 ### 13.1 Primer respaldo, a mano
 
@@ -449,38 +504,67 @@ sudo journalctl -u konto-test-backup.service -n 20 --no-pager
 sudo ls -la /srv/konto/test/backups/
 ```
 
-**Comprobación:** el registro incluye «Respaldo terminado: /srv/konto/test/backups/<fecha>» seguido de «Respaldos
-con más de 14 días borrados: 0.», y la carpeta tiene la del respaldo, de root con `drwx------`. En el panel, «Sistema» muestra la fecha y el tamaño del respaldo.
+**Comprobación:** el registro dice «… cifrado con age.», «Base respaldada y cifrada: konto_test-<fecha>.dump.age …»
+e incluye «Respaldo terminado: /srv/konto/test/backups/<fecha>» seguido de «Respaldos con más de 14 días borrados:
+0.». La carpeta tiene la del respaldo, de root con `drwx------`. En el panel, «Sistema» muestra la fecha y el
+tamaño del respaldo y dice «Cifrado con age». Para ver que el archivo no se lee sin la llave:
+
+```bash
+sudo sh -c 'head -c 200 /srv/konto/test/backups/*/konto_test-*.dump.age' | head -3
+```
+
+empieza con `age-encryption.org/v1` y lo demás es ilegible.
 
 ### 13.2 Prueba de restauración
 
-Restaura el respaldo más reciente en una base **temporal** y comprueba que quedó completo; nunca toca
-`konto_test`. El rol dueño no puede crear bases, así que la base temporal la crea `postgres`:
+Descifra el respaldo más reciente, lo restaura en una base **temporal** y comprueba que quedó completo; nunca toca
+`konto_test`. Necesita la llave privada de los respaldos, que **no vive en el servidor**: se sube solo para la
+prueba, a la memoria del VPS y no a su disco, y se borra al terminar.
+
+**Con tu sesión SSH del VPS abierta** en otra terminal, sube la llave desde la Mac a `/run/user/<tu número>`:
 
 ```bash
-sudo -u postgres createdb --port "$PG_PORT" --template=template0 --encoding=UTF8 \
-    --owner=konto_owner_test konto_test_restore_test
-sudo konto-test restore-test
+ssh USUARIO@IP_DEL_VPS 'umask 077 && cat > "/run/user/$(id -u)/konto-test-respaldo.key"' \
+    < ~/LlavesKonto/konto-test-respaldo.key
 ```
 
-(Si cerraste la sesión, `PG_PORT` ya no existe: escribe el puerto, por ejemplo `--port 5432`.)
+`/run/user/<tu número>` es memoria (tmpfs), solo tuya (0700), y existe mientras tengas una sesión SSH abierta: al
+cerrar la última se borra sola, con la llave adentro. Por eso la sesión del VPS debe seguir abierta; si el comando
+dice «No such file or directory», abre la sesión y repítelo.
 
-**Comprobación:** la salida dice «Sumas SHA-256 correctas», «Esquema versión 6 y N tablas, como en el original»,
-lista las filas por tabla (compáralas a ojo con lo que ves en el panel), «Prueba de restauración correcta» y
+En el VPS. El rol dueño no puede crear bases, así que la base temporal la crea `postgres`:
+
+```bash
+LLAVE="/run/user/$(id -u)/konto-test-respaldo.key"
+ls -l "$LLAVE"
+sudo -u postgres createdb --port "$PG_PORT" --template=template0 --encoding=UTF8 \
+    --owner=konto_owner_test konto_test_restore_test
+sudo konto-test restore-test --identity "$LLAVE"
+rm -f "$LLAVE"
+```
+
+`ls -l` muestra la llave con `-rw-------` y tu usuario. (Si cerraste la sesión, `PG_PORT` ya no existe: escribe el
+puerto, por ejemplo `--port 5432`.) Borra la llave aunque la prueba falle.
+
+**Comprobación:** la salida dice «Sumas SHA-256 correctas», «La llave privada descifra el respaldo.», «Esquema
+versión 8 y N tablas, como en el original», lista las filas por tabla (compáralas a ojo con lo que ves en el
+panel), «Archivos subidos descifrados y leídos: N, como en el original», «Prueba de restauración correcta» y
 «Base temporal konto_test_restore_test borrada». Después:
 
 ```bash
 sudo -u postgres psql --port "$PG_PORT" -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'konto%'"
+ls "$LLAVE"
 ```
 
-solo debe salir `konto_test`.
+solo debe salir `konto_test`, y `ls` debe decir que la llave ya no existe.
 
 Repite esta prueba cada mes y después de cada actualización.
 
 ### 13.3 Copia fuera del VPS
 
 Los respaldos viven en el mismo VPS: si se pierde el VPS, se pierden con él. Dónde guardar una copia fuera
-**está pendiente de tu decisión** (igual que en ADEL POS Cloud). Mientras tanto, puedes bajar el más reciente a la
+**está pendiente de tu decisión** (igual que en ADEL POS Cloud). Lo que se decida recibe archivos **ya cifrados**:
+sin la llave privada, quien tenga la copia no puede leerla. Mientras tanto, puedes bajar el más reciente a la
 Mac. La carpeta es solo de root, así que primero se empaqueta en tu carpeta del VPS:
 
 En el VPS:
@@ -495,13 +579,23 @@ chmod 600 ~/konto-test-respaldo.tar
 En la Mac:
 
 ```bash
+mkdir -p -m 700 ~/RespaldosKonto
 scp USUARIO@IP_DEL_VPS:~/konto-test-respaldo.tar ~/RespaldosKonto/
 ssh USUARIO@IP_DEL_VPS 'rm ~/konto-test-respaldo.tar'
 ```
 
-El respaldo tiene datos personales: guárdalo en un disco cifrado y nunca en el repositorio.
-Una copia sin `KONTO_DATA_KEY` no sirve para los archivos cifrados: la llave va aparte, en tu gestor de
-contraseñas (paso 7.2).
+El respaldo va cifrado, pero sigue siendo de datos personales: nunca lo pongas en el repositorio. Para abrirlo
+hacen falta la llave privada de `age` y `KONTO_DATA_KEY`, las dos en tu gestor de contraseñas (paso 7.2) y nunca
+junto a la copia. Para revisar en la Mac que la copia se abre (sin escribir nada descifrado):
+
+```bash
+tar -xf ~/RespaldosKonto/konto-test-respaldo.tar -C ~/RespaldosKonto
+age -d -i ~/LlavesKonto/konto-test-respaldo.key ~/RespaldosKonto/<fecha>/konto_test-*.dump.age \
+    | pg_restore --list | head -5
+```
+
+Debe listar el contenido de la base (`; Archive created at …`). En la Mac, `age` 1.3 o posterior avisa «the
+encrypted file could be decrypted by a future quantum computer» al usar llaves clásicas: es esperado (paso 7.2).
 
 ## 14. Instalar la app en el celular (PWA)
 
@@ -589,6 +683,8 @@ Antes, lee en `AVANCE.md` las notas de la versión nueva (migraciones, pasos esp
    ```
 
    Debe decir «Respaldo terminado». Si falla, **no sigas**: arranca de nuevo los servicios y revisa el error.
+   (Al actualizar desde la 0.4.0, primero haz lo de «Actualizar desde la 0.4.0», abajo: este respaldo ya debe
+   salir cifrado, con el script nuevo.)
 
 5. **Instala**, guardando el binario anterior por si hay que volver (dentro de la carpeta del paquete nuevo):
 
@@ -626,6 +722,46 @@ Antes, lee en `AVANCE.md` las notas de la versión nueva (migraciones, pasos esp
    La versión es la nueva; en el panel, «Sistema» muestra la versión y la migración nuevas, iguales a las
    esperadas. Corre la prueba de restauración (13.2) con el respaldo del punto 4.
 
+**Actualizar desde la 0.4.0 (respaldos cifrados).** Una sola vez, antes del punto 4 y dentro de la carpeta del
+paquete nuevo:
+
+1. Instala `age` en el VPS (`sudo apt install age`) y genera el par de llaves en la Mac (paso 7.2, «Las llaves
+   de los respaldos»).
+2. Agrega la llave pública a `owner.env`:
+
+   ```bash
+   AGE_RECIPIENT="age1…"      # tu llave pública
+   echo "KONTO_BACKUP_AGE_RECIPIENT=${AGE_RECIPIENT}" | sudo tee -a /srv/konto/test/shared/owner.env >/dev/null
+   sudo grep -c '^KONTO_BACKUP_AGE_RECIPIENT=age1' /srv/konto/test/shared/owner.env
+   ```
+
+   Debe decir `1`.
+3. Instala ya el script de respaldo y la envoltura nuevos, para que el respaldo del punto 4 salga cifrado y se
+   pueda restaurar con la sección 17 si hiciera falta volver atrás:
+
+   ```bash
+   sudo install -o root -g root -m 0755 konto-backup.sh /srv/konto/test/bin/
+   sudo install -o root -g root -m 0755 konto-test /usr/local/bin/konto-test
+   ```
+
+4. Sigue con el punto 4: el registro debe decir «… cifrado con age.».
+5. Cuando la prueba de restauración del punto 8 salga bien, borra los respaldos anteriores, que no están
+   cifrados (el script nuevo ya no los abre; si no, se quedan hasta que la retención los borra, 14 días):
+
+   ```bash
+   SIN_CIFRAR="$(sudo sh -c 'cd /srv/konto/test/backups && for d in [0-9]*T[0-9]*Z; do
+       if [ -d "$d" ] && ! grep -qx encryption=age "$d/MANIFEST" 2>/dev/null; then echo "$d"; fi; done')"
+   echo "$SIN_CIFRAR"
+   ```
+
+   Revisa que la lista solo traiga fechas de antes de la actualización y bórralos:
+
+   ```bash
+   for d in $SIN_CIFRAR; do sudo rm -rf "/srv/konto/test/backups/$d"; done
+   ```
+
+   Si guardaste copias de esos respaldos en la Mac (13.3), bórralas también: no están cifradas.
+
 **Si algo sale mal:**
 
 - **Antes de migrar** (punto 6): vuelve al binario anterior y arranca:
@@ -635,45 +771,129 @@ Antes, lee en `AVANCE.md` las notas de la versión nueva (migraciones, pasos esp
 
 ## 17. Restaurar de verdad (emergencia)
 
-Solo si se perdió o dañó `konto_test`. **Sustituye la base completa** por la del respaldo: se pierde lo que se
-capturó después de él. Necesitas la misma `KONTO_DATA_KEY` de cuando se hizo el respaldo.
+Solo si se perdió o dañó `konto_test`. **Sustituye la base** por la del respaldo: se pierde lo que se capturó
+después de él. La base dañada no se borra: se aparta con otro nombre, para volver a ella si algo falla. Necesitas
+la llave privada de los respaldos y la misma `KONTO_DATA_KEY` de cuando se hizo el respaldo.
+
+Ve bloque por bloque. Cada uno tiene su comprobación: si no sale como dice, **detente** y sigue «Volver atrás», al
+final de la sección.
+
+**1. Sube la llave privada** a la memoria del VPS, con tu sesión SSH del VPS abierta en otra terminal (como en
+13.2). En la Mac:
 
 ```bash
-RESPALDO=/srv/konto/test/backups/<fecha>      # la carpeta del respaldo a restaurar
-sudo systemctl stop konto-test-worker.service konto-test-api.service
+ssh USUARIO@IP_DEL_VPS 'umask 077 && cat > "/run/user/$(id -u)/konto-test-respaldo.key"' \
+    < ~/LlavesKonto/konto-test-respaldo.key
+```
 
-# 1. Comprueba primero el respaldo en una base temporal (sección 13.2) con --from. Funciona
-#    aunque konto_test ya no exista: el script consulta entonces la base postgres.
+**2. Elige el respaldo** y comprueba que el respaldo y la llave están. En el VPS:
+
+```bash
+sudo ls /srv/konto/test/backups
+RESPALDO=/srv/konto/test/backups/20261215T090000Z    # cambia la fecha por la del respaldo a restaurar
+LLAVE="/run/user/$(id -u)/konto-test-respaldo.key"
+sudo test -f "$RESPALDO/MANIFEST" && test -f "$LLAVE" && echo "Respaldo y llave listos"
+```
+
+**Comprobación:** dice «Respaldo y llave listos».
+
+**3. Detén Konto y prueba el respaldo** en una base temporal (13.2). Funciona aunque `konto_test` ya no exista: el
+script consulta entonces la base `postgres`.
+
+```bash
+sudo systemctl stop konto-test-worker.service konto-test-api.service
 sudo -u postgres createdb --port "$PG_PORT" --template=template0 --encoding=UTF8 \
     --owner=konto_owner_test konto_test_restore_test
-sudo konto-test restore-test --from "$RESPALDO"
+sudo konto-test restore-test --identity "$LLAVE" --from "$RESPALDO"
+```
 
-# 2. Base nueva y vacía, y restauración en una sola transacción.
-sudo -u postgres dropdb --port "$PG_PORT" --if-exists konto_test
-sudo -u postgres psql --port "$PG_PORT" -v ON_ERROR_STOP=1 <<'EOF'
-CREATE DATABASE konto_test OWNER konto_owner_test ENCODING 'UTF8' TEMPLATE template0;
-REVOKE ALL ON DATABASE konto_test FROM PUBLIC;
-GRANT CONNECT ON DATABASE konto_test TO konto_app_test;
-EOF
-# La carpeta de respaldos es solo de root: se lee con sudo y se le pasa a pg_restore por la
-# entrada estándar.
-DUMP="$(sudo find "$RESPALDO" -maxdepth 1 -name 'konto_test-*.dump')"
-sudo cat "$DUMP" | sudo -u postgres pg_restore --port "$PG_PORT" --exit-on-error \
-    --single-transaction --dbname konto_test
+**Comprobación:** termina con «Prueba de restauración correcta». Hasta aquí `konto_test` no se ha tocado.
 
-# 3. Archivos subidos, si el respaldo los trae.
-if sudo test -f "$RESPALDO/uploads.tar"; then
-    sudo mv /srv/konto/test/data/uploads "/srv/konto/test/data/uploads.antes-de-restaurar" 2>/dev/null || true
-    sudo tar -C /srv/konto/test/data -xf "$RESPALDO/uploads.tar"
-    sudo chown -R konto-test:konto-test /srv/konto/test/data/uploads
+**4. Aparta la base dañada** (si existe) **y crea una vacía:**
+
+```bash
+APARTADA="konto_test_danada_$(date -u +%Y%m%d%H%M%S)"
+if sudo -u postgres psql --port "$PG_PORT" -Atc "SELECT 1 FROM pg_database WHERE datname = 'konto_test'" \
+    | grep -qx 1; then
+    sudo -u postgres psql --port "$PG_PORT" -v ON_ERROR_STOP=1 \
+        -c "ALTER DATABASE konto_test RENAME TO $APARTADA"
 fi
+sudo -u postgres psql --port "$PG_PORT" -v ON_ERROR_STOP=1 \
+    -c "CREATE DATABASE konto_test OWNER konto_owner_test ENCODING 'UTF8' TEMPLATE template0" \
+    -c "REVOKE ALL ON DATABASE konto_test FROM PUBLIC" \
+    -c "GRANT CONNECT ON DATABASE konto_test TO konto_app_test"
+sudo -u postgres psql --port "$PG_PORT" -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'konto_test%'"
+```
 
+**Comprobación:** la lista trae `konto_test` y, si la base dañada existía, `konto_test_danada_<fecha>`. Si
+PostgreSQL dice que la base está en uso, revisa que la API y el worker estén detenidos (paso 3).
+
+**5. Restaura la base.** La carpeta de respaldos es solo de root: `age` la lee con `sudo` y le pasa la base
+descifrada a `pg_restore` por una tubería (nada descifrado se escribe en disco), en una sola transacción:
+
+```bash
+DUMP="$(sudo find "$RESPALDO" -maxdepth 1 -name 'konto_test-*.dump.age')"
+echo "$DUMP"
+(
+    set -o pipefail
+    sudo age -d -i "$LLAVE" "$DUMP" \
+        | sudo -u postgres pg_restore --port "$PG_PORT" --exit-on-error --single-transaction --dbname konto_test
+) && echo "Base restaurada"
+```
+
+**Comprobación:** muestra la ruta del `.dump.age` y dice «Base restaurada».
+
+**6. Restaura los archivos subidos**, si el respaldo los trae. Siguen cifrados con `KONTO_DATA_KEY`, como antes; la
+carpeta actual se aparta:
+
+```bash
+if sudo test -f "$RESPALDO/uploads.tar.age"; then
+    sudo test ! -e /srv/konto/test/data/uploads \
+        || sudo mv /srv/konto/test/data/uploads "/srv/konto/test/data/uploads.antes-de-$APARTADA"
+    (
+        set -o pipefail
+        sudo age -d -i "$LLAVE" "$RESPALDO/uploads.tar.age" | sudo tar -C /srv/konto/test/data -xf -
+    ) && sudo chown -R konto-test:konto-test /srv/konto/test/data/uploads && echo "Archivos subidos restaurados"
+else
+    echo "El respaldo no trae archivos subidos"
+fi
+```
+
+**Comprobación:** dice «Archivos subidos restaurados» o «El respaldo no trae archivos subidos».
+
+**7. Borra la llave y arranca Konto:**
+
+```bash
+rm -f "$LLAVE"
 sudo konto-test migrate
 sudo systemctl start konto-test-api.service konto-test-worker.service
 ```
 
-**Comprobación:** `konto-test migrate` dice que la base está al día, los servicios arrancan y en el panel ves los
-datos de la fecha del respaldo.
+**Comprobación:** `konto-test migrate` dice que la base está al día, los servicios arrancan, en el panel ves los
+datos de la fecha del respaldo y `ls "$LLAVE"` dice que la llave ya no existe. Cuando confirmes que todo está bien
+(unos días después), borra la base apartada y la carpeta de archivos apartada:
+
+```bash
+sudo -u postgres psql --port "$PG_PORT" -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'konto_test_danada_%'"
+APARTADA=konto_test_danada_20261215090000      # cambia por el nombre que salió en la lista
+sudo -u postgres dropdb --port "$PG_PORT" "$APARTADA"
+sudo rm -rf "/srv/konto/test/data/uploads.antes-de-$APARTADA"
+```
+
+**Volver atrás** si falla el paso 4, 5 o 6. La base nueva se descarta y la apartada recupera su nombre (si en el
+paso 4 no existía `konto_test`, no hay base a la cual volver: revisa el error y repite desde el paso 4, quizá con
+otro respaldo):
+
+```bash
+sudo -u postgres dropdb --port "$PG_PORT" --if-exists konto_test
+sudo -u postgres psql --port "$PG_PORT" -v ON_ERROR_STOP=1 -c "ALTER DATABASE $APARTADA RENAME TO konto_test"
+if sudo test -d "/srv/konto/test/data/uploads.antes-de-$APARTADA"; then
+    sudo rm -rf /srv/konto/test/data/uploads
+    sudo mv "/srv/konto/test/data/uploads.antes-de-$APARTADA" /srv/konto/test/data/uploads
+fi
+rm -f "$LLAVE"
+sudo systemctl start konto-test-api.service konto-test-worker.service
+```
 
 ## 18. Problemas comunes
 
@@ -687,6 +907,17 @@ datos de la fecha del respaldo.
   superadministrador puede desbloquearla desde el panel.
 - **El panel dice que el respaldo está atrasado:** `sudo journalctl -u konto-test-backup.service -n 30 --no-pager`
   explica el error; corrígelo y lánzalo a mano (13.1).
+- **«Falta KONTO_BACKUP_AGE_RECIPIENT»:** el respaldo no corre sin llave pública. Agrégala a `owner.env` (paso
+  7.2 y «Actualizar desde la 0.4.0» en la sección 16).
+- **«age no aceptó las llaves…» con una llave `age1pq1…`:** es post-cuántica y el `age` de Ubuntu 24.04 no la
+  entiende. Genera otro par en la Mac con `age-keygen -pq=false` y cambia la llave pública en `owner.env`.
+- **«No such file or directory» al subir la llave a `/run/user/…`:** esa carpeta solo existe mientras tienes
+  una sesión SSH abierta en el VPS. Abre la sesión en otra terminal y repite el `ssh … cat >` desde la Mac.
+- **«La llave … no abre …» en la prueba de restauración:** la llave privada no corresponde a ninguna de las
+  públicas del respaldo (están en su `MANIFEST`, línea `recipients=`). Compara con
+  `age-keygen -y ~/LlavesKonto/konto-test-respaldo.key` en la Mac.
+- **«… no está cifrado: es de una versión anterior»:** el respaldo es de antes de la 0.5.0. Haz uno nuevo (13.1)
+  y prueba con ese.
 - **Olvidé la contraseña del superadministrador:** «¿Olvidaste tu contraseña?» manda el enlace por correo (si hay
   SMTP). Sin SMTP, otro superadministrador puede reenviar la invitación; si no hay otro,
   `sudo konto-test admin help` lista lo que se puede hacer por consola.

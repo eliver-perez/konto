@@ -482,6 +482,12 @@
   min-width: 9.5rem;
 }
 
+/* Un correo como dato principal: se parte donde haga falta, pero no en una columna angosta. */
+.table__email {
+  min-width: 10rem;
+  overflow-wrap: anywhere;
+}
+
 /* --- Diálogo ------------------------------------------------------------------------- */
 
 .dialog {
@@ -580,14 +586,39 @@
   }
 }
 
-/* --- Selector de opciones (tema) ----------------------------------------------------- */
+/* --- Selector de opciones ------------------------------------------------------------ */
 
+/*
+ * Botones de igual ancho en un solo renglón, que se leen como una sola pieza: el tema (con
+ * segmented__option, más discreto), gasto o ingreso en la captura rápida y los estados de la
+ * cola de correo (con segmented__button). Hay tantas columnas como botones.
+ */
 .segmented {
-  display: inline-flex;
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   gap: var(--space-1);
   padding: var(--space-1);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface-alt);
+}
+
+/* Solo tan ancho como sus opciones, como el selector de tema. */
+.segmented--inline {
+  display: inline-grid;
+}
+
+/*
+ * Tres opciones con su número en el celular: letra más chica y cada columna del ancho de su
+ * texto (el sobrante se reparte), para que ninguna se parta en dos renglones.
+ */
+.segmented--compact {
+  grid-auto-columns: auto;
+}
+
+.segmented--compact .segmented__button {
+  font-size: var(--text-sm);
 }
 
 .segmented__option {
@@ -977,19 +1008,10 @@
   max-width: 34rem;
 }
 
-/* Gasto o ingreso: dos botones que se leen como una sola pieza. */
-.segmented {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-alt);
-}
-
+/* Botones grandes del selector de opciones (.segmented): gasto o ingreso, estados de la cola. */
 .segmented__button {
   min-height: var(--control-height);
+  padding: var(--space-1) var(--space-2);
   border: 0;
   border-radius: calc(var(--radius-md) - 2px);
   color: var(--color-text);

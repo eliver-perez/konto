@@ -761,6 +761,7 @@ func TestValidityByKind(t *testing.T) {
 		KindPasswordReset:    30 * time.Minute,
 		KindNewDevice:        7 * 24 * time.Hour,
 		KindAccountLocked:    7 * 24 * time.Hour,
+		KindPaymentDue:       48 * time.Hour,
 		"tipo-de-otra-etapa": 7 * 24 * time.Hour,
 	}
 	for kind, want := range cases {

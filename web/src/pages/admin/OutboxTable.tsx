@@ -1,7 +1,7 @@
 import { Button } from "../../components/Button";
 import { DataList } from "../../components/DataList";
+import { DateTimeText } from "../../components/DateTimeText";
 import type { Column } from "../../components/Table";
-import { formatDateTime } from "../../lib/dates";
 import { NO_VALUE } from "../../lib/format";
 import { mailKindLabel, OUTBOX_STATUS_LABELS } from "../../lib/labels";
 import type { OutboxItem, OutboxStatus } from "../../lib/types";
@@ -35,7 +35,7 @@ export function OutboxTable({ status, items, retrying, onRetry }: OutboxTablePro
       card: "title",
       render: (item) => (
         <div className="stack stack--tight">
-          <span className="table__primary">{item.to_email}</span>
+          <span className="table__primary table__email">{item.to_email}</span>
           <span className="table__secondary">{mailKindLabel(item.kind)}</span>
         </div>
       ),
@@ -43,21 +43,21 @@ export function OutboxTable({ status, items, retrying, onRetry }: OutboxTablePro
     {
       key: "created",
       header: "Encolado",
-      render: (item) => <span className="nowrap">{formatDateTime(item.created_at)}</span>,
+      render: (item) => <DateTimeText instant={item.created_at} />,
     },
     {
       key: "when",
       header: status === "pending" ? "Siguiente intento" : status === "sent" ? "Enviado" : "Falló",
       render: (item) => (
-        <span className="nowrap">
-          {formatDateTime(
+        <DateTimeText
+          instant={
             status === "pending"
               ? item.next_attempt_at
               : status === "sent"
                 ? item.sent_at
-                : item.updated_at,
-          )}
-        </span>
+                : item.updated_at
+          }
+        />
       ),
     },
   ];
@@ -65,7 +65,7 @@ export function OutboxTable({ status, items, retrying, onRetry }: OutboxTablePro
     columns.push({
       key: "expires",
       header: "Vence",
-      render: (item) => <span className="nowrap">{formatDateTime(item.expires_at)}</span>,
+      render: (item) => <DateTimeText instant={item.expires_at} />,
     });
   }
   columns.push(

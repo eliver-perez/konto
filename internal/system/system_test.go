@@ -65,10 +65,18 @@ func TestBackupMarker(t *testing.T) {
 	if backup := reporter.backup(); backup.Found || backup.Problem == "" {
 		t.Errorf("una marca inválida no cuenta: %+v", backup)
 	}
+	// Una marca de un script anterior a 0.5.0, sin el dato del cifrado: el respaldo no está cifrado.
 	if err := os.WriteFile(path, []byte(`{"finished_at":"2026-12-15T09:30:00Z","dump":"a/b/konto_test.dump","dump_bytes":10}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if backup := reporter.backup(); !backup.Found || backup.Dump != "konto_test.dump" || backup.DumpBytes != 10 {
-		t.Errorf("la marca correcta debía leerse: %+v", backup)
+	if backup := reporter.backup(); !backup.Found || backup.Dump != "konto_test.dump" || backup.DumpBytes != 10 || backup.Encrypted {
+		t.Errorf("la marca anterior debía leerse como respaldo sin cifrar: %+v", backup)
+	}
+	marker := `{"finished_at":"2026-12-15T09:30:00Z","dump":"a/b/konto_test.dump.age","dump_bytes":10,"encryption":"age"}`
+	if err := os.WriteFile(path, []byte(marker), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if backup := reporter.backup(); !backup.Found || backup.Dump != "konto_test.dump.age" || !backup.Encrypted {
+		t.Errorf("la marca correcta debía leerse como respaldo cifrado: %+v", backup)
 	}
 }

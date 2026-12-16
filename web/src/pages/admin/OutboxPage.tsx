@@ -72,7 +72,7 @@ export function OutboxPage() {
     <div className="stack">
       <MailDeliveryNotice delivery={data.delivery} />
       <div
-        className="segmented"
+        className="segmented segmented--compact"
         role="group"
         aria-label="Qué correos ver"
       >

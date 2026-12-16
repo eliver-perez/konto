@@ -133,6 +133,12 @@ export function SystemPage() {
                 respaldo en el servidor.
               </Notice>
             )}
+            {!backup.encrypted && (
+              <Notice tone="warning">
+                El último respaldo no está cifrado: es de una versión anterior. Corre uno nuevo con
+                la versión actual del script de respaldo.
+              </Notice>
+            )}
             <dl className="details">
               <dt>Último respaldo correcto</dt>
               <dd>{formatDateTime(backup.finished_at)}</dd>
@@ -140,6 +146,8 @@ export function SystemPage() {
               <dd>
                 {backup.dump} · {formatBytes(backup.dump_bytes)}
               </dd>
+              <dt>Cifrado</dt>
+              <dd>{backup.encrypted ? "Cifrado con age" : "Sin cifrar"}</dd>
             </dl>
           </div>
         ) : (

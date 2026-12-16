@@ -27,19 +27,12 @@ type OpenDialog =
   | { kind: "check"; account: Account }
   | null;
 
-/** Propiedades de AccountsPage. */
-interface AccountsPageProps {
-  /** Muestra las tarjetas de crédito; si no, las cuentas de débito y el efectivo. */
-  cards?: boolean;
-}
-
 /**
- * Cuentas del espacio con su saldo a hoy (sección 15.3): las de débito y el efectivo en
- * «Cuentas», y las tarjetas de crédito, con su deuda, en «Tarjetas» (en su parte básica: los
- * periodos y los MSI llegan en la etapa 5). El Titular las da de alta, edita y archiva; quien
+ * Cuentas de débito y efectivo del espacio con su saldo a hoy (sección 15.3). Las tarjetas de
+ * crédito tienen su propia pantalla (CardsPage). El Titular da de alta, edita y archiva; quien
  * captura puede verificar el saldo.
  */
-export function AccountsPage({ cards = false }: AccountsPageProps) {
+export function AccountsPage() {
   const space = useCurrentSpace();
   const options = useLedgerOptions(space.id);
   const [dialog, setDialog] = useState<OpenDialog>(null);
@@ -47,7 +40,7 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
   const submit = useSubmit();
   const isOwner = space.role === "owner";
   const canCapture = space.role !== "viewer";
-  const title = cards ? "Tarjetas" : "Cuentas";
+  const title = "Cuentas";
 
   /** Cierra el diálogo, avisa del resultado y vuelve a leer las cuentas. */
   const handleDone = (text: string) => {
@@ -78,9 +71,7 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
     );
   }
   const data = options.data;
-  const accounts = data.accounts.filter((account) =>
-    cards ? account.kind === "credit_card" : account.kind !== "credit_card",
-  );
+  const accounts = data.accounts.filter((account) => account.kind !== "credit_card");
   const total = accounts
     .filter((account) => account.archived_at === null && account.currency === space.base_currency)
     .reduce((sum, account) => sum + account.balance_cents, 0);
@@ -88,7 +79,7 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
   const columns: ReadonlyArray<Column<Account>> = [
     {
       key: "name",
-      header: cards ? "Tarjeta" : "Cuenta",
+      header: "Cuenta",
       render: (account) => <AccountName account={account} />,
     },
     {
@@ -99,7 +90,7 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
     },
     {
       key: "balance",
-      header: cards ? "Deuda" : "Saldo",
+      header: "Saldo",
       align: "right",
       card: "aside",
       render: (account) => (
@@ -107,7 +98,7 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
           cents={account.balance_cents}
           currency={account.currency}
           baseCurrency={space.base_currency}
-          colored={!cards}
+          colored
         />
       ),
     },
@@ -160,7 +151,7 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
         title={title}
         lead={
           <>
-            {cards ? "Deuda total: " : "Saldo total: "}
+            Saldo total:{" "}
             <Money
               cents={total}
               currency={space.base_currency}
@@ -170,9 +161,7 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
         }
         actions={
           isOwner ? (
-            <Button onClick={() => setDialog({ kind: "create" })}>
-              {cards ? "Agregar tarjeta" : "Agregar cuenta"}
-            </Button>
+            <Button onClick={() => setDialog({ kind: "create" })}>Agregar cuenta</Button>
           ) : undefined
         }
       />
@@ -185,14 +174,14 @@ export function AccountsPage({ cards = false }: AccountsPageProps) {
         columns={columns}
         rows={accounts}
         rowKey={(account) => account.id}
-        empty={cards ? "Este espacio no tiene tarjetas." : "Este espacio no tiene cuentas."}
+        empty="Este espacio no tiene cuentas."
       />
       {(dialog?.kind === "create" || dialog?.kind === "edit") && (
         <AccountDialog
           spaceId={space.id}
           baseCurrency={space.base_currency}
           account={dialog.kind === "edit" ? dialog.account : undefined}
-          kinds={cards ? ["credit_card"] : ["debit", "cash"]}
+          kinds={["debit", "cash"]}
           banks={data.banks}
           currencies={data.currencies}
           people={data.people}

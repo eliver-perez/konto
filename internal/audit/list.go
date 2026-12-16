@@ -333,6 +333,9 @@ func ListSpace(ctx context.Context, tx pgx.Tx, spaceID string, filter SpaceFilte
 				target_rule.pattern,
 				target_income.name,
 				check_account.name || ' · ' || target_check.check_date::text,
+				period_account.name || ' · ' || to_char(target_period.statement_date, 'YYYY-MM-DD'),
+				plan_account.name || ' · ' || nullif(plan_purchase.description, ''),
+				plan_account.name || ' · ' || to_char(plan_purchase.date, 'YYYY-MM-DD'),
 				CASE
 					WHEN a.entity = 'rule' THEN a.before ->> 'pattern'
 				END,
@@ -374,6 +377,16 @@ func ListSpace(ctx context.Context, tx pgx.Tx, spaceID string, filter SpaceFilte
 			ON a.entity = 'balance_check' AND target_check.id = a.entity_id
 		LEFT JOIN accounts check_account
 			ON check_account.id = target_check.account_id
+		LEFT JOIN card_periods target_period
+			ON a.entity = 'card_period' AND target_period.id = a.entity_id
+		LEFT JOIN accounts period_account
+			ON period_account.id = target_period.account_id
+		LEFT JOIN installment_plans target_plan
+			ON a.entity = 'installment_plan' AND target_plan.id = a.entity_id
+		LEFT JOIN accounts plan_account
+			ON plan_account.id = target_plan.account_id
+		LEFT JOIN transactions plan_purchase
+			ON plan_purchase.installment_plan_id = target_plan.id AND plan_purchase.type = 'expense'
 		WHERE a.space_id = $1
 		  AND ($2::uuid IS NULL OR a.user_id = $2)
 		  AND ($3::text IS NULL OR a.entity = $3)

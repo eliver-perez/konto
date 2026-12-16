@@ -89,6 +89,8 @@ export const SPACE_AUDIT_ENTITIES: ReadonlyArray<{ value: string; label: string 
   { value: "rule", label: "Reglas de categorización" },
   { value: "income_source", label: "Fuentes de ingreso" },
   { value: "balance_check", label: "Verificaciones de saldo" },
+  { value: "card_period", label: "Periodos de tarjeta" },
+  { value: "installment_plan", label: "Meses sin intereses" },
 ];
 
 /**
@@ -137,6 +139,10 @@ export const SPACE_AUDIT_ACTIONS: ReadonlyArray<string> = [
   "income_source.archived",
   "income_source.restored",
   "balance_check.created",
+  "card_period.updated",
+  "installment_plan.created",
+  "installment_plan.cancelled",
+  "installment_plan.deleted",
 ];
 
 /** Nombre de cada grupo de acciones de la bitácora de plataforma. */
@@ -224,6 +230,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "income_source.archived": "Fuente de ingreso archivada",
   "income_source.restored": "Fuente de ingreso restaurada",
   "balance_check.created": "Saldo verificado",
+  "card_period.updated": "Estado de cuenta capturado",
+  "installment_plan.created": "Compra a meses sin intereses",
+  "installment_plan.cancelled": "Meses sin intereses cancelados",
+  "installment_plan.deleted": "Meses sin intereses borrados",
   "person.restored": "Persona restaurada",
   "superadmin.created": "Superadministrador creado",
   "superadmin.invitation_reissued": "Enlace de superadministrador emitido de nuevo",
@@ -400,6 +410,8 @@ const MAIL_KIND_LABELS: Record<string, string> = {
   two_factor_reset: "Dos pasos restablecidos",
   recovery_codes_regenerated: "Códigos de recuperación nuevos",
   recovery_code_used: "Código de recuperación usado",
+  payment_due: "Aviso de pago de tarjeta",
+  test: "Correo de prueba",
 };
 
 /** Describe un tipo de correo. Si no se conoce, devuelve su código tal cual. */

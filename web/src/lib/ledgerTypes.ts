@@ -153,7 +153,7 @@ export interface CategoryFields {
 
 /** Tipo de movimiento. */
 export type TransactionType =
-  "expense" | "income" | "refund" | "transfer" | "card_payment" | "adjustment";
+  "expense" | "income" | "refund" | "transfer" | "card_payment" | "adjustment" | "installment";
 
 /** Origen de un movimiento. */
 export type TransactionSource =
@@ -191,6 +191,10 @@ export interface Transaction {
   transfer_kind: string;
   counterpart_account_id: string | null;
   counterpart_account_name: string;
+  /** Plan de meses sin intereses de la compra o de la mensualidad. */
+  installment_plan_id: string | null;
+  /** Número de la mensualidad; null en la compra y en lo demás. */
+  installment_number: number | null;
   created_by: string;
   created_by_name: string;
   created_at: string;
@@ -424,4 +428,154 @@ export interface Dashboard {
   unrecorded_cents: number;
   by_category: CategorySpend[];
   unconverted: number;
+}
+
+// --- Tarjetas de crédito (sección 9, etapa 5) ------------------------------------------
+
+/**
+ * Estado calculado de un periodo: en curso, pendiente de pago, pagado sin intereses, pago
+ * parcial (pasó el límite con al menos el mínimo) y vencido.
+ */
+export type CardPeriodStatus = "open" | "pending" | "paid" | "partial" | "overdue";
+
+/** Periodo de una tarjeta: fechas, datos del estado de cuenta y lo calculado con Konto. */
+export interface CardPeriod {
+  id: string;
+  account_id: string;
+  period_start: string;
+  statement_date: string;
+  due_date: string;
+  statement_balance_cents: number | null;
+  minimum_payment_cents: number | null;
+  no_interest_payment_cents: number | null;
+  interest_charged_cents: number | null;
+  fees_charged_cents: number | null;
+  /** «manual» si se capturaron sus datos a mano; null si no tiene datos. */
+  source: string | null;
+  notes: string;
+  status: CardPeriodStatus;
+  /** Cargos del periodo capturados en Konto, sin las mensualidades de MSI. */
+  charges_cents: number;
+  /** Mensualidades de MSI que se cargan en este corte. */
+  installments_cents: number;
+  debt_at_statement_cents: number;
+  /** Meta de pago: el pago para no generar intereses, el saldo al corte o una estimación. */
+  target_cents: number;
+  target_estimated: boolean;
+  /** Lo pagado después del corte y hasta el límite. */
+  paid_cents: number;
+  /** Lo pagado entre el límite anterior y el corte (ya bajó el saldo al corte). */
+  paid_before_statement_cents: number;
+  remaining_cents: number;
+  days_to_statement: number;
+  days_to_due: number;
+  updated_at: string;
+}
+
+/** Tarjeta con su resumen: crédito disponible, periodo en curso y último periodo cortado. */
+export interface CardSummary extends Account {
+  available_credit_cents: number | null;
+  current_period: CardPeriod | null;
+  payment_period: CardPeriod | null;
+  installments_monthly_cents: number;
+}
+
+/** Estado calculado de un plan de meses sin intereses. */
+export type PlanStatus = "active" | "finished" | "cancelled";
+
+/** Mensualidad de un plan de MSI: se carga en el corte de su periodo. */
+export interface Installment {
+  id: string;
+  number: number;
+  date: string;
+  amount_cents: number;
+  period_id: string;
+  charged: boolean;
+  cancelled: boolean;
+}
+
+/** Plan de meses sin intereses con su compra y su calendario. */
+export interface InstallmentPlan {
+  id: string;
+  account_id: string;
+  account_name: string;
+  account_currency: string;
+  purchase_id: string;
+  description: string;
+  purchase_date: string;
+  category_name: string;
+  person_name: string;
+  total_cents: number;
+  months: number;
+  monthly_cents: number;
+  status: PlanStatus;
+  charged_count: number;
+  charged_cents: number;
+  remaining_count: number;
+  remaining_cents: number;
+  next_date: string | null;
+  last_date: string;
+  created_by: string;
+  cancelled_at: string | null;
+  created_at: string;
+  can_edit: boolean;
+  installments: Installment[];
+}
+
+/** Pantalla de una tarjeta: resumen, historial de periodos (más reciente primero) y MSI. */
+export interface CardDetail extends CardSummary {
+  periods: CardPeriod[];
+  plans: InstallmentPlan[];
+}
+
+/** Datos del estado de cuenta de un periodo; null deja el dato sin capturar. */
+export interface CardPeriodInput {
+  statement_balance_cents: number | null;
+  minimum_payment_cents: number | null;
+  no_interest_payment_cents: number | null;
+  interest_charged_cents: number | null;
+  fees_charged_cents: number | null;
+  notes: string;
+}
+
+/** Datos de un abono a la tarjeta sin cuenta de origen. */
+export interface CardCreditInput {
+  date: string;
+  amount_cents: number;
+  description: string;
+  notes: string;
+}
+
+/** Datos del alta de una compra a meses sin intereses. */
+export interface InstallmentPlanInput {
+  date: string;
+  description: string;
+  notes: string;
+  total_cents: number;
+  months: number;
+  /** 0: la primera mensualidad en el corte de la compra; 1 o 2: en los siguientes. */
+  first_statement_offset: number;
+  category_id: string;
+  person_id: string;
+  plastic_id: string;
+}
+
+/** Importe en una moneda. */
+export interface CurrencyAmount {
+  currency: string;
+  cents: number;
+}
+
+/** Vista de compromisos de MSI del espacio. */
+export interface Commitments {
+  plans: InstallmentPlan[];
+  cards: Array<{
+    account_id: string;
+    account_name: string;
+    currency: string;
+    monthly_cents: number;
+    plans_count: number;
+    ends_on: string;
+  }>;
+  months: Array<{ month: string; amounts: CurrencyAmount[] }>;
 }

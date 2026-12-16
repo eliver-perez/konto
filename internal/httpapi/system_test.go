@@ -151,10 +151,11 @@ type statusView struct {
 		TotalBytes uint64 `json:"total_bytes"`
 	} `json:"disk"`
 	Backup struct {
-		Found   bool   `json:"found"`
-		Dump    string `json:"dump"`
-		Stale   bool   `json:"stale"`
-		Problem string `json:"problem"`
+		Found     bool   `json:"found"`
+		Dump      string `json:"dump"`
+		Encrypted bool   `json:"encrypted"`
+		Stale     bool   `json:"stale"`
+		Problem   string `json:"problem"`
 	} `json:"backup"`
 }
 
@@ -196,14 +197,16 @@ func TestSystemStatus(t *testing.T) {
 
 	// La marca del script de respaldo: reciente, y luego de hace más de un día.
 	writeMarker := func(finished time.Time) {
-		marker := `{"finished_at":"` + finished.UTC().Format(time.RFC3339) + `","dump":"/srv/konto/test/backups/konto_test-20261214.dump","dump_bytes":2048}`
+		marker := `{"finished_at":"` + finished.UTC().Format(time.RFC3339) +
+			`","dump":"/srv/konto/test/backups/konto_test-20261214.dump.age","dump_bytes":2048,"encryption":"age"}`
 		if err := os.WriteFile(filepath.Join(dataDir, "backup-status.json"), []byte(marker), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeMarker(f.clock.Now().Add(-time.Hour))
 	status = read()
-	if !status.Backup.Found || status.Backup.Stale || status.Backup.Dump != "konto_test-20261214.dump" {
+	if !status.Backup.Found || status.Backup.Stale || status.Backup.Dump != "konto_test-20261214.dump.age" ||
+		!status.Backup.Encrypted {
 		t.Errorf("con una marca reciente debía reportarse el respaldo: %+v", status.Backup)
 	}
 	writeMarker(f.clock.Now().Add(-30 * time.Hour))

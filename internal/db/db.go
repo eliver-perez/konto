@@ -243,6 +243,17 @@ func ErrorCode(err error) string {
 	return ""
 }
 
+// ErrorMessage devuelve el mensaje de un error de PostgreSQL, o vacío si el error no viene de
+// la base. Solo se muestra al usuario el de los códigos propios (KT001 en adelante), que las
+// migraciones escriben en español para eso.
+func ErrorMessage(err error) string {
+	var databaseError *pgconn.PgError
+	if errors.As(err, &databaseError) {
+		return databaseError.Message
+	}
+	return ""
+}
+
 // scrubError reduce un error de conexión a su causa (por ejemplo «connection refused» o
 // «password authentication failed»), sin la descripción de la conexión que pgx antepone. Esa
 // descripción no trae la contraseña, pero así el mensaje queda corto y no depende de eso.

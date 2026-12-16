@@ -228,47 +228,56 @@ func findAccount(ctx context.Context, tx pgx.Tx, spaceID string, id string, lock
 func (service *Service) Accounts(ctx context.Context, caller platform.Caller, spaceID string) ([]Account, error) {
 	var accounts []Account
 	err := service.view(ctx, caller, spaceID, func(tx pgx.Tx, access spaces.Access) error {
-		query := `
-			SELECT` + accountColumns + accountFrom + `
-			WHERE a.space_id = $1
-			ORDER BY
-				(a.archived_at IS NOT NULL),
-				lower(a.name),
-				a.id`
-		rows, err := tx.Query(ctx, query, access.Space.ID)
-		if err != nil {
-			return fmt.Errorf("finanzas: no se pudieron listar las cuentas: %w", err)
-		}
-		accounts, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Account, error) {
-			return scanAccount(row)
-		})
-		if err != nil {
-			return fmt.Errorf("finanzas: no se pudo leer una cuenta: %w", err)
-		}
-		plastics, err := listPlastics(ctx, tx, access.Space.ID, "")
-		if err != nil {
-			return err
-		}
-		byAccount := map[string]int{}
-		for index := range accounts {
-			byAccount[accounts[index].ID] = index
-		}
-		for _, plastic := range plastics {
-			if index, ok := byAccount[plastic.AccountID]; ok {
-				accounts[index].Plastics = append(accounts[index].Plastics, plastic)
-			}
-		}
-		balances, err := accountBalances(ctx, tx, access.Space.ID, service.today(access).Format(time.DateOnly), "")
-		if err != nil {
-			return err
-		}
-		for index := range accounts {
-			accounts[index].BalanceCents = balances[accounts[index].ID]
-		}
-		return nil
+		found, err := service.listAccounts(ctx, tx, access, "")
+		accounts = found
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return accounts, nil
+}
+
+// listAccounts lee las cuentas del espacio (solo las de la clase kind, si no es vacía) con sus
+// plásticos y su saldo a hoy, en el orden de Accounts.
+func (service *Service) listAccounts(ctx context.Context, tx pgx.Tx, access spaces.Access, kind string) ([]Account, error) {
+	query := `
+		SELECT` + accountColumns + accountFrom + `
+		WHERE a.space_id = $1
+		  AND ($2::text IS NULL OR a.kind = $2)
+		ORDER BY
+			(a.archived_at IS NOT NULL),
+			lower(a.name),
+			a.id`
+	rows, err := tx.Query(ctx, query, access.Space.ID, nullable(kind))
+	if err != nil {
+		return nil, fmt.Errorf("finanzas: no se pudieron listar las cuentas: %w", err)
+	}
+	accounts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Account, error) {
+		return scanAccount(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("finanzas: no se pudo leer una cuenta: %w", err)
+	}
+	plastics, err := listPlastics(ctx, tx, access.Space.ID, "")
+	if err != nil {
+		return nil, err
+	}
+	byAccount := map[string]int{}
+	for index := range accounts {
+		byAccount[accounts[index].ID] = index
+	}
+	for _, plastic := range plastics {
+		if index, ok := byAccount[plastic.AccountID]; ok {
+			accounts[index].Plastics = append(accounts[index].Plastics, plastic)
+		}
+	}
+	balances, err := accountBalances(ctx, tx, access.Space.ID, service.today(access).Format(time.DateOnly), "")
+	if err != nil {
+		return nil, err
+	}
+	for index := range accounts {
+		accounts[index].BalanceCents = balances[accounts[index].ID]
 	}
 	return accounts, nil
 }
@@ -450,9 +459,25 @@ func (service *Service) UpdateAccount(ctx context.Context, caller platform.Calle
 		if err != nil {
 			return err
 		}
+		if current.Kind == KindCreditCard && cycleChanged(before, after) {
+			if err := service.recalculatePeriods(ctx, tx, access, current.ID); err != nil {
+				return err
+			}
+		}
 		_, err = recordChanges(ctx, tx, access, audit.ActionAccountUpdated, audit.EntityAccount, current.ID, before, after)
 		return err
 	})
+}
+
+// cycleChanged dice si una edición de tarjeta cambió su ciclo: el día de corte o la regla del
+// límite de pago. Entonces sus periodos que no han cortado se recalculan (D-060).
+func cycleChanged(before map[string]any, after map[string]any) bool {
+	for _, field := range []string{"statement_day", "payment_due_rule", "payment_due_days", "payment_due_day"} {
+		if fmt.Sprint(before[field]) != fmt.Sprint(after[field]) {
+			return true
+		}
+	}
+	return false
 }
 
 // ArchiveAccount archiva una cuenta: deja de ofrecerse para movimientos nuevos, pero conserva
@@ -516,8 +541,9 @@ func (service *Service) changeAccount(ctx context.Context, caller platform.Calle
 	return updated, nil
 }
 
-// accountConflict traduce los choques con los índices únicos de cuentas y plásticos a errores
-// de validación en el campo que corresponde. Devuelve el mismo error si no es ninguno.
+// accountConflict traduce los choques con los índices únicos de cuentas y plásticos, y el
+// rechazo de la base a un inicio después de un movimiento (D-058), a errores de validación en
+// el campo que corresponde. Devuelve el mismo error si no es ninguno.
 func accountConflict(err error) error {
 	switch {
 	case db.IsUniqueViolation(err, "accounts_name_unique"):
@@ -525,7 +551,7 @@ func accountConflict(err error) error {
 	case db.IsUniqueViolation(err, "card_plastics_one_holder"):
 		return &platform.ValidationError{Fields: map[string]string{"is_additional": "Esta tarjeta ya tiene un plástico titular en uso."}}
 	default:
-		return err
+		return openingDateError(err, "")
 	}
 }
 
@@ -798,6 +824,36 @@ func checkPerson(ctx context.Context, tx pgx.Tx, spaceID string, personID string
 		return problem("Esa persona está archivada.")
 	}
 	return nil
+}
+
+// Códigos de error de los disparadores de la migración 0007, que ponen en orden el cambio del
+// inicio de una cuenta y la captura de sus movimientos (D-058).
+const (
+	// stateBeforeOpening: un movimiento vivo quedaría antes del inicio de su cuenta.
+	stateBeforeOpening = "KT007"
+	// stateOpeningAfterMovement: el inicio de una cuenta quedaría después de uno de sus
+	// movimientos vivos.
+	stateOpeningAfterMovement = "KT008"
+)
+
+// openingDateError traduce el rechazo de la base a un movimiento antes del inicio de su cuenta.
+// La aplicación ya lo revisa antes de guardar; la base solo lo rechaza si el Titular movió el
+// inicio mientras se guardaba (D-058). field es el campo de la fecha en la petición: con field
+// el rechazo es un error de validación en ese campo, y sin él (al restaurar) un conflicto.
+// Cualquier otro error se devuelve igual.
+func openingDateError(err error, field string) error {
+	switch db.ErrorCode(err) {
+	case stateBeforeOpening:
+		message := db.ErrorMessage(err)
+		if field == "" {
+			return &platform.ConflictError{Message: message}
+		}
+		return &platform.ValidationError{Fields: map[string]string{field: message}}
+	case stateOpeningAfterMovement:
+		return &platform.ValidationError{Fields: map[string]string{"opening_date": db.ErrorMessage(err)}}
+	default:
+		return err
+	}
 }
 
 // checkFirstMovement revisa que una cuenta no tenga movimientos vivos antes de la fecha que se

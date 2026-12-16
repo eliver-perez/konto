@@ -24,7 +24,7 @@ export function ThemeSelect() {
 
   return (
     <div
-      className="segmented"
+      className="segmented segmented--inline"
       role="group"
       aria-label="Tema"
     >

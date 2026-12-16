@@ -1404,3 +1404,184 @@ Confirmado sin cambios: las directivas de systemd, la semántica de las ubicacio
 con bash 3.2, `PGPASSWORD`, la retención, que la restauración nunca toca la base real y que las salidas que cita
 la guía coinciden con el código. Sin probar: `flock`, `mv -T` y las unidades en Linux (no hay Linux en la Mac);
 los cubre la verificación de la guía en el VPS.
+
+## Etapa 5
+
+### D-058 — El inicio de una cuenta y la captura de sus movimientos, uno tras otro
+
+Paso 2 del prompt de la etapa 5. Cierra el riesgo que D-045 había aceptado: si el Titular movía la fecha de inicio de
+una cuenta mientras alguien capturaba en ella, el movimiento podía quedar antes del inicio nuevo.
+
+- **Dónde estaba el hueco.** La edición de la cuenta ya la bloqueaba (`FOR UPDATE`) y revisaba el primer movimiento.
+  Pero la captura revisaba su fecha contra el inicio anterior, sin bloqueo; al insertar, la llave foránea esperaba a
+  que la edición terminara y después insertaba de todos modos. El Editor no podía bloquear la fila desde la
+  aplicación porque la seguridad por fila solo deja bloquear lo que uno puede cambiar.
+- **Corrección en la base** (migración `0007`), con dos disparadores que corren como el dueño:
+  - `transactions_check_opening_date` (después de insertar o de cambiar cuenta, fecha o borrado de un movimiento,
+    fila por fila al final de la sentencia): bloquea la fila de la cuenta con `FOR SHARE` hasta el final de la
+    transacción y rechaza un movimiento vivo antes del inicio con `KT007`. `FOR SHARE` espera a una edición de la
+    cuenta en curso y lee el inicio que dejó; las capturas no se estorban entre sí. Los movimientos borrados no se
+    revisan. Es `AFTER` y no `BEFORE` para correr solo si la fila ya pasó la seguridad por fila, sus `CHECK` y sus
+    llaves foráneas: un intento sin permiso recibe el rechazo de permisos, nunca el nombre de una cuenta. Además
+    busca la cuenta por cuenta y espacio.
+  - Las pruebas de `internal/db` insertaban movimientos de fecha fija en el efectivo sembrado, que empieza hoy; su
+    preparación ahora adelanta ese inicio.
+  - `accounts_check_opening_date` (antes de cambiar `opening_date`): rechaza un inicio posterior a un movimiento
+    vivo con `KT008`. La aplicación ya lo revisaba; queda también en la base.
+- **Se eligió un disparador y no un candado consultivo** como el de D-045 porque cubre todo lo que escribe
+  movimientos, también lo que llega en etapas siguientes (mensualidades de MSI, importación), sin depender de que
+  cada camino lo tome.
+- **Mensajes.** `openingDateError` (en `internal/ledger/accounts.go`) traduce `KT007` a un error de validación en
+  la fecha (`date`, o `check_date` en la verificación de saldo) y, al restaurar, a un conflicto; y `KT008` a un error
+  en `opening_date`. El texto viene de la base y es el mismo que da la aplicación cuando no hay carrera.
+  `db.ErrorMessage` se agregó para leerlo.
+- **Pruebas.** `TestOpeningDateAndCaptureAreSerialized` retiene la fila de la cuenta desde la conexión del dueño y
+  pone en fila, en los dos órdenes, la edición del Titular y la captura del Editor. Sin la migración `0007` la
+  captura se guardó antes del inicio nuevo (comprobado); con ella se rechaza en la fecha, y en el otro orden el
+  cambio de inicio se rechaza. Pasó 5 de 5 corridas. `TestDatabaseKeepsMovementsAfterOpening` comprueba `KT007` y
+  `KT008` directamente en la base, y que un movimiento borrado no estorba al cambio de inicio pero no se restaura
+  antes de él.
+
+### D-059 — Revisión visual de «Correo» y «Sistema»
+
+Paso 1 del prompt de la etapa 5. Igual que en D-034: Chrome sin ventana manejado por su protocolo de depuración desde
+un guion de Node, con una prueba temporal de `internal/e2e` que armó cada estado sobre una instalación con base
+temporal. Ninguno de los dos archivos quedó en el repositorio.
+
+- **Una sola regla `.segmented`.** Había dos en `components.css`; la de la captura rápida (rejilla de dos columnas)
+  pisaba la del tema. Ahora la base es una rejilla con una columna por botón (`grid-auto-flow: column`), con
+  `segmented--inline` (solo tan ancho como sus opciones: el tema) y `segmented--compact` (letra chica y columnas del
+  ancho de su texto: la cola de correo). Los botones siguen siendo `segmented__option` (tema) y `segmented__button`.
+- **`DateTimeText`** (componente nuevo): fecha y hora en dos piezas que no se parten, separadas por un espacio
+  donde la tabla puede cortar. Lo usa la tabla de la cola; sirve para cualquier tabla con varias fechas.
+- **`table__email`**: un correo como dato principal se parte donde haga falta, con un ancho mínimo de 10rem.
+
+### D-060 — Tarjetas: periodos, pagos, meses sin intereses y avisos (modelo)
+
+Pasos 6 a 13 del prompt de la etapa 5 y sección 9. Migración `0008`.
+
+**Periodos (`card_periods`).**
+
+- Fechas: el corte de un mes es su día de corte o, si el mes es más corto, su último día; el periodo empieza el día
+  después del corte anterior. El límite de pago es el corte más `payment_due_days`, o el primer día
+  `payment_due_day` (o el último del mes, si es más corto) posterior al corte.
+- Se guardan: un periodo nace sin datos y se completan sus datos después. Los genera una función de la base,
+  `konto_ensure_card_periods(cuenta, hasta)`, que corre como el dueño y la puede llamar cualquier miembro del
+  espacio: así también un Lector que abre la tarjeta ve sus periodos al día, y el worker los genera al revisar los
+  avisos. Genera desde el periodo que contiene el inicio de la cuenta hasta el que contiene la fecha pedida, y los
+  que pidan las mensualidades de MSI. Un candado consultivo por cuenta evita que dos llamadas creen el mismo.
+- **Recálculo** (`konto_recalculate_card_periods(cuenta, hoy)`; «hoy» lo manda la aplicación con su reloj, en la
+  zona del espacio, como en el resto del servicio): al cambiar el día de corte o la regla del límite, los periodos
+  cuyo corte no ha pasado (corte ≥ hoy, en la zona del espacio) se recalculan en su lugar, conservando su
+  identificador, para que las mensualidades que apuntan a ellos sigan ahí; sus mensualidades cambian de fecha con
+  ellos. El primer periodo recalculado empieza al día siguiente del último corte pasado y termina en el primer día
+  de corte nuevo que no sea anterior a hoy (un periodo de transición más largo, como hacen los bancos). Los
+  periodos pasados no cambian.
+- `source` queda nulo mientras no se capturan datos; `manual` al capturarlos. `statement_import_id` llega con las
+  importaciones (etapa 6), porque su tabla todavía no existe.
+- Los datos del periodo (saldo al corte, mínimo, pago para no generar intereses, intereses, comisiones, notas) los
+  capturan el Titular y el Editor, como un estado de cuenta capturado a mano, y solo en periodos ya cortados.
+
+**Pagos.**
+
+- Un pago es una transferencia hacia la tarjeta (`card_payment`, de la etapa 3) o, nuevo, un **abono sin cuenta de
+  origen**: un movimiento `card_payment` que entra a la tarjeta sin transferencia, para lo que se pagó desde algo
+  que no se controla en Konto. La restricción `transactions_transfer_by_type` se reemplaza para permitirlo solo
+  así (entrando). No cuenta como ingreso ni como gasto en ningún reporte, igual que las transferencias.
+- Un pago pertenece al periodo cuyo límite de pago es el siguiente a su fecha (sección 9.2): se calcula al leer, no
+  se guarda, así que un recálculo de periodos no deja pagos mal asociados.
+- **Lo pagado para el estado** cuenta solo los pagos después del corte y hasta el límite. Un pago entre el límite
+  anterior y el corte ya bajó el saldo al corte (y por eso el pago para no generar intereses del estado de cuenta);
+  contarlo otra vez daría «pagado» a un periodo que no lo está. Se muestra con el periodo, marcado «antes del
+  corte».
+
+**Estado calculado** (no se guarda): `open` (en curso: hoy ≤ corte), `pending` (cortado, hoy ≤ límite y lo pagado
+es menor que la meta), `paid` (lo pagado ≥ la meta: «Pagado sin intereses»), `partial` (pasó el límite, lo pagado
+está entre el mínimo y la meta) y `overdue` (pasó el límite y lo pagado es menor que el mínimo; sin mínimo
+capturado, si no se pagó nada). La **meta** es el pago para no generar intereses capturado; si falta, el saldo al
+corte capturado; si falta también, una estimación con lo capturado en Konto (la deuda al corte menos las
+mensualidades de MSI todavía no cargadas), marcada como estimada. Una meta de cero o menos es `paid`.
+
+**MSI (`installment_plans`).**
+
+- La compra es un gasto normal (`expense`) en la tarjeta, ligado al plan (`installment_plan_id`, sin
+  `installment_number`): cuenta completa en su categoría y su mes, y suma completa a la deuda de la tarjeta, como
+  el banco que aparta todo el crédito. Así el crédito disponible es el límite menos la deuda.
+- Las mensualidades son movimientos de un **tipo nuevo, `installment`**, con `installment_plan_id`,
+  `installment_number` y el periodo en que se cargan (`card_period_id`), fechados en el corte de ese periodo. **No
+  cuentan como gasto ni mueven el saldo**: el saldo de la tarjeta ya incluye la compra completa. Son el calendario
+  de cargos que se ve en cada periodo, la base de la vista de compromisos y lo que las importaciones (etapa 6)
+  relacionarán con las líneas «3/12». Un tipo propio, y no `expense` con `source = installment`, para que ningún
+  reporte que filtra por tipos las cuente por descuido; el saldo las excluye por tipo, la lista de movimientos no
+  las muestra y no se editan sueltas.
+- Los datos de la compra (descripción, fecha, persona, categoría) viven en su movimiento, no se repiten en el plan;
+  el plan guarda total, meses, mensualidad y el periodo de la primera mensualidad. Mientras tenga plan, la compra
+  no cambia de importe, fecha, moneda ni cuenta (sí de categoría, persona, descripción y notas).
+- Todas las mensualidades se generan al dar de alta el plan. La primera va en el periodo elegido (por omisión, el
+  que contiene la fecha de compra); las demás, en los periodos siguientes. La mensualidad es el total entre los
+  meses, redondeada a centavos hacia abajo; la última absorbe la diferencia.
+- Estado: `cancelled_at` en lugar de una columna `status`. El estado se calcula: cancelado, terminado (la última
+  mensualidad ya se cargó) o activo. Esa es la terminación automática.
+- Cancelar borra (borrado lógico) las mensualidades que aún no se cargan; la compra se queda porque el gasto
+  ocurrió (una devolución se captura como devolución). Borrar un plan capturado por error borra también la compra.
+  Un plan borrado no se restaura (se captura de nuevo), y la compra y sus mensualidades no se borran ni restauran
+  sueltas desde la lista de movimientos: se borran desde el plan.
+- El periodo de la primera mensualidad se elige como desplazamiento (`first_statement_offset`): 0 es el corte que
+  contiene la compra y 1 o 2 los siguientes, para los bancos que empiezan a cobrar en el corte siguiente. Una
+  mensualidad está «cargada» cuando su corte es hoy o antes.
+
+**Avisos de límite de pago.**
+
+- `notification_prefs` (usuario, espacio, tipo): sin fila, el aviso está activo con los días por omisión (5 y 1).
+  Los de seguridad no están en la tabla: no se pueden desactivar.
+- El worker revisa cada hora. Con el alcance de plataforma solo obtiene, de una función de la base, la lista de
+  destinatarios posibles (Titulares y Editores activos de espacios en uso, de clientes activos, con el aviso
+  activo). Para cada uno entra con **el alcance de ese usuario** y calcula los periodos con el mismo código que la
+  pantalla: el worker solo ve lo que el destinatario puede ver.
+- Un periodo cortado que no está pagado manda aviso cuando le quedan a lo más N días (N de la configuración, en la
+  zona del espacio). Si el worker no corrió el día exacto, avisa al día siguiente; si dos umbrales quedan atrás a la
+  vez, manda uno solo. `card_due_alerts_sent` (periodo, usuario, umbral) con llave única evita repetir.
+- Vigencia del aviso en la cola: 2 días (después ya no sirve). El correo dice tarjeta, últimos cuatro dígitos,
+  fecha límite, monto que falta (o «revisa el estado de cuenta» si la meta es estimada) y un enlace a la tarjeta.
+
+### D-061 — Respaldos cifrados con age
+
+Paso C del prompt de la etapa 5 (se agrega a D-052). Lo prueba `internal/e2e/backup_acceptance_test.go` con
+llaves de prueba que genera en una carpeta temporal.
+
+- **Sin texto en claro en disco.** `pg_dump` y `tar` escriben por una tubería directo a `age`. Para comprobar lo
+  respaldado sin guardarlo, `tee` manda una copia por una FIFO (en la carpeta `.partial-<fecha>`, con permisos
+  0600) a `pg_restore --list` o a `tar -t`, que la leen completa y se borran al terminar. Si falla cualquier
+  pieza de la tubería, el respaldo falla. Si no se puede crear la FIFO (un disco montado por red o exFAT), el
+  respaldo se detiene antes de escribir: `tee` habría creado un archivo normal con el volcado en claro. En la
+  carpeta del respaldo solo quedan `<base>-<fecha>.dump.age`, `uploads.tar.age`, `MANIFEST` y `SHA256SUMS`. El
+  `MANIFEST` va en claro, pero solo lleva metadatos: fecha, versión de esquema, número de tablas, tamaños, cuántos
+  archivos subidos hay (lo compara `restore-test`) y las llaves públicas a las que se cifró.
+- **Llave pública obligatoria.** Va en `KONTO_BACKUP_AGE_RECIPIENT`, dentro de `owner.env`. Puede haber varias,
+  separadas por comas o espacios, y cualquiera de sus llaves privadas abre el respaldo. Si falta, el script
+  falla antes de crear nada: no hay modo sin cifrado. Si recibe una llave privada (`AGE-SECRET-KEY-…`) o algo
+  que no empieza con `age1`, la rechaza sin repetirla en el mensaje. Antes de respaldar prueba las llaves con
+  `age`.
+- **Llaves X25519** (`age-keygen -pq=false`). Ubuntu 24.04 trae age 1.1.1, que no entiende las llaves
+  post-cuánticas (`age1pq1…`) que age 1.3 o posterior genera por omisión. Si se usa una de esas, el script da una
+  pista concreta. En la Mac, age 1.3 o posterior escribe en el registro «age: warning: … future quantum
+  computer». Es esperado y no es un error; en el VPS no sale.
+- **`restore-test` exige `--identity ARCHIVO`.** La llave privada no vive en el servidor: la guía la sube solo
+  para la prueba o la emergencia a `/run/user/<uid>`, que es memoria (tmpfs) y se borra sola al cerrar la última
+  sesión SSH, y la borra al terminar. En un disco virtual, `shred` no garantiza el borrado. Antes de crear la base temporal, el script descifra la base
+  completa hacia `/dev/null`; así una llave equivocada falla pronto con un mensaje de una línea. Restaura con
+  `age -d | pg_restore`. Los archivos subidos los descifra y recorre con `tar -t` por una tubería, sin
+  extraerlos: age comprueba la integridad de cada pedazo.
+- **Los respaldos anteriores, sin cifrar, ya no los restaura el script.** Si el `MANIFEST` no dice
+  `encryption=age`, pide hacer un respaldo nuevo. Siguen ahí hasta que la retención los borra.
+- **Marca y panel.** `backup-status.json` agrega `"encryption": "age"`. El estado del sistema lo expone como
+  `backup.encrypted`. La tarjeta «Respaldo» de «Sistema» dice «Cifrado con age», o avisa si el último respaldo
+  no está cifrado.
+- **Restauración de emergencia** (guía, sección 17): va paso por paso, con una comprobación en cada uno. La base
+  dañada se renombra (`konto_test_danada_<fecha>`) en lugar de borrarse, así que se puede volver atrás si falla
+  la restauración. Al actualizar desde la 0.4.0, el script nuevo se instala antes del respaldo previo a migrar,
+  para que ese respaldo ya salga cifrado.
+- La unidad de systemd solo cambia su comentario: crear la FIFO no necesita ninguna capacidad y `age` está en
+  `/usr/bin`.
+- `.gitignore` excluye `*.key` y `*.age`: ninguna llave ni respaldo de age entra al repositorio por descuido. Las
+  llaves de la prueba viven en `t.TempDir()`.

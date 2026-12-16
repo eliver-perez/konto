@@ -15,6 +15,10 @@ web/node_modules/
 *.env
 !*.env.example
 
+# Llaves y respaldos de age (D-061): nunca entran al repositorio, ni siquiera los de prueba.
+*.key
+*.age
+
 # Sistema operativo y editores.
 .DS_Store
 *.swp

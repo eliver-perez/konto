@@ -1,4 +1,4 @@
-// Pruebas de Mi cuenta: contraseña, verificación en dos pasos, sesiones y dispositivos.
+// Pruebas de Mi cuenta: contraseña, verificación en dos pasos, sesiones, dispositivos y avisos.
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -6,7 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 import { apiError, fakeApi } from "../../test/fakeApi";
 import { sessionOf } from "../../test/fixtures";
 import { renderWithSession } from "../../test/render";
+import type { NotificationPref } from "../../lib/types";
 import { AccountPage } from "./AccountPage";
+import { NotificationPrefRow, parseDays } from "./NotificationPrefRow";
+import { NotificationsSection } from "./NotificationsSection";
 import { PasswordSection } from "./PasswordSection";
 import { SessionsSection } from "./SessionsSection";
 import { TrustedDevicesSection } from "./TrustedDevicesSection";
@@ -470,6 +473,7 @@ describe("Mi cuenta", () => {
       },
       "GET /account/sessions": { body: { items: [] } },
       "GET /account/trusted-devices": { body: { items: [] } },
+      "GET /account/notifications": { body: { items: [] } },
     });
     renderWithSession(<AccountPage />, sessionOf());
 
@@ -488,5 +492,111 @@ describe("Mi cuenta", () => {
     expect(screen.getByText("Familia Ejemplo")).toBeTruthy();
     expect(await screen.findByText("Desactivada")).toBeTruthy();
     expect(document.title).toBe("Mi cuenta · Konto");
+  });
+});
+
+/** Arma la configuración del aviso de pago en un espacio. Por omisión, «Casa» como Titular. */
+function prefOf(changes: Partial<NotificationPref> = {}): NotificationPref {
+  return {
+    space_id: "e-casa",
+    space_name: "Casa",
+    role: "owner",
+    kind: "payment_due",
+    available: true,
+    enabled: true,
+    days_before: [5, 1],
+    ...changes,
+  };
+}
+
+describe("mis avisos", () => {
+  it("lee los días escritos con comas o espacios y rechaza lo que no es número", () => {
+    expect(parseDays("5, 1")).toEqual([5, 1]);
+    expect(parseDays(" 10 3 ")).toEqual([10, 3]);
+    expect(parseDays("")).toEqual([]);
+    expect(parseDays("5, uno")).toBeNull();
+    expect(parseDays("2.5")).toBeNull();
+  });
+
+  it("muestra cada espacio y al Lector le explica por qué no recibe el aviso", async () => {
+    fakeApi({
+      "GET /account/notifications": {
+        body: {
+          items: [
+            prefOf(),
+            prefOf({
+              space_id: "e-negocio",
+              space_name: "Negocio",
+              role: "viewer",
+              available: false,
+            }),
+          ],
+        },
+      },
+    });
+    renderWithSession(<NotificationsSection />);
+
+    expect(await screen.findByLabelText("Días antes del límite (Casa)")).toBeTruthy();
+    expect((screen.getByLabelText("Días antes del límite (Casa)") as HTMLInputElement).value).toBe(
+      "5, 1",
+    );
+    expect(screen.getByText("solo los recibe quien captura", { exact: false })).toBeTruthy();
+    expect(screen.queryByLabelText("Días antes del límite (Negocio)")).toBeNull();
+  });
+
+  it("guarda los días y si el aviso está activo, y muestra el error del servidor", async () => {
+    const api = fakeApi({
+      "PUT /account/notifications/e-casa/payment_due": {
+        body: prefOf({ enabled: false, days_before: [7, 2] }),
+      },
+    });
+    const onSaved = vi.fn();
+    renderWithSession(
+      <NotificationPrefRow
+        pref={prefOf()}
+        onSaved={onSaved}
+      />,
+    );
+
+    const days = screen.getByLabelText("Días antes del límite (Casa)");
+    fireEvent.change(days, { target: { value: "dos" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Escribe uno o más días, como 5, 1.")).toBeTruthy();
+    expect(api.callsTo("PUT /account/notifications/e-casa/payment_due")).toHaveLength(0);
+
+    fireEvent.change(days, { target: { value: "2, 7" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(api.lastCall("PUT /account/notifications/e-casa/payment_due").body).toEqual({
+      enabled: false,
+      days_before: [2, 7],
+    });
+    // El servidor los deja de mayor a menor.
+    expect((days as HTMLInputElement).value).toBe("7, 2");
+
+    api.on(
+      "PUT /account/notifications/e-casa/payment_due",
+      apiError(400, "validation_failed", "Revisa los datos marcados.", {
+        fields: { days_before: "Los días de anticipación van de 1 a 15." },
+      }),
+    );
+    fireEvent.change(days, { target: { value: "20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Los días de anticipación van de 1 a 15.")).toBeTruthy();
+  });
+
+  it("avisa qué quedó guardado", async () => {
+    fakeApi({
+      "GET /account/notifications": { body: { items: [prefOf()] } },
+      "PUT /account/notifications/e-casa/payment_due": { body: prefOf({ days_before: [1] }) },
+    });
+    renderWithSession(<NotificationsSection />);
+
+    fireEvent.change(await screen.findByLabelText("Días antes del límite (Casa)"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
+    expect(await screen.findByText("Avisos de Casa: 1 día antes.")).toBeTruthy();
   });
 });

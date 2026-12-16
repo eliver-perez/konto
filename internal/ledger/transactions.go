@@ -29,6 +29,10 @@ const (
 	TypeTransfer    = "transfer"
 	TypeCardPayment = "card_payment"
 	TypeAdjustment  = "adjustment"
+	// TypeInstallment es la mensualidad de un plan de meses sin intereses: el calendario de
+	// cargos de la tarjeta. No es gasto ni mueve el saldo, porque la compra completa ya lo
+	// movió (D-060).
+	TypeInstallment = "installment"
 )
 
 // Sentidos de un movimiento: sale dinero de la cuenta o entra. En una tarjeta de crédito, lo
@@ -38,11 +42,12 @@ const (
 	DirectionIn  = "in"
 )
 
-// Orígenes de un movimiento. En esta etapa solo hay captura completa, rápida y ajustes.
+// Orígenes de un movimiento: captura completa, rápida, ajustes de saldo y mensualidades de MSI.
 const (
-	SourceManual     = "manual"
-	SourceQuick      = "quick"
-	SourceAdjustment = "adjustment"
+	SourceManual      = "manual"
+	SourceQuick       = "quick"
+	SourceAdjustment  = "adjustment"
+	SourceInstallment = "installment"
 )
 
 // Estados de un movimiento: los capturados a mano quedan confirmados (sección 8.2).
@@ -108,6 +113,10 @@ type Transaction struct {
 	TransferKind           string  `json:"transfer_kind"`
 	CounterpartAccountID   *string `json:"counterpart_account_id"`
 	CounterpartAccountName string  `json:"counterpart_account_name"`
+	// InstallmentPlanID es el plan de meses sin intereses de la compra o de la mensualidad, y
+	// InstallmentNumber, el número de la mensualidad (nil en la compra).
+	InstallmentPlanID *string `json:"installment_plan_id"`
+	InstallmentNumber *int    `json:"installment_number"`
 	// CreatedBy es quien lo capturó.
 	CreatedBy     string     `json:"created_by"`
 	CreatedByName string     `json:"created_by_name"`
@@ -246,6 +255,8 @@ const transactionColumns = `
 			coalesce(tr.kind, ''),
 			coalesce(other.account_id::text, ''),
 			coalesce(other_account.name, ''),
+			coalesce(t.installment_plan_id::text, ''),
+			t.installment_number,
 			coalesce(t.created_by::text, ''),
 			coalesce(author.name, ''),
 			t.created_at,
@@ -279,6 +290,8 @@ func scanTransaction(row pgx.Row) (Transaction, error) {
 		item                                     Transaction
 		originalCurrency, rate, category, person string
 		plastic, source, transfer, counterpart   string
+		plan                                     string
+		installment                              *int16
 	)
 	err := row.Scan(
 		&item.ID,
@@ -311,6 +324,8 @@ func scanTransaction(row pgx.Row) (Transaction, error) {
 		&item.TransferKind,
 		&counterpart,
 		&item.CounterpartAccountName,
+		&plan,
+		&installment,
 		&item.CreatedBy,
 		&item.CreatedByName,
 		&item.CreatedAt,
@@ -325,6 +340,11 @@ func scanTransaction(row pgx.Row) (Transaction, error) {
 	item.IncomeSourceID = textOrNil(source)
 	item.TransferID = textOrNil(transfer)
 	item.CounterpartAccountID = textOrNil(counterpart)
+	item.InstallmentPlanID = textOrNil(plan)
+	if installment != nil {
+		number := int(*installment)
+		item.InstallmentNumber = &number
+	}
 	return item, err
 }
 
@@ -485,6 +505,7 @@ func transactionQuery(filter TransactionFilter) (string, []any, int, error) {
 		SELECT` + transactionColumns + transactionFrom + `
 		WHERE t.space_id = $1
 		  AND t.deleted_at IS NULL
+		  AND t.type <> 'installment'
 		  AND ($2::date IS NULL OR t.date >= $2)
 		  AND ($3::date IS NULL OR t.date <= $3)
 		  AND ($4::uuid IS NULL OR t.account_id = $4)
@@ -669,70 +690,8 @@ func (service *Service) CreateTransaction(ctx context.Context, caller platform.C
 		if err := problems.err(); err != nil {
 			return err
 		}
-		id := db.NewID()
-		const insert = `
-			INSERT INTO transactions (
-				id,
-				client_id,
-				space_id,
-				account_id,
-				date,
-				description,
-				merchant_key,
-				notes,
-				direction,
-				amount_cents,
-				original_currency,
-				original_amount_cents,
-				exchange_rate,
-				type,
-				category_id,
-				person_id,
-				plastic_id,
-				income_source_id,
-				is_business,
-				source,
-				status
-			)
-			VALUES (
-				$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-				$11, $12, $13::numeric, $14, $15, $16, $17, $18, $19, $20, $21
-			)`
-		_, err := tx.Exec(ctx, insert,
-			id,
-			access.Caller.Identity.ClientID,
-			access.Space.ID,
-			row.accountID,
-			row.date,
-			row.description,
-			merchant.Key(row.description),
-			row.notes,
-			row.direction,
-			row.amount,
-			nullable(row.originalCurrency),
-			int64OrNil(positiveOrNil(row.originalAmount)),
-			nullable(row.exchangeRate),
-			row.kind,
-			nullable(row.categoryID),
-			nullable(row.personID),
-			nullable(row.plasticID),
-			nullable(row.incomeSourceID),
-			row.isBusiness,
-			source,
-			StatusConfirmed,
-		)
+		id, err := insertTransaction(ctx, tx, access, row, source, "")
 		if err != nil {
-			return err
-		}
-		after := row.fields()
-		after["source"] = source
-		if row.ruleID != "" {
-			after["rule_id"] = row.ruleID
-			if err := countRuleHit(ctx, tx, row.ruleID); err != nil {
-				return err
-			}
-		}
-		if err := record(ctx, tx, access, audit.ActionTransactionCreated, audit.EntityTransaction, id, nil, after); err != nil {
 			return err
 		}
 		created, err = findTransaction(ctx, tx, access.Space.ID, id, false)
@@ -740,16 +699,97 @@ func (service *Service) CreateTransaction(ctx context.Context, caller platform.C
 		return err
 	})
 	if err != nil {
-		return Transaction{}, err
+		return Transaction{}, openingDateError(err, "date")
 	}
 	return created, nil
 }
 
+// insertTransaction guarda un gasto, un ingreso o una devolución ya validados, confirmado, y
+// anota su alta en la bitácora (con la regla que propuso la categoría, si la hubo, cuya cuenta
+// de aplicaciones sube). planID liga la compra a su plan de MSI; vacío si no tiene. Devuelve el
+// identificador del movimiento.
+func insertTransaction(ctx context.Context, tx pgx.Tx, access spaces.Access, row transactionRow, source string, planID string) (string, error) {
+	id := db.NewID()
+	const insert = `
+		INSERT INTO transactions (
+			id,
+			client_id,
+			space_id,
+			account_id,
+			date,
+			description,
+			merchant_key,
+			notes,
+			direction,
+			amount_cents,
+			original_currency,
+			original_amount_cents,
+			exchange_rate,
+			type,
+			category_id,
+			person_id,
+			plastic_id,
+			income_source_id,
+			is_business,
+			source,
+			status,
+			installment_plan_id
+		)
+		VALUES (
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+			$11, $12, $13::numeric, $14, $15, $16, $17, $18, $19, $20, $21, $22
+		)`
+	_, err := tx.Exec(ctx, insert,
+		id,
+		access.Caller.Identity.ClientID,
+		access.Space.ID,
+		row.accountID,
+		row.date,
+		row.description,
+		merchant.Key(row.description),
+		row.notes,
+		row.direction,
+		row.amount,
+		nullable(row.originalCurrency),
+		int64OrNil(positiveOrNil(row.originalAmount)),
+		nullable(row.exchangeRate),
+		row.kind,
+		nullable(row.categoryID),
+		nullable(row.personID),
+		nullable(row.plasticID),
+		nullable(row.incomeSourceID),
+		row.isBusiness,
+		source,
+		StatusConfirmed,
+		nullable(planID),
+	)
+	if err != nil {
+		return "", err
+	}
+	after := row.fields()
+	after["source"] = source
+	if planID != "" {
+		after["installment_plan_id"] = planID
+	}
+	if row.ruleID != "" {
+		after["rule_id"] = row.ruleID
+		if err := countRuleHit(ctx, tx, row.ruleID); err != nil {
+			return "", err
+		}
+	}
+	if err := record(ctx, tx, access, audit.ActionTransactionCreated, audit.EntityTransaction, id, nil, after); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // UpdateTransaction cambia un gasto, un ingreso o una devolución. El Titular cambia cualquiera;
 // el Editor, solo los que él capturó. Las patas de una transferencia se cambian desde la
-// transferencia y los ajustes de saldo no se editan.
+// transferencia; los ajustes de saldo, las mensualidades de MSI y los abonos sin cuenta de
+// origen no se editan. La compra de un plan de MSI no cambia de importe, fecha, moneda ni
+// cuenta mientras tenga plan (D-060).
 func (service *Service) UpdateTransaction(ctx context.Context, caller platform.Caller, spaceID string, transactionID string, input TransactionInput) (Transaction, error) {
-	return service.changeTransaction(ctx, caller, spaceID, transactionID, func(tx pgx.Tx, access spaces.Access, current Transaction) error {
+	updated, err := service.changeTransaction(ctx, caller, spaceID, transactionID, func(tx pgx.Tx, access spaces.Access, current Transaction) error {
 		switch {
 		case current.DeletedAt != nil:
 			return &platform.ConflictError{Message: "El movimiento está borrado: restáuralo para cambiarlo."}
@@ -757,9 +797,16 @@ func (service *Service) UpdateTransaction(ctx context.Context, caller platform.C
 			return &platform.ConflictError{Message: "Este movimiento es parte de una transferencia: cámbialo desde la transferencia."}
 		case current.Type == TypeAdjustment:
 			return &platform.ConflictError{Message: "Un ajuste de saldo no se edita: bórralo y vuelve a verificar el saldo."}
+		case current.Type == TypeInstallment:
+			return &platform.ConflictError{Message: "Una mensualidad de meses sin intereses se cambia desde su plan."}
+		case current.Type == TypeCardPayment:
+			return &platform.ConflictError{Message: "Un abono a la tarjeta no se edita: bórralo y captúralo de nuevo."}
 		}
 		problems := newProblems()
 		row := service.checkTransaction(ctx, tx, access, input, &current, problems)
+		if current.InstallmentPlanID != nil {
+			checkPlanPurchase(current, row, problems)
+		}
 		if err := problems.err(); err != nil {
 			return err
 		}
@@ -813,6 +860,7 @@ func (service *Service) UpdateTransaction(ctx context.Context, caller platform.C
 		_, err = recordChanges(ctx, tx, access, audit.ActionTransactionUpdated, audit.EntityTransaction, current.ID, before, after)
 		return err
 	})
+	return updated, openingDateError(err, "date")
 }
 
 // DeleteTransaction borra un movimiento (borrado lógico: queda en la base con su historia y se
@@ -823,19 +871,61 @@ func (service *Service) DeleteTransaction(ctx context.Context, caller platform.C
 		if current.DeletedAt != nil {
 			return nil
 		}
+		if err := checkOutsidePlan(current); err != nil {
+			return err
+		}
 		return service.setDeleted(ctx, tx, access, current, true)
 	})
+}
+
+// checkOutsidePlan rechaza borrar o restaurar suelto un movimiento de un plan de meses sin
+// intereses: la compra y sus mensualidades se borran juntas, desde el plan (D-060).
+func checkOutsidePlan(current Transaction) error {
+	switch {
+	case current.Type == TypeInstallment:
+		return &platform.ConflictError{Message: "Una mensualidad de meses sin intereses se cambia desde su plan."}
+	case current.InstallmentPlanID != nil:
+		return &platform.ConflictError{Message: "Esta compra es a meses sin intereses: bórrala desde su plan."}
+	}
+	return nil
+}
+
+// checkPlanPurchase revisa que la edición de la compra de un plan de meses sin intereses no
+// cambie lo que fija su calendario: importe, fecha, moneda, cuenta y tipo (D-060). Lo demás
+// (categoría, persona, descripción, notas, negocio) sí se cambia.
+func checkPlanPurchase(current Transaction, row transactionRow, problems *problems) {
+	const message = "La compra es a meses sin intereses: para cambiar esto, borra el plan y captúralo de nuevo."
+	original := int64(0)
+	if current.OriginalAmountCents != nil {
+		original = *current.OriginalAmountCents
+	}
+	switch {
+	case row.kind != current.Type:
+		problems.add("type", message)
+	case row.accountID != "" && row.accountID != current.AccountID:
+		problems.add("account_id", message)
+	case row.date != "" && row.date != current.Date:
+		problems.add("date", message)
+	case row.amount != 0 && row.amount != current.AmountCents:
+		problems.add("amount_cents", message)
+	case row.originalCurrency != textOf(current.OriginalCurrency) || row.originalAmount != original:
+		problems.add("currency", message)
+	}
 }
 
 // RestoreTransaction restaura un movimiento borrado (con su otra pata, si es de una
 // transferencia). Restaurar uno vivo no hace nada.
 func (service *Service) RestoreTransaction(ctx context.Context, caller platform.Caller, spaceID string, transactionID string) (Transaction, error) {
-	return service.changeTransaction(ctx, caller, spaceID, transactionID, func(tx pgx.Tx, access spaces.Access, current Transaction) error {
+	restored, err := service.changeTransaction(ctx, caller, spaceID, transactionID, func(tx pgx.Tx, access spaces.Access, current Transaction) error {
 		if current.DeletedAt == nil {
 			return nil
 		}
+		if err := checkOutsidePlan(current); err != nil {
+			return err
+		}
 		return service.setDeleted(ctx, tx, access, current, false)
 	})
+	return restored, openingDateError(err, "")
 }
 
 // checkRestorable revisa que un movimiento borrado, o cualquiera de las patas de su

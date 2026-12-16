@@ -14,6 +14,12 @@
 //     usuario cierra sus sesiones; exigir la verificación en dos pasos obliga a activarla; se
 //     cambia de app autenticadora sin perder el acceso; el correo en cola no se puede leer en
 //     la base, y la bitácora del espacio dice quién cambió qué.
+//   - TestLedgerAcceptance (etapa 3): cuentas, tarjetas, movimientos, transferencias, saldos,
+//     verificación de saldo y tablero.
+//   - TestMailWithoutServerAcceptance y TestBackupAndRestore (etapa 4): correos en cola sin
+//     servidor de correo y respaldo con su prueba de restauración.
+//   - TestCardsAcceptance (etapa 5): periodos de tarjeta, compra a 12 MSI, pago en dos partes y
+//     el aviso de pago, que sale una sola vez por umbral y respeta «Mis avisos».
 //
 // Cada prueba levanta su propia instalación (deployment_test.go), así que se pueden correr
 // por separado. Solo consultan la base directamente para revisar lo que la API no enseña:

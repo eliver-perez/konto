@@ -1,4 +1,4 @@
-// Pruebas de las cuentas y tarjetas del espacio: lista con saldos, alta, verificación de
+// Pruebas de las cuentas del espacio: lista con saldos, alta, verificación de
 // saldo con ajuste y la vista en tarjetas del celular, con la API simulada y datos sintéticos.
 
 import { fireEvent, screen, within } from "@testing-library/react";
@@ -155,48 +155,5 @@ describe("cuentas", () => {
     const nomina = within(items[0] as HTMLElement);
     expect(nomina.getByText("$8,500.00")).toBeTruthy();
     expect(nomina.getByRole("button", { name: "Verificar saldo" })).toBeTruthy();
-  });
-});
-
-describe("tarjetas", () => {
-  it("lista solo las tarjetas con su deuda total", async () => {
-    fakeApi(ledgerRoutes());
-    renderAccounts(<AccountsPage cards />);
-
-    expect(await screen.findByText("Oro")).toBeTruthy();
-    expect(screen.getByText("Deuda total:", { exact: false }).textContent).toContain("$1,200.00");
-    expect(screen.queryByText("Nómina")).toBeNull();
-  });
-
-  it("al dar de alta una tarjeta se puede indicar el plástico titular", async () => {
-    const api = fakeApi({
-      ...ledgerRoutes(),
-      "POST /spaces/e-casa/accounts": { status: 201, body: cardOf({ id: "a-azul", name: "Azul" }) },
-    });
-    renderAccounts(<AccountsPage cards />);
-    fireEvent.click(await screen.findByRole("button", { name: "Agregar tarjeta" }));
-
-    const dialog = within(screen.getByRole("dialog", { name: "Agregar tarjeta" }));
-    // Las tarjetas no eligen clase ni dueño: el dueño de cada plástico es su persona.
-    expect(dialog.queryByLabelText("Clase")).toBeNull();
-    expect(dialog.queryByLabelText("De quién es")).toBeNull();
-    fireEvent.change(dialog.getByLabelText("Nombre"), { target: { value: "Azul" } });
-    fireEvent.change(dialog.getByLabelText("Desde"), { target: { value: "2026-12-01" } });
-    fireEvent.change(dialog.getByLabelText("Día de corte"), { target: { value: "5" } });
-    fireEvent.change(dialog.getByLabelText("Titular del plástico"), { target: { value: "p-ana" } });
-    fireEvent.change(dialog.getByLabelText("Últimos 4 del plástico titular"), {
-      target: { value: "2222" },
-    });
-    fireEvent.click(dialog.getByRole("button", { name: "Agregar" }));
-
-    expect(await screen.findByText("Azul quedó guardada.")).toBeTruthy();
-    expect(api.lastCall("POST /spaces/e-casa/accounts").body).toMatchObject({
-      kind: "credit_card",
-      name: "Azul",
-      statement_day: 5,
-      payment_due_rule: "days_after_statement",
-      payment_due_days: 20,
-      plastics: [{ person_id: "p-ana", last4: "2222", label: "", is_additional: false }],
-    });
   });
 });

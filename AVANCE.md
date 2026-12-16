@@ -1108,3 +1108,293 @@ Pendientes:
   periodos de tarjeta de la etapa 5.
 
 Siguiente etapa: `docs/etapas/ETAPA_05_tarjetas_msi_avisos.md` (periodos de tarjeta, pagos, meses sin intereses y avisos de pago).
+
+---
+
+## Etapa 5 — Periodos de tarjeta, pagos, meses sin intereses, avisos de pago y respaldos cifrados
+
+- Estado: terminada el 16 de diciembre de 2026. La instalación en el VPS sigue pospuesta hasta después de la
+  etapa 8.
+- Inicio: 16 de diciembre de 2026.
+- Versión: 0.5.0.
+- Prompt: `docs/etapas/ETAPA_05_tarjetas_msi_avisos_v2.md`. Decisiones de la etapa: D-058 en adelante en
+  `docs/DECISIONS.md`.
+
+### Notas mientras avanza la etapa
+
+**Mover el inicio de una cuenta mientras alguien captura** (paso 2, D-058). Quedó cerrado en la base (migración
+`0007`): la captura espera a que termine un cambio de la cuenta en curso y se revisa contra el inicio que quedó. La
+prueba `TestOpeningDateAndCaptureAreSerialized` reproduce la carrera: sin la migración, el movimiento se guardaba
+antes del inicio nuevo.
+
+**Revisión visual de «Correo» y «Sistema»** (paso 1, D-059). Con Chrome sin ventana contra una instalación temporal
+con datos sintéticos, a 390 × 844 y 1280 × 900, en claro y oscuro. Estados revisados:
+
+- «Correo»: cola vacía sin servidor de correo; tres pendientes sin servidor (con un correo muy largo); enviados y
+  un fallido con un error largo, ya con servidor SMTP.
+- «Sistema»: con herramientas de PDF y sin respaldo; sin herramientas (un `PATH` sin ellas) y sin carpeta de
+  datos; con herramientas y con respaldo.
+- Sin errores de consola ni desplazamiento lateral. El único aviso sigue siendo el de Chrome sobre
+  `browsing-topics` (etapa 3).
+
+Corregido:
+
+- El selector «Pendientes / Fallidos / Enviados» dejaba «Enviados» sola en un segundo renglón, en celular y en
+  escritorio. La causa: dos reglas `.segmented` en la hoja de estilos (la del tema y la de la captura rápida, de
+  dos columnas), y la segunda ganaba. Ahora hay una sola, con tantas columnas como botones. De paso se arregló el
+  selector de tema de «Mi cuenta», que también partía sus tres opciones en dos renglones.
+- En escritorio, la tabla de la cola no cabía: se cortaban «Último error» y el botón «Reintentar». Las fechas ahora
+  pueden pasar la hora al renglón de abajo sin partirse (`DateTimeText`), y un correo largo se parte donde haga
+  falta.
+- En el celular, «Pendientes (3)» se partía en dos renglones: el selector de la cola usa letra más chica y cada
+  opción toma el ancho de su texto.
+
+Visto y sin cambios: la barra lateral del superadministrador ofrece «Inicio», «Movimientos», «Capturar» y
+«Tarjetas», que sin espacio llevan a la pantalla de «sin espacio». Es así desde la etapa 2; se anota para que el
+propietario decida si el superadministrador sin cliente debe ver solo el panel.
+
+**Tarjetas, MSI y avisos de pago** (pasos 6 a 13, D-060). Migración `0008`, servicio en Go, API, worker y
+pantallas:
+
+- `/tarjetas` muestra cada tarjeta con el estado del último corte (lo que falta para no generar intereses y
+  cuándo vence), el próximo corte, el crédito disponible y la deuda; debajo, los compromisos de MSI por tarjeta y
+  mes a mes. `/tarjetas/:id` reúne los indicadores, el pago del último corte (con sus datos del estado de cuenta),
+  las compras a MSI (alta, cancelación y borrado) y el historial de periodos. Los pagos se registran desde una
+  cuenta (transferencia) o como abono desde fuera de Konto.
+- La compra a MSI cuenta completa como gasto en su mes; sus mensualidades son cargos de la tarjeta que no vuelven a
+  sumar. La compra no se borra suelta desde Movimientos: se borra o se cancela desde su plan.
+- El worker revisa cada hora los avisos de pago y manda uno por umbral (5 y 1 días por omisión). Cada quien los
+  configura por espacio en «Mi cuenta → Mis avisos»; el Lector no los recibe. El enlace del correo abre la tarjeta
+  en su espacio (`?espacio=`).
+
+**Revisión visual de las pantallas de tarjetas y «Mis avisos».** Con Chrome sin ventana contra una instalación
+temporal con datos sintéticos (tres tarjetas: pendiente, pago parcial vencido y pagada; un plan activo y uno
+cancelado), a 390 × 844 y 1280 × 900, en claro y oscuro. Sin errores de consola ni desplazamiento lateral. Se
+corrigió: las fechas del historial se partían en dos renglones, el próximo corte de la lista va en dos líneas
+(fecha y «Corta en N días»), y los cargos del periodo ya no suman dos veces la compra a MSI (la compra cuenta
+completa y la mensualidad se muestra aparte).
+
+**Punta a punta.** `TestCardsAcceptance` recorre con el binario real y el reloj de verdad: corte hace 7 días, cargo
+y compra de $12,000 a 12 MSI, meta estimada de $4,000, datos del estado de cuenta, pago parcial, aviso de pago al
+arrancar el worker (con el enlace a la tarjeta), sin repetirse al reiniciarlo, «Mis avisos» de Luis respetado y el
+periodo «Pagado sin intereses» con un segundo abono.
+
+**Respaldos cifrados** (paso C, D-061). `age` 1.4 se instaló en la Mac con Homebrew, con permiso del propietario.
+`deploy/konto-backup.sh` cifra la base y los archivos subidos por tuberías; `restore-test` pide la llave privada
+con `--identity`. La guía explica cómo generar las llaves en la Mac y cómo subir la privada solo para restaurar.
+`TestBackupAndRestore` usa llaves de prueba en una carpeta temporal.
+
+### 1. Resumen
+
+Lo construido:
+
+- **Ajustes de las etapas 3 y 4:**
+  - Revisión visual de «Correo» y «Sistema» en celular y escritorio, claro y oscuro, con sus correcciones (D-059).
+  - Mover el inicio de una cuenta y capturar movimientos ya no pueden cruzarse: la base los hace esperar
+    (migración `0007`, D-058). Una prueba reproduce la carrera y falla sin la migración.
+- **Respaldos cifrados con `age`** (D-061):
+  - `pg_dump` y `tar` escriben directo a `age` por tuberías: nada sin cifrar toca el disco. La revisión del
+    respaldo (`pg_restore --list`, `tar -t`) lee una copia por una FIFO.
+  - Sin `KONTO_BACKUP_AGE_RECIPIENT` el respaldo no corre, y rechaza una llave privada puesta por error. Admite
+    varias llaves públicas.
+  - `restore-test --identity LLAVE` comprueba la llave antes de crear la base temporal y restaura por tubería.
+  - La marca del respaldo y «Sistema» dicen «Cifrado con age», y avisan si el último respaldo no lo está.
+  - La guía cubre instalar `age`, generar el par en la Mac (`-pq=false`, por el `age` 1.1 de Ubuntu), restaurar
+    subiendo la llave y borrándola, y actualizar desde la 0.4.0.
+  - `.gitignore` excluye `*.key` y `*.age`.
+- **Tarjetas de crédito** (D-060, migración `0008`):
+  - Periodos de corte calculados por la base: un corte el día 31 cae el último día de los meses cortos. El
+    límite de pago es en días después del corte o en un día fijo del mes.
+  - Cada periodo tiene su pago para no generar intereses. Lo da el estado de cuenta o, si falta, se estima con
+    la deuda al corte menos las mensualidades futuras. Su estado sale de los pagos y abonos: pendiente, pago
+    parcial, vencido o «Pagado sin intereses».
+  - Pagos desde una cuenta (transferencia) o abonos desde fuera de Konto.
+  - Compras a meses sin intereses: la compra cuenta completa como gasto en su mes y genera sus mensualidades
+    como cargos de la tarjeta que no vuelven a sumar como gasto. Se pueden cancelar (se borran las mensualidades
+    que faltan) o borrar. Hay compromisos por tarjeta y mes a mes.
+  - Pantallas `/tarjetas` y `/tarjetas/:id` con indicadores, pago del corte, compras a MSI e historial de
+    periodos. Diálogos de estado de cuenta, pago y compra a MSI.
+- **Avisos de pago** (D-060):
+  - El worker revisa cada hora y manda un correo por umbral (5 y 1 días antes por omisión), una sola vez por
+    periodo, usuario y umbral.
+  - El enlace del correo abre la tarjeta en su espacio.
+  - Cada quien los configura por espacio en «Mi cuenta → Mis avisos». El Lector no los recibe.
+- **Pruebas:**
+  - 336 funciones de prueba en Go y 343 pruebas de Vitest (26 archivos).
+  - `TestCardsAcceptance` es nueva y `TestBackupAndRestore` se reescribió para el cifrado.
+
+Lo que quedó fuera y por qué:
+
+- **Lectura automática del periodo desde el PDF del estado de cuenta:** es de la etapa 6 (importación). Por
+  ahora los datos del estado de cuenta se capturan a mano.
+- **Instalación en el VPS:** se pospuso hasta después de la etapa 8. El cifrado se probó en la Mac con `age`
+  1.4 y llaves X25519, el formato que entiende el `age` 1.1.1 de Ubuntu 24.04. Probarlo con ese `age` queda
+  para la instalación.
+- **Restaurar los respaldos anteriores, sin cifrar, con el script nuevo:** no se puede a propósito. En la Mac
+  no hay respaldos de valor y el VPS empieza ya cifrado.
+
+### 2. Cómo probarlo a mano
+
+En la Mac, con la base local:
+
+```
+scripts/dev-db.sh start
+scripts/build.sh
+bin/konto migrate
+bin/konto api       # terminal 1
+bin/konto worker    # terminal 2: los correos se escriben en .local/mail/
+```
+
+1. **Tarjeta y periodos.** En «Tarjetas → Agregar tarjeta», da de alta una con límite de crédito, día de corte 31
+   y 20 días para pagar. En «Historial de periodos», el corte de febrero cae el 28 (o el 29 en año bisiesto).
+2. **Compra a MSI.** En la tarjeta, «Compra a MSI» de $12,000 a 12 meses: el plan dice «12 × $1,000.00». En
+   «Movimientos», la compra cuenta $12,000 de gasto en su mes. Las mensualidades aparecen como cargos de la
+   tarjeta y no suman otra vez al gasto.
+3. **Pago en dos partes.** En «Pago del corte», abre «Datos del estado de cuenta» y escribe el pago para no
+   generar intereses. Con «Registrar pago», paga una parte desde una cuenta: el estado es «Pago parcial». Paga
+   el resto como abono «Fuera de Konto»: queda «Pagado sin intereses».
+4. **Aviso de pago.** Con una tarjeta cuyo corte ya pasó, sin pagar y con el límite dentro de 5 días, el worker
+   escribe en `.local/mail/` un archivo `…_payment_due_…`. El correo trae el enlace a la tarjeta. Al reiniciar el
+   worker no se repite. En «Mi cuenta → Mis avisos» puedes cambiar los días o desactivar el aviso por espacio.
+5. **Respaldo cifrado.** Con una llave de prueba en `.local/`, que no se sube:
+
+   ```
+   age-keygen -pq=false -o .local/respaldo-prueba.key
+   export KONTO_BACKUP_AGE_RECIPIENT="$(age-keygen -y .local/respaldo-prueba.key)"
+   deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env backup
+   deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env \
+       restore-test --identity .local/respaldo-prueba.key
+   ```
+
+   - Sin la variable, el respaldo no corre y lo explica.
+   - En `.local/backups/<fecha>/` quedan `konto_dev-<fecha>.dump.age`, `uploads.tar.age` (si hay archivos
+     subidos), `MANIFEST` y `SHA256SUMS`.
+   - `head -c 100` del `.dump.age` muestra `age-encryption.org/v1` y lo demás es ilegible.
+   - «Sistema» dice «Cifrado con age».
+   - En la Mac, `age` avisa «could be decrypted by a future quantum computer»: es esperado (D-061).
+
+### 3. Resultado de las comprobaciones
+
+Se corrieron sobre el estado final del código el 16 de diciembre de 2026.
+
+| Comprobación | Resultado |
+| --- | --- |
+| `gofmt -l .` | Sin archivos por formatear. |
+| `go build ./...` | Correcto. |
+| `go vet ./...` | Sin avisos. |
+| `KONTO_REQUIRE_DB=1 go test -count=1 ./...` | Los 15 paquetes con pruebas pasan, incluidas las de integración. |
+| `npm run lint` | ESLint y Prettier sin avisos. |
+| `npm run typecheck` | Correcto. |
+| `npm test` | 26 archivos, 343 pruebas, todas pasan. |
+| `npm run build` | Correcto: JavaScript de 497 kB (142 kB comprimido) y CSS de 27 kB. |
+| `scripts/e2e.sh` | Pasan las seis pruebas con el binario 0.5.0: las de las etapas 1 a 4, `TestCardsAcceptance` y `TestBackupAndRestore` con cifrado. |
+
+Criterios de aceptación del prompt y dónde se comprueba cada uno:
+
+| Criterio | Dónde se comprueba |
+| --- | --- |
+| «Correo» y «Sistema» se ven bien en celular y escritorio, en claro y oscuro. | Revisión visual con Chrome sin ventana (notas de arriba, D-059). |
+| Mover el inicio de una cuenta mientras se captura no deja movimientos antes del inicio, y hay una prueba que lo reproduce. | `TestOpeningDateAndCaptureAreSerialized` (falla sin la migración `0007`) y `TestDatabaseKeepsMovementsAfterOpening`. |
+| Sin destinatario de `age` el respaldo no corre. Con destinatario, el archivo no contiene texto legible y `restore-test` lo restaura con la llave privada. | `TestBackupAndRestore`: rechaza la falta de llave y la llave privada; busca el correo, nombres de tabla, la firma de `pg_dump` y de `tar`, y tiras de 32 caracteres legibles; prueba llave equivocada, llave de reserva y emergencia. |
+| Una tarjeta con corte el día 31 tiene el corte de febrero el último día de febrero. | `TestCardPeriodDates` (`internal/db`) y `TestCardPeriodsAndPayments`. |
+| Un periodo pagado en dos abonos que suman el pago para no generar intereses queda «Pagado sin intereses». | `TestCardPeriodsAndPayments`, `TestPeriodStatus` y `TestCardsAcceptance`. |
+| Una compra de $12,000 a 12 MSI cuenta $12,000 de gasto en su mes y genera 12 cargos de $1,000 que no se vuelven a sumar. | `TestInstallmentPlans` y `TestCardsAcceptance` (gasto por categoría del mes). |
+| El aviso de pago se envía una sola vez por umbral. | `TestPaymentDueAlerts` y `TestCardsAcceptance` (no se repite al reiniciar el worker). |
+
+**Revisión independiente** (paso 15 del prompt). Un agente revisó, sin ver mis conclusiones, el script de
+respaldo, la guía y la autorización de tarjetas, MSI y avisos. Cada hallazgo se comprobó aquí, contra el código:
+
+| Hallazgo | Gravedad | Qué se hizo |
+| --- | --- | --- |
+| Si `mkfifo` fallaba (un disco montado por red o exFAT), `tee` escribía el volcado en claro en un archivo normal: dentro de `… \|\| fail`, `set -e` no aplica. | Media. | Corregido: el script revisa que la FIFO exista y se detiene antes de escribir. Paso nuevo en `TestBackupAndRestore`, que falla sin la corrección. |
+| La restauración de emergencia era un solo bloque: con un fallo, borraba `konto_test` y arrancaba con una base vacía. | Media. | Corregido: la sección 17 va paso por paso con comprobaciones, aparta la base dañada con otro nombre (no la borra) y explica cómo volver atrás. |
+| Al actualizar desde la 0.4.0, el respaldo de antes de migrar lo hacía todavía el script viejo, sin cifrar y sin forma documentada de restaurarlo. | Media. | Corregido: el script y la envoltura nuevos se instalan antes de ese respaldo. Después de la primera prueba de restauración correcta, se borran los respaldos sin cifrar. |
+| La llave privada se subía al disco del VPS, donde `shred` no garantiza el borrado, y se quedaba ahí si se cortaba la sesión. | Media o baja. | Corregido: se sube a `/run/user/<uid>`, que es memoria, se borra con `rm` y desaparece sola al cerrar la última sesión. |
+| El comentario decía que no se ve cuántos archivos subidos hay, pero el `MANIFEST` en claro lo dice. | Baja. | Comentario corregido y anotado en D-061: es un metadato que necesita `restore-test`. |
+| `scp` a `~/RespaldosKonto/` fallaba porque la carpeta no existía. | Baja. | Corregido: `mkdir -p -m 700` antes. |
+| La comprobación de `owner.env` contaba 2 variables aunque la llave pública estuviera vacía. | Baja. | Corregido: se comprueba que `KONTO_BACKUP_AGE_RECIPIENT` empiece con `age1`. |
+
+El revisor dio por buenos el resto del script (probó con `age` real fallas de `pg_dump`, de la revisión y de `age`,
+también con SIGPIPE ignorado como en systemd, y ningún proceso se cuelga), la compatibilidad con bash 3.2 y con
+`age` 1.1.1, y la autorización de tarjetas, MSI y avisos: las lecturas piden ver, las altas piden capturar, las
+funciones `SECURITY DEFINER` revisan el rol y el worker entra con el alcance de cada destinatario. Que funcione bajo
+la unidad de systemd queda para la instalación en el VPS.
+
+### 4. Pasos para el propietario
+
+```
+git status
+git add --dry-run -A .  # lista lo que entraría; no debe aparecer nada de .local/, bin/, web/dist/ ni web/node_modules/
+git add -A .
+git commit              # con el mensaje de abajo
+git tag -a v0.5.0 -m "Konto 0.5.0: periodos de tarjeta, MSI, avisos de pago y respaldos cifrados"
+git push origin main
+git push origin v0.5.0
+```
+
+`git add -A .` también registra un archivo borrado: `docs/etapas/ETAPA_05_tarjetas_msi_avisos.md`, que
+sustituiste por la versión 2 del prompt. Esta etapa agrega las migraciones `0007` y `0008`.
+
+El repositorio es público. Se comprobó:
+
+- Con `git add --dry-run -A .` (92 entradas), que no entra nada de `.local/`, `bin/`, `web/dist/` ni
+  `web/node_modules/`.
+- En los archivos de texto que entran no hay llaves de `age`, ni privadas ni públicas: las de la prueba se
+  generan en una carpeta temporal y se borran. Tampoco hay llaves privadas de otro tipo, correos reales ni
+  números de tarjeta o RFC.
+- `.gitignore` excluye ahora `*.key` y `*.age`.
+- No hay estados de cuenta, CFDI ni datos financieros reales: las pruebas usan datos sintéticos.
+
+Archivos que conviene revisar antes del commit:
+
+- `deploy/konto-backup.sh`, `deploy/owner.env.example` y las secciones 3, 7.2, 7.3, 13, 16, 17 y 18 de
+  `docs/DEPLOY_TEST_UBUNTU_24_04.md`. Cambian cómo se respalda y cómo se restaura.
+- `migrations/0007_inicio_de_cuenta_y_captura.sql` y `migrations/0008_tarjetas_msi_y_avisos.sql`, en especial las
+  funciones que corren como dueño (`konto_ensure_card_periods`, `konto_recalculate_card_periods`,
+  `konto_payment_alert_recipients`).
+- `docs/DECISIONS.md`, de D-058 a D-061.
+- `internal/ledger/cards.go`, `internal/ledger/installments.go`, `internal/alerts/` y `web/src/pages/cards/`.
+
+Mensaje de commit sugerido:
+
+```
+Etapa 5: periodos de tarjeta, MSI, avisos de pago y respaldos cifrados
+
+- Revisión visual de Correo y Sistema en celular y escritorio.
+- El inicio de una cuenta y la captura ya no se cruzan (migración 0007).
+- Periodos de tarjeta, pago para no generar intereses, pagos y abonos
+  con estado por periodo (migración 0008).
+- Compras a meses sin intereses con mensualidades, cancelación y
+  compromisos por mes.
+- Avisos de límite de pago por correo, una vez por umbral, y Mis
+  avisos por espacio.
+- Pantallas de tarjetas: lista, detalle, historial y diálogos.
+- Respaldos cifrados con age por tuberías; restore-test con
+  --identity; Sistema dice si el respaldo está cifrado.
+- Guía de despliegue con las llaves de age y versión 0.5.0.
+```
+
+Etiqueta sugerida: `v0.5.0`.
+
+Cuando instales el VPS (después de la etapa 8), la guía ya incluye `age` y las llaves. Si llegaras a instalar la
+0.4.0 antes, la sección 16 explica cómo pasar a respaldos cifrados.
+
+### 5. Pendientes y dudas
+
+Dudas para ti (ninguna bloquea el commit):
+
+- **Una llave de reserva para los respaldos:** el script acepta varias llaves públicas. ¿Quieres una segunda,
+  guardada en otro lugar, por si pierdes el acceso al gestor de contraseñas?
+- **¿Dónde va la copia de los respaldos fuera del VPS?** Sigue pendiente, pero lo que se copie ya va cifrado.
+- **El superadministrador sin cliente** ve en la barra lateral «Inicio», «Movimientos», «Capturar» y «Tarjetas»,
+  que llevan a la pantalla de «sin espacio» (desde la etapa 2). ¿Debe ver solo el panel?
+- **Siguen abiertas las de la etapa 4:** el proveedor de correo y que el mantenimiento y el respaldo corran como
+  root endurecido.
+
+Pendientes:
+
+- **Probar en el VPS:** el respaldo cifrado con el `age` 1.1.1 de Ubuntu y bajo la unidad de systemd, junto con
+  lo que ya estaba pendiente de la etapa 4 (`systemd-analyze`, `flock`, HTTPS y la app en los teléfonos).
+- **Leer el periodo desde el PDF del estado de cuenta:** llega con la importación (etapa 6).
+
+Siguiente etapa: `docs/etapas/ETAPA_06_importacion_pdf.md` (importación de estados de cuenta en PDF).

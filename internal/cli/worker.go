@@ -4,19 +4,25 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"sync"
 
+	"github.com/eliver-perez/konto/internal/alerts"
+	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/notify"
+	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/version"
 )
 
-// commandWorker implementa «konto worker»: entrega los correos de la cola hasta que recibe
-// SIGINT o SIGTERM. Usa la conexión del rol de la aplicación y la llave maestra, con la que
-// descifra cada correo en el momento de enviarlo.
+// commandWorker implementa «konto worker»: entrega los correos de la cola y revisa cada hora
+// los avisos de límite de pago de tarjeta (etapa 5), hasta que recibe SIGINT o SIGTERM. Usa la
+// conexión del rol de la aplicación y la llave maestra, con la que cifra los avisos al encolarlos
+// y descifra cada correo en el momento de enviarlo.
 //
 // Sin servidor de correo (KONTO_SMTP_HOST vacío, y fuera de desarrollo sin KONTO_MAIL_DIR) el
-// worker arranca igual, comprueba la base, lo dice una vez en el registro y espera la señal sin
-// tocar la cola: los correos quedan pendientes, sin gastar reintentos, hasta que se configure el
-// servidor y se reinicie el worker (D-048).
+// worker arranca igual, comprueba la base, lo dice una vez en el registro y no entrega la cola:
+// los correos quedan pendientes, sin gastar reintentos, hasta que se configure el servidor y se
+// reinicie el worker (D-048). Los avisos de pago sí se siguen revisando y encolando: así salen en
+// cuanto haya servidor, mientras sigan vigentes.
 func (run *runner) commandWorker(ctx context.Context, arguments []string) error {
 	flags := flag.NewFlagSet("worker", flag.ContinueOnError)
 	flags.SetOutput(run.env.Stderr)
@@ -53,6 +59,18 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 
 	logger := run.newLogger(loaded)
 	logger.Info("worker de correo iniciado", "version", version.String(), "entorno", loaded.Env, "entrega", delivery)
+
+	// Los avisos de pago corren aparte de la entrega, cada uno a su ritmo.
+	ledgerService := ledger.NewService(spaces.NewService(database, nil), nil)
+	job := alerts.NewJob(database, ledgerService, queue, loaded.PublicURL, logger)
+	var background sync.WaitGroup
+	background.Add(1)
+	go func() {
+		defer background.Done()
+		job.Run(ctx)
+	}()
+	defer background.Wait()
+
 	if sender == nil {
 		logger.Warn("no hay servidor de correo configurado: los correos quedan pendientes en la cola " +
 			"hasta que se definan las variables KONTO_SMTP_* y se reinicie el worker")

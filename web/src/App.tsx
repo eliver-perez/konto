@@ -4,6 +4,8 @@ import { AppShell } from "./components/AppShell";
 import { AccountPage } from "./pages/account/AccountPage";
 import { AccountDetailPage } from "./pages/accounts/AccountDetailPage";
 import { AccountsPage } from "./pages/accounts/AccountsPage";
+import { CardDetailPage } from "./pages/cards/CardDetailPage";
+import { CardsPage } from "./pages/cards/CardsPage";
 import { AdminLayout } from "./pages/admin/AdminLayout";
 import { AuditPage } from "./pages/admin/AuditPage";
 import { CatalogPage } from "./pages/admin/CatalogPage";
@@ -92,7 +94,11 @@ export function App() {
           <Route element={<SpaceRequired />}>
             <Route
               path="/tarjetas"
-              element={<AccountsPage cards />}
+              element={<CardsPage />}
+            />
+            <Route
+              path="/tarjetas/:id"
+              element={<CardDetailPage />}
             />
             <Route
               path="/cuentas"

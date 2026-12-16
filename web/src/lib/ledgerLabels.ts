@@ -1,10 +1,13 @@
 // Textos en español de las claves de finanzas que manda el servidor (internal/ledger) y
 // listas de opciones para los formularios.
 
+import type { BadgeTone } from "../components/Badge";
 import type {
   AccountKind,
+  CardPeriodStatus,
   IncomeFrequency,
   MatchType,
+  PlanStatus,
   TransactionSource,
   TransactionType,
   TransferKind,
@@ -42,6 +45,7 @@ export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   transfer: "Transferencia",
   card_payment: "Pago de tarjeta",
   adjustment: "Ajuste de saldo",
+  installment: "Mensualidad MSI",
 };
 
 /** Nombre de cada clase de transferencia. */
@@ -108,3 +112,19 @@ export function expectedDayLabel(frequency: IncomeFrequency, day: number | null)
 export function transactionTypeLabel(type: string): string {
   return TRANSACTION_TYPE_LABELS[type as TransactionType] ?? type;
 }
+
+/** Nombre y tono de cada estado de un periodo de tarjeta (sección 9.2). */
+export const PERIOD_STATUS: Record<CardPeriodStatus, { label: string; tone: BadgeTone }> = {
+  open: { label: "En curso", tone: "neutral" },
+  pending: { label: "Pendiente", tone: "warning" },
+  paid: { label: "Pagado sin intereses", tone: "positive" },
+  partial: { label: "Pago parcial", tone: "warning" },
+  overdue: { label: "Vencido", tone: "negative" },
+};
+
+/** Nombre y tono de cada estado de un plan de meses sin intereses. */
+export const PLAN_STATUS: Record<PlanStatus, { label: string; tone: BadgeTone }> = {
+  active: { label: "Activo", tone: "neutral" },
+  finished: { label: "Terminado", tone: "positive" },
+  cancelled: { label: "Cancelado", tone: "warning" },
+};

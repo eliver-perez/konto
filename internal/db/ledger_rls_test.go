@@ -55,6 +55,17 @@ func seedLedger(t *testing.T, database *testdb.Database) ledgerFixture {
 	data.foreignCash = spaceValue(t, database, cash, data.foreign)
 	data.foreignGroceries = spaceValue(t, database, groceries, data.foreign)
 
+	// El efectivo de cada espacio nace con inicio de hoy. Se adelanta para que quepan los
+	// movimientos de fecha fija de las pruebas: la base rechaza un movimiento antes del inicio
+	// de su cuenta (D-058).
+	const backdateCash = `
+		UPDATE accounts
+		SET opening_date = '2026-01-01'
+		WHERE kind = 'cash'`
+	if err := ownerTry(database, backdateCash); err != nil {
+		t.Fatalf("no se pudo adelantar el inicio del efectivo: %v", err)
+	}
+
 	const insertCard = `
 		INSERT INTO accounts (
 			client_id,

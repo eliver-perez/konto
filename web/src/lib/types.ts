@@ -279,6 +279,22 @@ export interface Space {
   archived_at: string | null;
 }
 
+/** Tipo de aviso que cada usuario configura por espacio (sección 13.2). */
+export type NoticeKind = "payment_due";
+
+/** Configuración de un aviso del usuario en uno de sus espacios («Mis avisos»). */
+export interface NotificationPref {
+  space_id: string;
+  space_name: string;
+  role: SpaceRole;
+  kind: NoticeKind;
+  /** El aviso aplica al rol del usuario en ese espacio; si no, no se puede cambiar. */
+  available: boolean;
+  enabled: boolean;
+  /** Días de anticipación, de mayor a menor. */
+  days_before: number[];
+}
+
 /** Lo que necesita el selector de espacio: los espacios del usuario y el último que usó. */
 export interface SpaceOverview {
   /** Espacios en uso donde el usuario tiene rol, por nombre. */
@@ -448,6 +464,8 @@ export interface SystemStatus {
     dump: string;
     dump_bytes: number;
     stale: boolean;
+    /** El respaldo salió cifrado con age (etapa 5); los anteriores no lo están. */
+    encrypted: boolean;
     problem: string;
   };
   checked_at: string;

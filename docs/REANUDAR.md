@@ -2,65 +2,79 @@
 
 ## 1. Etapa vigente
 
-**Etapa terminada: Etapa 4 — Despliegue de pruebas en el VPS, respaldos, PWA y estado del sistema** (versión
-0.4.0). Prompt: `docs/etapas/ETAPA_04_despliegue_pruebas_v2.md`. Falta que el propietario haga el commit, la
-etiqueta `v0.4.0` y la instalación en el VPS con `docs/DEPLOY_TEST_UBUNTU_24_04.md` (lista en `AVANCE.md`).
+**Etapa 5 — Periodos de tarjeta, pagos, meses sin intereses, avisos de pago y respaldos cifrados** (versión
+0.5.0). Prompt: `docs/etapas/ETAPA_05_tarjetas_msi_avisos_v2.md` (sustituye a `ETAPA_05_tarjetas_msi_avisos.md`,
+que el propietario borró del árbol de trabajo). El commit de la etapa 4 existe (`b14eb57`). La instalación en el
+VPS se pospuso hasta terminar la etapa 8: todo se prueba en la Mac.
 
-**Siguiente etapa:** `docs/etapas/ETAPA_05_tarjetas_msi_avisos.md` (periodos de tarjeta, pagos, meses sin
-intereses y avisos de pago; versión 0.5.0). La siguiente sesión empieza leyendo ese prompt completo y reescribe
-este archivo para la etapa 5.
+Especificación que aplica: 7.6, 7.9 (`notification_prefs`, `email_outbox`), 9, 13.2 (aviso de límite de pago,
+seguridad y configuración de avisos), 15.3 (tarjetas), 17.3 (respaldos).
 
-## 2. Plan de la etapa 4
+## 2. Plan de la etapa 5
 
 Entre paréntesis, el número de paso del prompt.
 
-Parte A — ajustes a la etapa 3:
-- [x] A. (1) Fuente propuesta en la captura rápida de ingreso: la más cercana a hoy sin ingreso en el mes; si
-      no hay, la última que usó el usuario; si no, ninguna (D-046). `GET …/income-sources/suggested`.
-- [x] B. (2) Prueba que reproduce la carrera de la doble verificación de saldo; comprobar que falla sin el
-      candado de D-045 y pasa con él (D-047).
+Parte A — ajustes de las etapas 3 y 4:
+- [x] A. (2) Cambio de inicio de cuenta y captura serializados: migración `0007` con disparadores (KT007 y KT008),
+      `openingDateError` en `ledger`, `TestOpeningDateAndCaptureAreSerialized` (falla sin la migración) y
+      `TestDatabaseKeepsMovementsAfterOpening` (D-058).
+- [x] B. (1) Revisión visual de «Correo» y «Sistema» (D-059): una sola regla `.segmented`, `DateTimeText` y
+      `table__email`; anotada en `AVANCE.md`. El arnés temporal se borró.
 
-Parte B — correo sin SMTP:
-- [x] C. (3) Worker sin `KONTO_SMTP_*`: no envía, los pendientes no gastan reintentos ni fallan, aviso único
-      al arrancar; vigencia por tipo y `notify.Expire` en worker y mantenimiento (D-048).
-- [x] D. (4) "Reenviar invitación" en el panel muestra el enlace una vez sin SMTP (solo superadministrador,
-      bitácora, anula el anterior); el titular no tiene esta opción (D-049).
-- [x] E. (5) `konto admin send-test-email --to`; SMTP local sin cifrar solo en dev (D-050).
+Parte B — respaldos cifrados (`age` 1.4 instalado con Homebrew, con permiso del propietario):
+- [x] C. (3) `deploy/konto-backup.sh` cifra con `age` por tuberías (`pg_dump` y `uploads`); destinatarios en
+      `KONTO_BACKUP_AGE_RECIPIENT` (uno o más); sin destinatario no corre; `--identity` en `restore-test`;
+      la marca (`encryption`) y «Sistema» (`backup.encrypted`) dicen que va cifrado. `owner.env.example`,
+      la unidad de systemd y `konto-test` lo explican (D-061).
+- [x] D. (4) Guía `docs/DEPLOY_TEST_UBUNTU_24_04.md`: instalar `age` (3), llaves en la Mac (7.2), `owner.env` con
+      2 variables (7.3), restaurar con `--identity` subiendo la llave y borrándola (13.2, 17), copia ya cifrada
+      (13.3), «Actualizar desde la 0.4.0» (16) y problemas comunes (18). Versión 0.5.0 y migración 8.
+- [x] E. (5) `TestBackupAndRestore` con llaves de prueba en `t.TempDir()` (`backup_age_test.go`): sin llave
+      no corre, rechaza la privada, archivos sin texto legible, llave equivocada, llave de reserva, emergencia.
 
-Parte C — panel:
-- [x] F. (6) Cola de correo: pendientes, enviados recientes y fallidos sin descifrar nada; "Reintentar" en
-      fallidos vigentes; aviso sin SMTP. API y pantalla (D-051).
-- [x] G. (7) Estado del sistema: versión, última migración, entorno, SMTP, `pdftotext`/`pdftoppm`/`tesseract`
-      con versión, espacio libre, último respaldo (`KONTO_DATA_DIR/backup-status.json`); `internal/system` (D-051).
+Parte C — tarjetas de crédito:
+- [x] F. (6) Migración `0008` (D-060): `card_periods`, `installment_plans`, `notification_prefs`,
+      `card_due_alerts_sent`, tipo `installment`, abono `card_payment` sin transferencia; funciones
+      `konto_ensure_card_periods`, `konto_recalculate_card_periods(cuenta, hoy)`, `konto_payment_alert_recipients`.
+      Pruebas en `internal/db/card_periods_test.go`.
+- [x] G–J. (7–10) Servicio en Go: `internal/ledger/cards.go` (periodos con `konto_ensure_card_periods`, estado,
+      pagos, abonos `CreateCardCredit`, datos del periodo `UpdateCardPeriod`; recálculo desde `UpdateAccount`) e
+      `installments.go` (alta, cancelación, borrado y compromisos de MSI). El saldo y la lista excluyen
+      `installment`; las mensualidades, los abonos y las compras con plan no se editan sueltos. Rutas `/cards…`,
+      `/installment-plans…` e `/installment-commitments` en `routes.go` (`handlers_cards.go`). Pruebas:
+      `internal/httpapi/cards_test.go` y `internal/ledger/cards_test.go`. Bitácora: `card_period.updated` e
+      `installment_plan.*`.
+- [x] K. (11) Pantallas en `web/src/pages/cards/`: `CardsPage` (`/tarjetas`: estado del último corte, deuda,
+      disponible, próximo corte y compromisos de MSI) y `CardDetailPage` (`/tarjetas/:id`: indicadores, pago del
+      corte, MSI, historial; diálogos de pago, estado de cuenta y compra a MSI). `AccountsPage` ya no muestra
+      tarjetas. `SpaceRequired` abre el espacio de `?espacio=`. `PlanNotice` en el detalle de movimiento (la compra
+      a MSI no se borra suelta). Pruebas en `cards.test.tsx` y `movements.test.tsx`.
+- [x] L. (12) Avisos de límite de pago: `internal/alerts` (revisión cada hora dentro de `konto worker`;
+      destinatarios con `konto_payment_alert_recipients()` y luego alcance de cada usuario),
+      `ledger.ClaimPaymentAlerts` (`card_due_alerts_sent`), `notify.PaymentDue` (vigencia 48 h). Enlace
+      `/tarjetas/{id}?espacio={espacio}`. Prueba `internal/httpapi/alerts_test.go`.
+- [x] M. (13) «Mis avisos»: API (`spaces/notifications.go`, `GET /api/v1/account/notifications`,
+      `PUT /api/v1/account/notifications/{space_id}/payment_due`) y `NotificationsSection` en Mi cuenta, con pruebas
+      en `account.test.tsx`.
 
-Parte D — despliegue:
-- [x] H. (11) `deploy/konto-backup.sh` (`backup` y `restore-test`), probado en la Mac y en la prueba de punta
-      a punta `internal/e2e/backup_acceptance_test.go` (D-052).
-- [x] I. (12) `konto maintenance` también borra `invitation_sends` de más de 7 días (`platform.PurgeInvitationSends`);
-      lo demás de las etapas 2 y 3 no vence. Unidad y timer en `deploy/systemd/` (D-053).
-- [x] J. (13) PWA: `web/public/manifest.webmanifest`, íconos con `scripts/pwa-icons.sh`, service worker de
-      `web/serviceWorker/sw.js` escrito por `web/build/serviceWorker.ts` al compilar (D-054).
-- [x] K. (8) `deploy/systemd/` (api, worker, mantenimiento y respaldo con timers), `deploy/nginx/`, ejemplos con
-      SMTP vacío (prueba `TestDeployExamplesLoad`) y envoltura `deploy/konto-test` (D-053).
-- [x] L. (9, 10) `docs/DEPLOY_TEST_UBUNTU_24_04.md` y `scripts/build.sh --vps amd64|arm64` (D-055).
-- [x] M. (14) Revisión para internet: todo confirmado; aviso nuevo si falta `KONTO_TRUSTED_PROXIES` detrás de
-      un proxy (`Config.ProxyWithoutTrust`) (D-056).
-
-Parte E — cierre:
-- [x] N. (15) `internal/e2e/mail_acceptance_test.go` (sin SMTP → cola, estado, enlace; worker reiniciado con
-      `notifytest.StartSMTP` envía; `send-test-email`). `scripts/e2e.sh` pasa completo (5 pruebas).
-- [x] O. (16) Comprobaciones, revisión independiente, versión 0.4.0, `AVANCE.md` y reporte (con la lista de
-      pasos del propietario en el VPS y la confirmación de que no entró nada de `.local/` ni secretos).
+Parte D — cierre:
+- [x] N. (14) Punta a punta: `scripts/e2e.sh` completo pasa (6 pruebas, binario 0.5.0), con `TestCardsAcceptance`
+      y `TestBackupAndRestore` cifrado.
+- [x] O. (15) Versión 0.5.0, `.gitignore` con `*.key` y `*.age`, revisión independiente incorporada (FIFO que
+      no se crea, sección 17 por pasos, actualización desde la 0.4.0, llave en `/run/user`), Go, frontend y punta
+      a punta en verde, `git add --dry-run` limpio y reporte en `AVANCE.md`.
 
 ## 3. En curso
 
-Nada. La etapa 4 quedó completa: batería de Go con base, frontend, `scripts/e2e.sh` (5 de 5 con 0.4.0) y paquete
-del VPS en verde después de la revisión independiente (D-057).
+**Etapa terminada.** Falta solo que el propietario revise, haga el commit y ponga la etiqueta `v0.5.0` (comandos
+y mensaje en `AVANCE.md`, etapa 5, sección 4). Nota: `scripts/build.sh` corre `npm ci` si cambió
+`package-lock.json`, así que no conviene correr el frontend al mismo tiempo que `e2e.sh`.
 
 ## 4. Siguiente paso
 
-Empezar la etapa 5: leer completo `docs/etapas/ETAPA_05_tarjetas_msi_avisos.md`, comprobar que el commit de la
-etapa 4 existe (`git log --oneline -1`) y rehacer este archivo con el plan de la etapa 5.
+Etapa 6, importación de estados de cuenta en PDF: `docs/etapas/ETAPA_06_importacion_pdf.md`. La primera sesión
+lee el prompt completo y rehace este archivo. Lo que queda de la etapa 5 para la 6: leer del PDF los datos del
+periodo de tarjeta, que hoy se capturan a mano en «Datos del estado de cuenta» (`UpdateCardPeriod`).
 
 ## 5. Comandos
 
@@ -72,24 +86,19 @@ cd web && npm run lint && npm run typecheck && npm test && npm run build
 scripts/e2e.sh                                            # compila bin/konto y corre las pruebas de punta a punta
 go run ./cmd/konto migrate                                # aplica migraciones a konto_dev
 go run ./cmd/konto api                                    # API y frontend en http://127.0.0.1:8720
-deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env backup        # respaldo en .local/backups
-deploy/konto-backup.sh --env-file .local/config.env --env-file .local/owner.env restore-test  # restaura en base temporal
 ```
 
 Si `web/node_modules` no existe: `cd web && npm ci`.
 
 ## 6. Decisiones
 
-D-001 a D-028 (etapa 1), D-029 a D-035 (etapa 2), D-036 a D-045 (etapa 3). Etapa 4: D-046 (fuente propuesta), D-047
-(carrera de la verificación de saldo), D-048 (correo sin SMTP y vigencia), D-049 (enlace en el panel),
-D-050 (`send-test-email` y SMTP local en dev), D-051 (cola y estado en el panel), D-052 (respaldo y
-restauración), D-053 (archivos de despliegue), D-054 (PWA), D-055 (paquete y guía), D-056 (revisión para internet), D-057 (revisión independiente). La
-siguiente es D-058.
+D-001 a D-057 (etapas 1 a 4). Etapa 5: D-058 (inicio de cuenta y captura), D-059 (revisión visual), D-060 (modelo
+de tarjetas, MSI y avisos), D-061 (respaldos cifrados con age). La siguiente es D-062.
 
 ## 7. Problemas abiertos
 
-- Del propietario: instalación en el VPS; ahí se comprueban `systemd-analyze`, `flock` y `mv -T` del respaldo,
-  HTTPS y la PWA en los teléfonos. Dudas abiertas en `AVANCE.md` (copia fuera del VPS, proveedor de correo,
-  servicios como root).
-- Riesgo aceptado (D-045): capturar en el instante en que el Titular mueve el inicio de una cuenta; se revisa
-  con los periodos de tarjeta (etapa 5).
+- Del propietario (después de la etapa 8): instalación en el VPS, incluido probar el respaldo cifrado con el
+  `age` 1.1.1 de Ubuntu y bajo systemd. Dudas abiertas en `AVANCE.md`: llave de reserva para los respaldos, copia
+  fuera del VPS, proveedor de correo, servicios como root y qué ve el superadministrador sin cliente.
+- En la Mac quedaron una llave de prueba (`.local/respaldo-prueba.key`) y un respaldo cifrado en `.local/backups/`
+  de la prueba a mano; `.local/` no se sube.

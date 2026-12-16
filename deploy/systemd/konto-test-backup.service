@@ -1,9 +1,10 @@
 # Konto, entorno de pruebas: respaldo diario (deploy/konto-backup.sh backup).
 #
 # Lo arranca konto-test-backup.timer una vez al día. Guarda en /srv/konto/test/backups la base
-# (pg_dump en formato custom) y los archivos subidos, conserva 14 días y deja la marca
-# /srv/konto/test/data/backup-status.json que el panel enseña en «Sistema». Un fallo no borra
-# respaldos anteriores.
+# (pg_dump en formato custom) y los archivos subidos, cifrados con age para la llave pública
+# KONTO_BACKUP_AGE_RECIPIENT de owner.env (sin ella no corre; la llave privada no vive en el
+# servidor). Conserva 14 días y deja la marca /srv/konto/test/data/backup-status.json que el
+# panel enseña en «Sistema». Un fallo no borra respaldos anteriores.
 #
 # Corre como root para que los respaldos (carpeta root:root 0700) y la conexión del dueño
 # queden fuera del alcance del usuario konto-test. Solo conserva dos capacidades: leer la

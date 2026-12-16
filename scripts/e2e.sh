@@ -15,6 +15,10 @@
 #            la cola, el estado del sistema y el enlace de invitación) y enviarlos al reiniciar el
 #            worker con un SMTP de prueba; respaldo diario y prueba de restauración con
 #            deploy/konto-backup.sh.
+#   Etapa 5: periodos de tarjeta, compra a meses sin intereses, pago en dos partes y aviso de
+#            pago por correo (una sola vez por umbral, según «Mis avisos»); el respaldo sale
+#            cifrado con age (llaves de prueba en una carpeta temporal) y la prueba de
+#            restauración lo abre con la llave privada.
 #
 # Uso:
 #   scripts/e2e.sh                compila el binario y corre las pruebas
@@ -47,6 +51,12 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     scripts/build.sh
 fi
 [[ -x bin/konto ]] || fail "No existe bin/konto. Corre scripts/e2e.sh sin --skip-build."
+
+# El respaldo cifra con age: la prueba genera sus propias llaves con age-keygen.
+for tool in age age-keygen; do
+    command -v "$tool" >/dev/null 2>&1 \
+        || fail "No se encontró $tool, que necesita la prueba del respaldo. En la Mac: brew install age."
+done
 
 # La prueba necesita el clúster local; arrancarlo otra vez no hace daño si ya corre.
 scripts/dev-db.sh start

@@ -18,6 +18,9 @@ const (
 	// PasswordResetValidity es la vigencia de un restablecimiento de contraseña: la de su
 	// enlace (auth.PasswordResetLifetime).
 	PasswordResetValidity = 30 * time.Minute
+	// PaymentDueValidity es la vigencia del aviso de límite de pago: el siguiente umbral llega a
+	// los pocos días y, pasado el límite, el aviso ya no sirve (D-060).
+	PaymentDueValidity = 48 * time.Hour
 	// NoticeValidity es la vigencia de los avisos que no llevan enlace de acceso (seguridad y
 	// los de las etapas siguientes): después de una semana el aviso ya no sirve de mucho.
 	NoticeValidity = 7 * 24 * time.Hour
@@ -32,6 +35,8 @@ func Validity(kind string) time.Duration {
 		return InvitationValidity
 	case KindPasswordReset:
 		return PasswordResetValidity
+	case KindPaymentDue:
+		return PaymentDueValidity
 	default:
 		return NoticeValidity
 	}
@@ -44,11 +49,13 @@ var ExpiresAtSQL = fmt.Sprintf(`(
 		created_at + CASE kind
 			WHEN '%s' THEN make_interval(secs => %d)
 			WHEN '%s' THEN make_interval(secs => %d)
+			WHEN '%s' THEN make_interval(secs => %d)
 			ELSE make_interval(secs => %d)
 		END
 	)`,
 	KindInvitation, int64(InvitationValidity/time.Second),
 	KindPasswordReset, int64(PasswordResetValidity/time.Second),
+	KindPaymentDue, int64(PaymentDueValidity/time.Second),
 	int64(NoticeValidity/time.Second),
 )
 

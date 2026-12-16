@@ -86,9 +86,10 @@ function systemStatusOf(changes: Partial<SystemStatus> = {}): SystemStatus {
     backup: {
       found: true,
       finished_at: "2026-12-15T09:30:00Z",
-      dump: "konto_test-20261215.dump",
+      dump: "konto_test-20261215.dump.age",
       dump_bytes: 2048,
       stale: false,
+      encrypted: true,
       problem: "",
     },
     checked_at: "2026-12-15T18:00:00Z",
@@ -165,8 +166,10 @@ describe("estado del sistema", () => {
     expect(tools.getByText("No encontrada")).toBeTruthy();
     expect(tools.getByText("No se encontró en el PATH.")).toBeTruthy();
     expect(screen.getByText("20.0 GB de 40.0 GB")).toBeTruthy();
-    expect(screen.getByText(/konto_test-20261215\.dump · 2\.0 KB/)).toBeTruthy();
+    expect(screen.getByText(/konto_test-20261215\.dump\.age · 2\.0 KB/)).toBeTruthy();
+    expect(screen.getByText("Cifrado con age")).toBeTruthy();
     expect(screen.queryByText(/más de 26 horas/)).toBeNull();
+    expect(screen.queryByText(/no está cifrado/)).toBeNull();
   });
 
   it("avisa sin servidor de correo, con poco disco y sin respaldo", async () => {
@@ -186,6 +189,7 @@ describe("estado del sistema", () => {
             dump: "",
             dump_bytes: 0,
             stale: false,
+            encrypted: false,
             problem: "Todavía no hay ningún respaldo correcto registrado.",
           },
         }),
@@ -208,5 +212,23 @@ describe("estado del sistema", () => {
     renderWithSession(<SystemPage />, SUPERADMIN_SESSION, "/admin/sistema");
 
     expect(await screen.findByText(/más de 26 horas/)).toBeTruthy();
+  });
+
+  it("avisa cuando el último respaldo es de antes del cifrado", async () => {
+    fakeApi({
+      "GET /admin/system": {
+        body: systemStatusOf({
+          backup: {
+            ...systemStatusOf().backup,
+            dump: "konto_test-20261201.dump",
+            encrypted: false,
+          },
+        }),
+      },
+    });
+    renderWithSession(<SystemPage />, SUPERADMIN_SESSION, "/admin/sistema");
+
+    expect(await screen.findByText(/El último respaldo no está cifrado/)).toBeTruthy();
+    expect(screen.getByText("Sin cifrar")).toBeTruthy();
   });
 });

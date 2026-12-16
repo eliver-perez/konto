@@ -278,3 +278,102 @@ func TestEmail(to string, env string, publicURL string, at time.Time) Message {
 		Closing:     []string{"No hace falta hacer nada más."},
 	})
 }
+
+// PaymentDueNotice son los datos de un aviso de límite de pago de tarjeta.
+type PaymentDueNotice struct {
+	SpaceName string
+	CardName  string
+	// Last4 son los últimos cuatro dígitos de la tarjeta; vacío si no se capturaron.
+	Last4    string
+	Currency string
+	// DueDate es la fecha límite de pago, AAAA-MM-DD, y DaysLeft los días que faltan (0 es hoy).
+	DueDate  string
+	DaysLeft int
+	// TargetCents es la meta de pago (el pago para no generar intereses); PaidCents, lo que ya
+	// se pagó después del corte; y RemainingCents, lo que falta.
+	TargetCents    int64
+	PaidCents      int64
+	RemainingCents int64
+	// Estimated dice que la meta la estimó Konto porque no se capturó el estado de cuenta.
+	Estimated bool
+	// Link abre la tarjeta en Konto; vacío si no hay dirección pública configurada.
+	Link string
+}
+
+// PaymentDue arma el aviso de límite de pago de una tarjeta (sección 13.2). Lleva solo lo
+// necesario: la tarjeta por su nombre y sus últimos cuatro dígitos, la fecha límite y el monto.
+func PaymentDue(recipient Recipient, notice PaymentDueNotice) Message {
+	card := "«" + notice.CardName + "»"
+	if notice.Last4 != "" {
+		card += " (terminación " + notice.Last4 + ")"
+	}
+	when := fmt.Sprintf("faltan %d días", notice.DaysLeft)
+	switch notice.DaysLeft {
+	case 0:
+		when = "es hoy"
+	case 1:
+		when = "es mañana"
+	}
+	due := FormatDate(notice.DueDate)
+	amount := FormatMoney(notice.RemainingCents, notice.Currency)
+	paragraphs := []string{
+		fmt.Sprintf("El límite de pago de tu tarjeta %s del espacio «%s» %s, el %s.", card, notice.SpaceName, when, due),
+	}
+	details := []detail{
+		{Label: "Fecha límite", Value: due},
+		{Label: "Pago para no generar intereses", Value: FormatMoney(notice.TargetCents, notice.Currency)},
+	}
+	if notice.PaidCents > 0 {
+		details = append(details, detail{Label: "Ya pagado", Value: FormatMoney(notice.PaidCents, notice.Currency)})
+	}
+	details = append(details, detail{Label: "Falta", Value: amount})
+	if notice.Estimated {
+		paragraphs = append(paragraphs, "Konto estimó el monto con lo que tienes capturado porque falta el estado de cuenta de este periodo: revisa tu estado de cuenta para el monto exacto.")
+		details[1].Label = "Pago estimado"
+	}
+	return render(recipient.Email, KindPaymentDue, content{
+		Subject:     fmt.Sprintf("Pago de tu tarjeta %s: vence el %s", notice.CardName, due),
+		Greeting:    recipient.greeting(),
+		Paragraphs:  paragraphs,
+		ActionLabel: "Ver la tarjeta",
+		ActionURL:   notice.Link,
+		Details:     details,
+		Closing: []string{
+			"Si ya pagaste, registra el pago en Konto para que no te volvamos a avisar.",
+			"Recibes este aviso porque eres Titular o Editor del espacio. Puedes cambiar los días de anticipación o desactivarlo en «Mi cuenta», en «Mis avisos».",
+		},
+	})
+}
+
+// FormatDate escribe una fecha AAAA-MM-DD como en los correos: «25 dic 2026». Si no es una
+// fecha, la devuelve tal cual.
+func FormatDate(date string) string {
+	parsed, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return date
+	}
+	return fmt.Sprintf("%02d %s %d", parsed.Day(), monthNames[parsed.Month()-1], parsed.Year())
+}
+
+// FormatMoney escribe un importe en centavos con su moneda, como en los correos:
+// «$12,345.67 MXN» o «-$50.00 MXN».
+func FormatMoney(cents int64, currency string) string {
+	sign := ""
+	if cents < 0 {
+		sign = "-"
+		cents = -cents
+	}
+	whole := fmt.Sprint(cents / 100)
+	var grouped strings.Builder
+	for index, digit := range whole {
+		if index > 0 && (len(whole)-index)%3 == 0 {
+			grouped.WriteByte(',')
+		}
+		grouped.WriteRune(digit)
+	}
+	text := fmt.Sprintf("%s$%s.%02d", sign, grouped.String(), cents%100)
+	if currency != "" {
+		text += " " + currency
+	}
+	return text
+}

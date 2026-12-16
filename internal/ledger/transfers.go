@@ -165,7 +165,7 @@ func (service *Service) CreateTransfer(ctx context.Context, caller platform.Call
 		return err
 	})
 	if err != nil {
-		return Transfer{}, err
+		return Transfer{}, openingDateError(err, "date")
 	}
 	return created, nil
 }
@@ -185,7 +185,7 @@ func (service *Service) Transfer(ctx context.Context, caller platform.Caller, sp
 // transferencia viva. La clase no cambia: si las cuentas nuevas darían otra clase, se pide
 // borrarla y capturarla de nuevo.
 func (service *Service) UpdateTransfer(ctx context.Context, caller platform.Caller, spaceID string, transferID string, input TransferInput) (Transfer, error) {
-	return service.changeTransfer(ctx, caller, spaceID, transferID, func(tx pgx.Tx, access spaces.Access, current Transfer) error {
+	updated, err := service.changeTransfer(ctx, caller, spaceID, transferID, func(tx pgx.Tx, access spaces.Access, current Transfer) error {
 		if current.From.DeletedAt != nil {
 			return &platform.ConflictError{Message: "La transferencia está borrada: restáurala para cambiarla."}
 		}
@@ -239,6 +239,7 @@ func (service *Service) UpdateTransfer(ctx context.Context, caller platform.Call
 		_, err := recordChanges(ctx, tx, access, audit.ActionTransferUpdated, audit.EntityTransfer, current.ID, before, after)
 		return err
 	})
+	return updated, openingDateError(err, "date")
 }
 
 // DeleteTransfer borra las dos patas de una transferencia (borrado lógico).
@@ -253,12 +254,13 @@ func (service *Service) DeleteTransfer(ctx context.Context, caller platform.Call
 
 // RestoreTransfer restaura las dos patas de una transferencia borrada.
 func (service *Service) RestoreTransfer(ctx context.Context, caller platform.Caller, spaceID string, transferID string) (Transfer, error) {
-	return service.changeTransfer(ctx, caller, spaceID, transferID, func(tx pgx.Tx, access spaces.Access, current Transfer) error {
+	restored, err := service.changeTransfer(ctx, caller, spaceID, transferID, func(tx pgx.Tx, access spaces.Access, current Transfer) error {
 		if current.From.DeletedAt == nil {
 			return nil
 		}
 		return service.setDeleted(ctx, tx, access, current.From, false)
 	})
+	return restored, openingDateError(err, "")
 }
 
 // changeTransfer es el molde de los cambios a una transferencia: entra con permiso de editar lo

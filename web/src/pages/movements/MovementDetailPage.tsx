@@ -31,6 +31,7 @@ import {
 } from "../../lib/movements";
 import { useCurrentSpace } from "../../spaces/SpaceContext";
 import { LearnRuleNotice } from "./LearnRuleNotice";
+import { PlanNotice } from "./PlanNotice";
 import { MovementDetails } from "./MovementDetails";
 import { MovementHistory } from "./MovementHistory";
 import { TransactionDialog } from "./TransactionDialog";
@@ -82,6 +83,8 @@ export function MovementDetailPage() {
   const current = detail.data;
   const deleted = current.deleted_at !== null;
   const isTransfer = current.transfer_id !== null;
+  // La compra a MSI y sus mensualidades se borran desde el plan, en la pantalla de la tarjeta.
+  const inPlan = current.installment_plan_id !== null;
   const account = options.data?.accounts.find((item) => item.id === current.account_id);
 
   /**
@@ -131,24 +134,39 @@ export function MovementDetailPage() {
     });
   };
 
-  const actions = current.can_edit ? (
-    deleted ? (
-      <Button
-        busy={submit.busy}
-        onClick={restore}
-      >
-        Restaurar
-      </Button>
-    ) : (
+  const editButton = (
+    <Button
+      disabled={options.data === null}
+      onClick={() => setDialog({ kind: "edit" })}
+    >
+      Editar
+    </Button>
+  );
+
+  /**
+   * Botones del encabezado según el movimiento: restaurar si está borrado; editar y borrar si
+   * no. La compra a MSI solo se edita (sin cambiar importe ni fecha) y su mensualidad, nada.
+   */
+  const pageActions = () => {
+    if (!current.can_edit) {
+      return undefined;
+    }
+    if (inPlan) {
+      return isPlainMovement(current) && !deleted ? editButton : undefined;
+    }
+    if (deleted) {
+      return (
+        <Button
+          busy={submit.busy}
+          onClick={restore}
+        >
+          Restaurar
+        </Button>
+      );
+    }
+    return (
       <>
-        {isPlainMovement(current) && (
-          <Button
-            disabled={options.data === null}
-            onClick={() => setDialog({ kind: "edit" })}
-          >
-            Editar
-          </Button>
-        )}
+        {isPlainMovement(current) && editButton}
         {isTransfer && (
           <Button
             busy={submit.busy && dialog === null}
@@ -165,8 +183,8 @@ export function MovementDetailPage() {
           Borrar
         </Button>
       </>
-    )
-  ) : undefined;
+    );
+  };
 
   return (
     <div className="page">
@@ -176,7 +194,7 @@ export function MovementDetailPage() {
       <PageHeader
         title={movementTitle(current)}
         lead={`${transactionTypeLabel(current.type)} · ${formatDate(current.date)}`}
-        actions={actions}
+        actions={pageActions()}
       />
       {message !== null && <Notice tone="success">{message}</Notice>}
       {options.error !== null && (
@@ -192,6 +210,12 @@ export function MovementDetailPage() {
         <Notice tone="warning">
           Este movimiento está borrado: no cuenta en saldos ni reportes.
         </Notice>
+      )}
+      {inPlan && (
+        <PlanNotice
+          transaction={current}
+          cardName={account?.name ?? "la tarjeta"}
+        />
       )}
       {learnFor !== null && (
         <LearnRuleNotice

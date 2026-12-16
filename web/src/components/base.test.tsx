@@ -6,11 +6,14 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../lib/api";
+import { formatDateTime } from "../lib/dates";
+import { NO_VALUE } from "../lib/format";
 import { THEME_STORAGE_KEY } from "../lib/theme";
 import { Button } from "./Button";
 import { simulateNarrowScreen } from "../test/narrowScreen";
 import { Checkbox } from "./Checkbox";
 import { DataList } from "./DataList";
+import { DateTimeText } from "./DateTimeText";
 import { Field } from "./Field";
 import { Form } from "./Form";
 import { FormError } from "./FormError";
@@ -459,6 +462,23 @@ describe("LoadMore", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Cargar más" }));
     expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DateTimeText", () => {
+  it("separa la fecha de la hora para que la hora pase de renglón sin partir ninguna", () => {
+    const instant = "2026-12-16T14:37:00Z";
+    const { container } = render(<DateTimeText instant={instant} />);
+    const parts = Array.from(container.querySelectorAll(".nowrap")).map((part) => part.textContent);
+    expect(parts).toHaveLength(2);
+    expect(container.textContent).toBe(formatDateTime(instant));
+    expect(parts[0]).toMatch(/^\d{2} [a-z]{3} \d{4},$/);
+    expect(parts[1]).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  it("sin instante muestra la raya de «sin valor»", () => {
+    const { container } = render(<DateTimeText instant={null} />);
+    expect(container.textContent).toBe(NO_VALUE);
   });
 });
 

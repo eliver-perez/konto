@@ -4,10 +4,14 @@
 import type {
   Account,
   Bank,
+  CardDetail,
+  CardPeriod,
+  CardSummary,
   Catalog,
   Category,
   Currency,
   IncomeSource,
+  InstallmentPlan,
   Plastic,
   Rule,
   Transaction,
@@ -248,12 +252,135 @@ export function transactionOf(changes: Partial<Transaction> = {}): Transaction {
     transfer_kind: "",
     counterpart_account_id: null,
     counterpart_account_name: "",
+    installment_plan_id: null,
+    installment_number: null,
     created_by: "u-ana",
     created_by_name: "Ana Ejemplo",
     created_at: "2026-12-12T18:00:00Z",
     updated_at: "2026-12-12T18:00:00Z",
     deleted_at: null,
     can_edit: true,
+    ...changes,
+  };
+}
+
+/**
+ * Arma un periodo de tarjeta. Por omisión, el de noviembre de «Oro» (corte el 5 de diciembre,
+ * límite el 25): cortado, pendiente, con meta capturada de $2,500 y $1,000 pagados.
+ */
+export function periodOf(changes: Partial<CardPeriod> = {}): CardPeriod {
+  return {
+    id: "per-nov",
+    account_id: "a-oro",
+    period_start: "2026-11-06",
+    statement_date: "2026-12-05",
+    due_date: "2026-12-25",
+    statement_balance_cents: 300_000,
+    minimum_payment_cents: 25_000,
+    no_interest_payment_cents: 250_000,
+    interest_charged_cents: null,
+    fees_charged_cents: null,
+    source: "manual",
+    notes: "",
+    status: "pending",
+    charges_cents: 300_000,
+    installments_cents: 0,
+    debt_at_statement_cents: 300_000,
+    target_cents: 250_000,
+    target_estimated: false,
+    paid_cents: 100_000,
+    paid_before_statement_cents: 0,
+    remaining_cents: 150_000,
+    days_to_statement: -9,
+    days_to_due: 11,
+    updated_at: "2026-12-10T18:00:00Z",
+    ...changes,
+  };
+}
+
+/** El periodo en curso de «Oro»: del 6 de diciembre al corte del 5 de enero. */
+export function openPeriodOf(changes: Partial<CardPeriod> = {}): CardPeriod {
+  return periodOf({
+    id: "per-dic",
+    period_start: "2026-12-06",
+    statement_date: "2027-01-05",
+    due_date: "2027-01-25",
+    statement_balance_cents: null,
+    minimum_payment_cents: null,
+    no_interest_payment_cents: null,
+    source: null,
+    status: "open",
+    charges_cents: 40_000,
+    installments_cents: 100_000,
+    debt_at_statement_cents: 0,
+    target_cents: 0,
+    target_estimated: true,
+    paid_cents: 0,
+    remaining_cents: 0,
+    days_to_statement: 22,
+    days_to_due: 42,
+    ...changes,
+  });
+}
+
+/** Arma el resumen de una tarjeta: «Oro» con su periodo en curso y el de noviembre pendiente. */
+export function cardSummaryOf(changes: Partial<CardSummary> = {}): CardSummary {
+  return {
+    ...cardOf(),
+    available_credit_cents: 4_880_000,
+    current_period: openPeriodOf(),
+    payment_period: periodOf(),
+    installments_monthly_cents: 100_000,
+    ...changes,
+  };
+}
+
+/** Arma un plan de MSI. Por omisión, una pantalla de $12,000 a 12 meses, sin cargos aún. */
+export function planOf(changes: Partial<InstallmentPlan> = {}): InstallmentPlan {
+  const installments = Array.from({ length: 12 }, (_, index) => ({
+    id: `i-${index + 1}`,
+    number: index + 1,
+    date: `2027-${String(index + 1).padStart(2, "0")}-05`,
+    amount_cents: 100_000,
+    period_id: `per-${index + 1}`,
+    charged: false,
+    cancelled: false,
+  }));
+  return {
+    id: "plan-tv",
+    account_id: "a-oro",
+    account_name: "Oro",
+    account_currency: "MXN",
+    purchase_id: "t-tv",
+    description: "Pantalla",
+    purchase_date: "2026-12-08",
+    category_name: "Hogar",
+    person_name: "Ana Ejemplo",
+    total_cents: 1_200_000,
+    months: 12,
+    monthly_cents: 100_000,
+    status: "active",
+    charged_count: 0,
+    charged_cents: 0,
+    remaining_count: 12,
+    remaining_cents: 1_200_000,
+    next_date: "2027-01-05",
+    last_date: "2027-12-05",
+    created_by: "u-ana",
+    cancelled_at: null,
+    created_at: "2026-12-08T18:00:00Z",
+    can_edit: true,
+    installments,
+    ...changes,
+  };
+}
+
+/** Arma la pantalla de una tarjeta con su historial y un plan de MSI. */
+export function cardDetailOf(changes: Partial<CardDetail> = {}): CardDetail {
+  return {
+    ...cardSummaryOf(),
+    periods: [openPeriodOf(), periodOf()],
+    plans: [planOf()],
     ...changes,
   };
 }

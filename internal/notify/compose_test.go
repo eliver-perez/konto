@@ -27,6 +27,7 @@ func TestEveryMessageHasBothBodies(t *testing.T) {
 		KindTwoFactorReset:           TwoFactorReset(testRecipient, testMoment),
 		KindRecoveryCodesRegenerated: RecoveryCodesRegenerated(testRecipient, testMoment),
 		KindRecoveryCodeUsed:         RecoveryCodeUsed(testRecipient, testMoment, "203.0.113.7", 9),
+		KindPaymentDue:               PaymentDue(testRecipient, testPaymentDue),
 	}
 	for kind, message := range messages {
 		if message.Kind != kind {
@@ -170,5 +171,71 @@ func TestCleanErrorText(t *testing.T) {
 	}
 	if cleanErrorText("corto") != "corto" {
 		t.Error("un texto corto no debe cambiar")
+	}
+}
+
+// testPaymentDue es un aviso de límite de pago sintético.
+var testPaymentDue = PaymentDueNotice{
+	SpaceName:      "Casa",
+	CardName:       "Oro",
+	Last4:          "4321",
+	Currency:       "MXN",
+	DueDate:        "2026-12-25",
+	DaysLeft:       5,
+	TargetCents:    1234567,
+	PaidCents:      100000,
+	RemainingCents: 1134567,
+	Link:           "https://konto.example.test/tarjetas/abc?espacio=def",
+}
+
+// TestPaymentDue comprueba el aviso de límite de pago: la tarjeta con sus últimos cuatro
+// dígitos, la fecha, los montos, el enlace y el texto según los días que faltan o si la meta
+// es estimada.
+func TestPaymentDue(t *testing.T) {
+	message := PaymentDue(testRecipient, testPaymentDue)
+	if message.Subject != "Pago de tu tarjeta Oro: vence el 25 dic 2026" {
+		t.Errorf("asunto inesperado: %q", message.Subject)
+	}
+	for _, want := range []string{
+		"«Oro» (terminación 4321) del espacio «Casa» faltan 5 días, el 25 dic 2026.",
+		"$12,345.67 MXN",
+		"$1,000.00 MXN",
+		"$11,345.67 MXN",
+		"https://konto.example.test/tarjetas/abc?espacio=def",
+		"Mis avisos",
+	} {
+		if !strings.Contains(message.Text, want) {
+			t.Errorf("el texto debía decir %q:\n%s", want, message.Text)
+		}
+	}
+	notice := testPaymentDue
+	notice.DaysLeft = 0
+	notice.Estimated = true
+	notice.Last4 = ""
+	message = PaymentDue(testRecipient, notice)
+	for _, want := range []string{"tarjeta «Oro» del espacio «Casa» es hoy", "Pago estimado", "revisa tu estado de cuenta"} {
+		if !strings.Contains(message.Text, want) {
+			t.Errorf("el aviso del día límite con meta estimada debía decir %q:\n%s", want, message.Text)
+		}
+	}
+}
+
+// TestFormatMoney comprueba el formato de los importes de los correos.
+func TestFormatMoney(t *testing.T) {
+	cases := map[int64]string{
+		0:         "$0.00 MXN",
+		5:         "$0.05 MXN",
+		99999:     "$999.99 MXN",
+		100000:    "$1,000.00 MXN",
+		123456789: "$1,234,567.89 MXN",
+		-5000:     "-$50.00 MXN",
+	}
+	for cents, want := range cases {
+		if got := FormatMoney(cents, "MXN"); got != want {
+			t.Errorf("%d: se esperaba %q y salió %q", cents, want, got)
+		}
+	}
+	if got := FormatDate("2027-02-05"); got != "05 feb 2027" {
+		t.Errorf("fecha inesperada: %q", got)
 	}
 }

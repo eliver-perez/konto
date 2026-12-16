@@ -13,10 +13,16 @@ import type {
   BalanceCheckInput,
   Bank,
   BankInput,
+  CardCreditInput,
+  CardDetail,
+  CardPeriod,
+  CardPeriodInput,
+  CardSummary,
   Catalog,
   Category,
   CategoryFields,
   CategoryKind,
+  Commitments,
   Currency,
   CurrencyInput,
   Dashboard,
@@ -25,6 +31,8 @@ import type {
   IncomeSource,
   IncomeSourceInput,
   IncomeSuggestion,
+  InstallmentPlan,
+  InstallmentPlanInput,
   Plastic,
   PlasticFields,
   PlasticInput,
@@ -406,4 +414,67 @@ export function fetchIncomeMonth(spaceId: string, month = ""): Promise<IncomeMon
 /** Tablero provisional de un mes (AAAA-MM; sin mes, el actual). */
 export function fetchDashboard(spaceId: string, month = ""): Promise<Dashboard> {
   return request("GET", `${spacePath(spaceId)}/dashboard${queryString({ month })}`);
+}
+
+// --- Tarjetas y meses sin intereses ------------------------------------------------------
+
+/** Tarjetas del espacio con su resumen (estado del último periodo cortado). */
+export function listCards(spaceId: string): Promise<ItemList<CardSummary>> {
+  return request("GET", `${spacePath(spaceId)}/cards`);
+}
+
+/** Pantalla de una tarjeta: resumen, periodos y planes de MSI. */
+export function fetchCard(spaceId: string, accountId: string): Promise<CardDetail> {
+  return request("GET", `${spacePath(spaceId)}/cards/${segment(accountId)}`);
+}
+
+/** Captura o corrige los datos del estado de cuenta de un periodo ya cortado. */
+export function updateCardPeriod(
+  spaceId: string,
+  accountId: string,
+  periodId: string,
+  input: CardPeriodInput,
+): Promise<CardPeriod> {
+  return request(
+    "PUT",
+    `${spacePath(spaceId)}/cards/${segment(accountId)}/periods/${segment(periodId)}`,
+    input,
+  );
+}
+
+/** Registra un abono a la tarjeta sin cuenta de origen. */
+export function createCardCredit(
+  spaceId: string,
+  accountId: string,
+  input: CardCreditInput,
+): Promise<Transaction> {
+  return request("POST", `${spacePath(spaceId)}/cards/${segment(accountId)}/credits`, input);
+}
+
+/** Da de alta una compra a meses sin intereses en una tarjeta. */
+export function createInstallmentPlan(
+  spaceId: string,
+  accountId: string,
+  input: InstallmentPlanInput,
+): Promise<InstallmentPlan> {
+  return request(
+    "POST",
+    `${spacePath(spaceId)}/cards/${segment(accountId)}/installment-plans`,
+    input,
+  );
+}
+
+/** Cancela un plan de MSI: las mensualidades por cargar se borran y la compra se queda. */
+export function cancelInstallmentPlan(spaceId: string, planId: string): Promise<InstallmentPlan> {
+  return request("POST", `${spacePath(spaceId)}/installment-plans/${segment(planId)}/cancel`);
+}
+
+/** Borra un plan de MSI capturado por error, con su compra y sus mensualidades. */
+export function deleteInstallmentPlan(spaceId: string, planId: string): Promise<void> {
+  return request("DELETE", `${spacePath(spaceId)}/installment-plans/${segment(planId)}`);
+}
+
+/** Compromisos de MSI del espacio: planes vigentes, por tarjeta y mes a mes. */
+export function fetchCommitments(spaceId: string): Promise<Commitments> {
+  return request("GET", `${spacePath(spaceId)}/installment-commitments`);
 }

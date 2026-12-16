@@ -138,6 +138,12 @@ const (
 	// Verificación de saldo de una cuenta (sección 8.4). Su ajuste, si lo hubo, se anota aparte
 	// como alta de movimiento.
 	ActionBalanceChecked = "balance_check.created"
+	// Tarjetas (sección 9, etapa 5): datos del estado de cuenta de un periodo capturados a mano
+	// y planes de meses sin intereses. El alta de un plan anota también el alta de su compra.
+	ActionCardPeriodUpdated        = "card_period.updated"
+	ActionInstallmentPlanCreated   = "installment_plan.created"
+	ActionInstallmentPlanCancelled = "installment_plan.cancelled"
+	ActionInstallmentPlanDeleted   = "installment_plan.deleted"
 )
 
 // Entidades sobre las que recae una acción. En un registro de miembro, el identificador de la
@@ -159,6 +165,9 @@ const (
 	EntityRule         = "rule"
 	EntityIncomeSource = "income_source"
 	EntityBalanceCheck = "balance_check"
+	// Periodos de tarjeta y planes de meses sin intereses.
+	EntityCardPeriod      = "card_period"
+	EntityInstallmentPlan = "installment_plan"
 	// EntityBank y EntityCurrency son las filas del catálogo global.
 	EntityBank     = "bank"
 	EntityCurrency = "currency"
@@ -181,6 +190,8 @@ var SpaceEntities = []string{
 	EntityRule,
 	EntityIncomeSource,
 	EntityBalanceCheck,
+	EntityCardPeriod,
+	EntityInstallmentPlan,
 }
 
 // SpaceActions son las acciones que pueden aparecer en la bitácora de un espacio, para el
@@ -227,6 +238,10 @@ var SpaceActions = []string{
 	ActionIncomeSourceArchived,
 	ActionIncomeSourceRestored,
 	ActionBalanceChecked,
+	ActionCardPeriodUpdated,
+	ActionInstallmentPlanCreated,
+	ActionInstallmentPlanCancelled,
+	ActionInstallmentPlanDeleted,
 }
 
 // Entry es un registro de bitácora por escribir. Los campos de texto vacíos se guardan como NULL.

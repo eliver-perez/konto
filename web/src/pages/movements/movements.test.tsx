@@ -491,4 +491,43 @@ describe("detalle de un movimiento", () => {
     expect(await screen.findByText("La transferencia quedó restaurada.")).toBeTruthy();
     expect(api.callsTo("POST /spaces/e-casa/transactions/t-pago/restore")).toHaveLength(1);
   });
+
+  it("una compra a MSI se edita pero no se borra suelta, y su mensualidad tampoco", async () => {
+    fakeApi({
+      ...ledgerRoutes(),
+      "GET /spaces/e-casa/transactions/t-tv": {
+        body: detailOf({
+          id: "t-tv",
+          account_id: "a-oro",
+          account_name: "Oro",
+          description: "Pantalla",
+          installment_plan_id: "plan-tv",
+        }),
+      },
+      "GET /spaces/e-casa/transactions/t-tv-1": {
+        body: detailOf({
+          id: "t-tv-1",
+          type: "installment",
+          account_id: "a-oro",
+          account_name: "Oro",
+          description: "Pantalla",
+          installment_plan_id: "plan-tv",
+          installment_number: 1,
+        }),
+      },
+    });
+    const { unmount } = renderDetail("t-tv");
+
+    expect(await screen.findByText("Compra a meses sin intereses")).toBeTruthy();
+    const links = screen.getAllByRole("link", { name: "Oro" });
+    expect(links.map((link) => link.getAttribute("href"))).toContain("/tarjetas/a-oro");
+    expect(await screen.findByRole("button", { name: "Editar" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Borrar" })).toBeNull();
+    unmount();
+
+    renderDetail("t-tv-1");
+    expect(await screen.findByText("Mensualidad 1 de un plan de MSI")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Editar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Borrar" })).toBeNull();
+  });
 });
