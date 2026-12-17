@@ -277,6 +277,32 @@ func TestCFDITaxIDs(t *testing.T) {
 	}
 }
 
+// TestCFDIUploadLargeBatch sube por la API el ZIP de casi 20 MB con el que la guía de instalación
+// (docs/INSTALACION_VPS.md, 5.6) prueba el límite de Nginx en el VPS, y comprueba lo que la guía
+// dice que se ve: 200 nuevos, todos recibidos, sin errores ni repetidos. Así, si la subida falla
+// en el VPS, el problema está en el camino (Nginx, tiempo de espera) y no en Konto.
+func TestCFDIUploadLargeBatch(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	s := f.newCardScenario()
+	addRosaRFC(s)
+
+	batch := cfdiFile{name: "cfdi-lote-grande.zip", data: synth.LargeBatchZIP()}
+	started := time.Now()
+	var upload cfdiUploadView
+	s.luis.uploadCFDI(s.casa.ID, batch).expect(http.StatusOK).decode(&upload)
+	t.Logf("subida de %d bytes procesada en %s", len(batch.data), time.Since(started).Round(time.Millisecond))
+	if upload.New != synth.LargeBatchCount || upload.Duplicates != 0 || upload.Errors != 0 || upload.Unknown != 0 {
+		t.Fatalf("la subida debía tener %d nuevos y nada más: %+v", synth.LargeBatchCount, upload)
+	}
+	for _, result := range upload.Results {
+		document := result.Document
+		if result.Status != "new" || document == nil || document.Direction == nil || *document.Direction != "received" {
+			t.Fatalf("%s debía quedar nuevo y recibido: %s %+v", result.FileName, result.Status, document)
+		}
+	}
+}
+
 // TestCFDIUploadBatch comprueba la subida (pasos 6, 7 y 9 del prompt): un ZIP con emitidas,
 // recibidas, una ajena y una copia, más XML sueltos; cada archivo con su resultado, la clasificación
 // por el RFC del espacio, los totales del mes que cuadran con los XML y la segunda subida, toda

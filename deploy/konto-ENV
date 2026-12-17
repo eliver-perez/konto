@@ -1,0 +1,59 @@
+#!/bin/sh
+#
+# Envoltura de Konto para el entorno de @ENV_LABEL@. Se instala como /usr/local/bin/konto-@ENV@.
+#
+# Plantilla: deploy/render.sh pone los valores de cada entorno (pruebas o producción). La
+# misma plantilla da konto-test y konto-prod.
+#
+# Corre el binario instalado (/srv/konto/@ENV@/bin/konto) con la configuración del entorno
+# (config.env y owner.env de /srv/konto/@ENV@/shared), para no tener que escribir las rutas
+# cada vez. La configuración solo la lee root, así que se usa con sudo:
+#
+#   sudo konto-@ENV@ migrate
+#   sudo konto-@ENV@ admin create-superadmin --email ... --name ...
+#   sudo konto-@ENV@ admin send-test-email --to ...
+#   sudo konto-@ENV@ maintenance
+#   sudo konto-@ENV@ restore-test --identity /run/user/1000/konto-respaldo.key
+#                                         prueba de restauración (deploy/konto-backup.sh); la
+#                                         llave privada de age se sube solo a memoria
+#                                         (/run/user/<tu número>) y se borra al terminar
+#   konto-@ENV@ version                    no necesita sudo
+#
+# La API y el worker no se corren desde aquí: son servicios de systemd
+# (sudo systemctl restart konto-@ENV@-api konto-@ENV@-worker).
+
+set -eu
+
+KONTO_HOME=/srv/konto/@ENV@
+CONFIG="$KONTO_HOME/shared/config.env"
+OWNER="$KONTO_HOME/shared/owner.env"
+
+case "${1:-}" in
+    version | help | -h | --help)
+        # No necesitan configuración.
+        exec "$KONTO_HOME/bin/konto" "$@"
+        ;;
+    api | worker)
+        echo "konto-@ENV@: «$1» corre como servicio de systemd: sudo systemctl restart konto-@ENV@-$1" >&2
+        exit 2
+        ;;
+esac
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "konto-@ENV@: córrelo con sudo (la configuración de $KONTO_HOME/shared solo la lee root)." >&2
+    exit 1
+fi
+
+# Desde la carpeta del entorno, para que nada dependa de dónde se llamó.
+cd "$KONTO_HOME"
+
+case "${1:-}" in
+    backup | restore-test)
+        # El respaldo a mano es mejor con «systemctl start konto-@ENV@-backup.service», que
+        # corre con el mismo endurecimiento que el diario; esto queda para la prueba de
+        # restauración y para emergencias.
+        exec "$KONTO_HOME/bin/konto-backup.sh" --env-file "$CONFIG" --env-file "$OWNER" "$@"
+        ;;
+esac
+
+exec "$KONTO_HOME/bin/konto" --env-file "$CONFIG" --env-file "$OWNER" "$@"

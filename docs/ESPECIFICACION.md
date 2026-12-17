@@ -772,7 +772,7 @@ Variables de entorno (con archivos `config.env` y `owner.env`, como ADEL POS Clo
 `KONTO_PDFTOTEXT`, `KONTO_PDFTOPPM`, `KONTO_TESSERACT` (rutas de los ejecutables).
 `deploy/config.env.example` y `deploy/owner.env.example` documentan cada variable.
 
-### 17.2 Despliegue (guía en `docs/DEPLOY_TEST_UBUNTU_24_04.md`)
+### 17.2 Despliegue (guía en `docs/INSTALACION_VPS.md`)
 
 - Mismo esquema que ADEL POS Cloud: binario compilado en la Mac (`CGO_ENABLED=0`, `-trimpath`, `linux/amd64` o
   `arm64` según `uname -m`), copiado con `scp`, verificación SHA-256, instalado en `/srv/konto/<entorno>/bin/konto`.
@@ -790,9 +790,10 @@ Variables de entorno (con archivos `config.env` y `owner.env`, como ADEL POS Clo
 ### 17.3 Respaldos
 
 - Diario: `pg_dump` en formato custom de la base del entorno y copia del directorio `data/uploads` (ya cifrado),
-  14 días de retención, un fallo no borra respaldos anteriores.
+  30 días de retención (configurable; D-088), un fallo no borra respaldos anteriores.
 - La llave `KONTO_DATA_KEY` se respalda aparte (sin ella los archivos no se pueden leer): la guía lo indica con claridad.
-- Copia fuera del VPS: decisión pendiente del propietario (igual que en ADEL POS Cloud).
+- Copia fuera del VPS: la hace el propietario a mano, cuando decide, descargando los respaldos cifrados a su Mac
+  (la guía explica cómo comprobarlos y restaurarlos ahí).
 - La guía incluye prueba de restauración en una base temporal.
 
 ## 18. Pruebas
@@ -819,5 +820,7 @@ Variables de entorno (con archivos `config.env` y `owner.env`, como ADEL POS Clo
 | 6 | Importación de estados de cuenta: texto, OCR, perfiles, probador, vista previa, conciliación, reglas | 0.6.0 |
 | 7 | CFDI | 0.7.0 |
 | 8 | Recurrentes, hormiga, fugas, tablero completo, topes y resto de avisos | 0.8.0 |
+| 9 | Cierre: guía de instalación de pruebas y producción en el VPS | 1.0.0 |
 
-Después de la etapa 8: uso real en pruebas, correcciones y, cuando el propietario lo decida, producción y 1.0.0.
+Después de la etapa 9: el propietario instala los dos entornos con `docs/INSTALACION_VPS.md`, empieza el uso real
+en producción de forma gradual y crea la etiqueta `v1.0.0` cuando producción ya está comprobada.

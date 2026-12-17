@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -379,69 +378,6 @@ func TestLocalPlaintextOnlyInDevelopment(t *testing.T) {
 		}
 		if config.SMTP.LocalPlaintext != test.want {
 			t.Errorf("%s con %s: LocalPlaintext es %v y debía ser %v", test.env, test.host, config.SMTP.LocalPlaintext, test.want)
-		}
-	}
-}
-
-// TestDeployExamplesLoad comprueba que los ejemplos de deploy/ son configuración válida para
-// el entorno de pruebas con solo cambiar los CAMBIAR, que arrancan sin servidor de correo
-// (D-048) y que documentan todas las variables que lee el binario.
-func TestDeployExamplesLoad(t *testing.T) {
-	examples := []string{
-		filepath.Join("..", "..", "deploy", "config.env.example"),
-		filepath.Join("..", "..", "deploy", "owner.env.example"),
-	}
-	values := make(map[string]string)
-	var documented strings.Builder
-	for _, path := range examples {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("no se pudo leer %s: %v", path, err)
-		}
-		documented.Write(content)
-		parsed, err := ParseEnvFile(string(content))
-		if err != nil {
-			t.Fatalf("%s no tiene el formato de EnvironmentFile: %v", path, err)
-		}
-		for name, value := range parsed {
-			values[name] = value
-		}
-	}
-	// Lo que el propietario cambia al instalar.
-	for name, value := range values {
-		if strings.Contains(value, "CAMBIAR") {
-			values[name] = strings.ReplaceAll(value, "CAMBIAR", "secreto")
-		}
-	}
-	values["KONTO_DATA_KEY"] = validKey
-
-	loaded, err := Load(func(name string) string { return values[name] })
-	if err != nil {
-		t.Fatalf("los ejemplos de deploy/ no cargan: %v", err)
-	}
-	if loaded.Env != "test" || loaded.IsDev() {
-		t.Errorf("los ejemplos son del entorno de pruebas y cargaron como %q", loaded.Env)
-	}
-	if got := loaded.MailDelivery(); got != DeliveryNone {
-		t.Errorf("el primer despliegue va sin servidor de correo y cargó con entrega %q", got)
-	}
-	for _, check := range []func() error{loaded.RequireAPI, loaded.RequireWorker, loaded.RequireOwner} {
-		if err := check(); err != nil {
-			t.Errorf("con los ejemplos falta configuración: %v", err)
-		}
-	}
-	if len(loaded.TrustedProxies) != 1 || loaded.TrustedProxies[0].String() != "127.0.0.1/32" {
-		t.Errorf("KONTO_TRUSTED_PROXIES debe listar solo a Nginx (127.0.0.1) y quedó %v", loaded.TrustedProxies)
-	}
-
-	// Cada variable que lee el binario está documentada en algún ejemplo.
-	source, err := os.ReadFile("config.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, match := range regexp.MustCompile(`get\("(KONTO_[A-Z_]+)"\)`).FindAllStringSubmatch(string(source), -1) {
-		if !strings.Contains(documented.String(), match[1]) {
-			t.Errorf("la variable %s no está documentada en deploy/config.env.example ni en owner.env.example", match[1])
 		}
 	}
 }

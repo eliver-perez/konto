@@ -2,7 +2,7 @@
 #
 # Respaldo diario de Konto y prueba de restauración (sección 17.3 de la especificación).
 #
-# Es el mismo script en el VPS (lo corre konto-test-backup.timer cada día) y en la Mac (con
+# Es el mismo script en el VPS (lo corre konto-<entorno>-backup.timer cada día) y en la Mac (con
 # la base local de scripts/dev-db.sh). No necesita sudo: se conecta a PostgreSQL con el rol
 # dueño de la base, por TCP y con contraseña.
 #
@@ -12,17 +12,19 @@
 #       KONTO_DATA_DIR/uploads, cifradas con age para las llaves públicas de
 #       KONTO_BACKUP_AGE_RECIPIENT. Todo pasa por tuberías hacia age: nada se escribe en disco
 #       sin cifrar, ni siquiera de forma temporal. Sin llave pública, el respaldo no corre (no
-#       hay modo sin cifrado). Borra los respaldos con más de 14 días, pero solo después de
+#       hay modo sin cifrado). Borra los respaldos con más de 30 días, pero solo después de
 #       terminar bien uno nuevo: un fallo nunca borra respaldos anteriores. Al terminar bien deja
 #       la marca KONTO_DATA_DIR/backup-status.json, que el panel enseña en «Sistema».
 #
 #   konto-backup.sh [--env-file ARCHIVO]... restore-test --identity LLAVE [--from CARPETA]
-#                   [--target-db NOMBRE] [--keep]
+#                   [--target-db NOMBRE] [--keep] [--no-owner]
 #       Descifra un respaldo (por omisión, el más reciente) con la llave privada de age del
 #       archivo LLAVE, lo restaura en una base TEMPORAL y comprueba que quedó completo. La llave
 #       privada nunca vive en el servidor: se sube solo para la prueba y se borra al terminar.
 #       Nunca restaura sobre la base del entorno: la base destino debe ser otra, y estar vacía o
-#       no existir. Al terminar la borra, salvo con --keep.
+#       no existir. Al terminar la borra, salvo con --keep. Con --no-owner restaura sin los
+#       dueños ni los permisos de los roles del respaldo: sirve para probar en otro clúster
+#       donde esos roles no existen, como la base local de la Mac con un respaldo del VPS.
 #
 #   konto-backup.sh help
 #
@@ -35,8 +37,9 @@
 #                              respaldos, separadas por comas o espacios (owner.env).
 #                              Obligatoria para «backup». Nunca una llave privada.
 #   KONTO_BACKUP_DIR           dónde guardar los respaldos. Por omisión, la carpeta «backups»
-#                              junto a KONTO_DATA_DIR (en el VPS: /srv/konto/test/backups).
-#   KONTO_BACKUP_KEEP_DAYS     días de retención. Por omisión, 14.
+#                              junto a KONTO_DATA_DIR (en el VPS: /srv/konto/<entorno>/backups).
+#   KONTO_BACKUP_KEEP_DAYS     días de retención. Por omisión, 30: la copia fuera del VPS se
+#                              hace a mano y sin fecha fija, y así hay margen para hacerla.
 #   KONTO_PG_BIN               carpeta de pg_dump, pg_restore y psql. Por omisión se buscan en
 #                              el PATH y, en la Mac, en el postgresql@18 de Homebrew.
 #
@@ -50,7 +53,7 @@
 # Para restaurar hacen falta dos llaves que no viven en el servidor: la privada de age (abre el
 # respaldo) y KONTO_DATA_KEY (sin ella los archivos subidos, los secretos de dos pasos y los
 # correos en cola no se pueden leer). Las dos van en el gestor de contraseñas del propietario
-# (ver la guía de despliegue). Este script no lee ni copia ninguna de las dos.
+# (docs/INSTALACION_VPS.md). Este script no lee ni copia ninguna de las dos.
 
 set -euo pipefail
 
@@ -62,7 +65,7 @@ export LC_ALL=C
 export TZ=UTC
 
 SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
-DEFAULT_KEEP_DAYS=14
+DEFAULT_KEEP_DAYS=30
 UPLOADS_FILE="uploads.tar.age"
 STAMP_PATTERN='^[0-9]{8}T[0-9]{6}Z$'
 IDENTIFIER_PATTERN='^[a-z_][a-z0-9_]{0,62}$'
@@ -584,8 +587,8 @@ cleanup_restore() {
 
 # Elige la base donde se consulta el catálogo (qué bases existen, de quién son) y donde se
 # crea y se borra la base temporal: la del entorno o, si no existe o no se puede abrir (una
-# restauración de emergencia, sección 17 de la guía), postgres o template1. Deja el nombre en
-# CATALOG_DB.
+# restauración de emergencia, sección 12.4 de docs/INSTALACION_VPS.md), postgres o template1.
+# Deja el nombre en CATALOG_DB.
 choose_catalog_db() {
     local candidate
     for candidate in "$DB_NAME" postgres template1; do
@@ -606,6 +609,7 @@ choose_catalog_db() {
 # comprueba que quedó completo.
 command_restore_test() {
     local from="" keep=0 identity=""
+    local -a restore_options=()
     TARGET_DB=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -628,12 +632,18 @@ command_restore_test() {
                 keep=1
                 shift
                 ;;
+            --no-owner)
+                # Los dueños y permisos (GRANT) nombran los roles del entorno del respaldo. Las
+                # políticas de seguridad por fila no nombran roles, así que se restauran igual.
+                restore_options=(--no-owner --no-privileges)
+                shift
+                ;;
             *) fail "Opción desconocida para restore-test: $1" ;;
         esac
     done
 
     # La llave privada no vive en el servidor: se pide en cada prueba.
-    [[ -n "$identity" ]] || fail "restore-test necesita la llave privada de age: --identity ARCHIVO. No vive en el servidor: súbela solo para la prueba y bórrala al terminar (guía de despliegue, sección 13.2)."
+    [[ -n "$identity" ]] || fail "restore-test necesita la llave privada de age: --identity ARCHIVO. No vive en el servidor: súbela solo a memoria (/run/user/<tu número>) para la prueba y bórrala al terminar (docs/INSTALACION_VPS.md)."
     [[ -f "$identity" && -r "$identity" ]] || fail "No se puede leer la llave privada $identity."
     find_age
     find_postgres_tools
@@ -716,7 +726,7 @@ y vuelve a correr la prueba. Este script la borra al terminar."
     #    transacción: o queda completa o no queda nada.
     age -d -i "$identity" "$from/$dump_file" \
         | "${PG_BIN}pg_restore" --no-password --exit-on-error --single-transaction \
-            --dbname "$(database_url "$TARGET_DB")" \
+            ${restore_options[@]+"${restore_options[@]}"} --dbname "$(database_url "$TARGET_DB")" \
         || fail "No se pudo descifrar o restaurar $from/$dump_file en $TARGET_DB."
     log "Base restaurada en $TARGET_DB."
 

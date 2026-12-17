@@ -2255,3 +2255,218 @@ Pendientes:
 
 Siguiente etapa: la de cierre (instalación en el VPS, producción en `konto.sicrat.com` y versión 1.0.0). Su prompt
 se escribe al terminar esta.
+
+## Etapa 9 — Cierre: guía de instalación de pruebas y producción, y versión 1.0.0
+
+- Estado: terminada el 17 de diciembre de 2026 en lo que toca al código y la guía. La instalación en el VPS la
+  haces tú con `docs/INSTALACION_VPS.md`.
+- Inicio: 17 de diciembre de 2026.
+- Versión: 1.0.0.
+- Prompt: `docs/etapas/ETAPA_09_cierre_produccion_v2.md`. Decisiones de la etapa: D-086 a D-090 en
+  `docs/DECISIONS.md`.
+
+### 1. Resumen
+
+Lo construido:
+
+- **`deploy/` para los dos entornos** (D-086): los archivos de pruebas pasaron a ser plantillas únicas
+  (`konto-ENV`, `systemd/konto-ENV-*`, `nginx/konto-ENV.conf`, los dos `*.env.example`) y `deploy/render.sh test|prod`
+  pone los valores de cada entorno: dominio, puerto (8720 y 8721), usuario, carpeta, base, roles, prefijo de las
+  zonas de Nginx y horarios (producción: mantenimiento 02:30 y respaldo 03:15; pruebas: 03:30 y 04:15). Así los dos
+  entornos tienen exactamente los mismos límites y el mismo endurecimiento. `scripts/build.sh --vps` arma el paquete
+  con el binario, `konto-backup.sh` y las carpetas `test/` y `prod/`. `TestDeployRender` compara los dos entornos
+  línea por línea y `TestDeployExamplesLoad` carga los ejemplos de cada uno con las reglas de producción.
+- **Diferencias de producción revisadas** (D-087): el binario solo distingue desarrollo de lo demás; `KONTO_ENV=prod`
+  exige lo mismo que `test` (HSTS, cookies `__Host-`, nada de `.local/` ni de `KONTO_MAIL_DIR`). Lo único propio es
+  el nombre en la app autenticadora («Konto» y «Konto (test)»), fijado con `TestEnvironmentDifferences`. Cada entorno
+  tiene su `KONTO_DATA_KEY`; la llave pública de `age` es la misma.
+- **Respaldos de 30 días** (D-088): la retención por omisión pasó de 14 a 30 días, configurable con
+  `KONTO_BACKUP_KEEP_DAYS`. Con la base de la prueba de rendimiento (15,928 movimientos), el `pg_dump` pesa 1.05 MB;
+  con los archivos subidos, un respaldo pesa unos 15 MB el primer año y 35 MB el tercero: entre 0.5 y 1 GB por
+  entorno. La guía pide 3 GB libres.
+- **`restore-test --no-owner`** (D-090): restaura en la Mac un respaldo del VPS, cuyos roles no existen en la Mac.
+- **Material sintético para las comprobaciones en el VPS** (D-089): `go run ./scripts/gen-samples` escribe en
+  `.local/muestras-instalacion/` un estado de cuenta con texto y escaneado, su perfil de lectura y un ZIP de 200 CFDI
+  de 19.8 MB, cerca del límite de 20 MB. Se suben desde el navegador; no van en el paquete.
+- **La guía `docs/INSTALACION_VPS.md`** (D-090), que sustituye a `docs/DEPLOY_TEST_UBUNTU_24_04.md` (quedó como
+  enlace). Parte A, en orden: preparación común (paquetes, usuarios, carpetas, llave de `age` generada en la Mac),
+  pruebas, producción, comprobar que ADEL POS Cloud sigue igual (foto antes y después), superadministradores y
+  comprobaciones de funcionamiento, primer respaldo y prueba de restauración en cada entorno, y la app en el
+  celular. Parte B, de consulta: correo (con SPF, DKIM y DMARC), descargar respaldos a la Mac, actualizar (primero
+  pruebas), perfiles de los bancos y qué hacer si algo falla (registros, problemas comunes, volver a la versión
+  anterior, restauración de emergencia y qué copiar para pedir ayuda sin secretos).
+- **Comprobaciones dentro de la guía** de lo que no se puede probar en la Mac: systemd, temporizadores, `flock` y
+  `mv -T` de Ubuntu; `X-Forwarded-For` con una petición real cruzada con el registro de Nginx; la `KONTO_DATA_KEY`
+  de cada entorno y la llave privada guardadas en el gestor (con una suma, sin volver a mostrarlas); respaldo y
+  restauración con el `age` de Ubuntu bajo systemd, con la llave privada subida solo a memoria; lectura de PDF con
+  el Poppler y el Tesseract de Ubuntu (texto y OCR); el ZIP de casi 20 MB a través de Nginx; el mantenimiento con
+  fechas forzadas (PDF vencidos, huérfanos y temporales); «Sistema» en verde; y `systemd-analyze security`.
+- **La llave privada de los respaldos nunca toca un disco**: se genera en un disco en memoria de la Mac, se guarda
+  en el gestor de contraseñas y, para cada prueba, se vuelve a poner en un disco en memoria y se sube a
+  `/run/user/<uid>` del VPS (memoria), de donde se borra al terminar.
+- **Versión 1.0.0**: `internal/version`, `web/package.json`, la tabla de etapas de la especificación (sección 19),
+  `README.md` al día (qué es Konto, cómo compilarlo, dónde están las guías) y `CHANGELOG.md` nuevo, de la 0.1.0 a la
+  1.0.0.
+
+Lo que quedó fuera:
+
+- **La instalación en el VPS**: la haces tú. Claude Code no entra al VPS.
+- **La copia de los respaldos fuera del VPS** es manual, cuando decidas (sección 9 de la guía), como pediste.
+- **El correo** se configura después (sección 8); Konto funciona sin él.
+- **Los perfiles de tus bancos** los creas tú en el probador de `konto-test` (sección 11).
+
+### 2. Cómo probarlo a mano
+
+Todo se prueba siguiendo la guía en el VPS. En la Mac se puede revisar antes:
+
+1. `deploy/render.sh prod /tmp/konto-prod` y leer lo que genera (unidades, sitio, envoltura y ejemplos de
+   producción); `diff -r` contra `deploy/render.sh test` muestra que solo cambian los valores del entorno.
+2. `scripts/build.sh --vps amd64` y `tar -tzf bin/konto-1.0.0-linux-amd64.tar.gz`: el binario, `konto-backup.sh`,
+   `test/` y `prod/`.
+3. `go run ./scripts/gen-samples`: escribe el material sintético en `.local/muestras-instalacion/`.
+4. Leer `docs/INSTALACION_VPS.md` completa antes de empezar, y tener a la mano lo de 1.1.
+
+### 3. Resultado de las comprobaciones
+
+Se corrieron sobre el estado final del código el 17 de diciembre de 2026.
+
+| Comprobación | Resultado |
+| --- | --- |
+| `gofmt -l .` | Sin archivos por formatear. |
+| `go build ./...` | Correcto. |
+| `go vet ./...` | Sin avisos. |
+| `KONTO_REQUIRE_DB=1 KONTO_REQUIRE_OCR=1 go test ./...` | Todos los paquetes con pruebas pasan, incluidas las nuevas: `TestDeployRender`, `TestDeployExamplesLoad` (para los dos entornos), `TestEnvironmentDifferences`, `TestLargeBatchFitsTheLimits`, `TestCFDIUploadLargeBatch` (el ZIP de 19.8 MB da 200 nuevos en ~1.7 s) y `TestProfileExportMatchesTheGuide`. |
+| `npm run lint` | ESLint y Prettier sin avisos. |
+| `npm run typecheck` | Correcto. |
+| `npm test` | 37 archivos, 422 pruebas, todas pasan. |
+| `npm run build` | Correcto: JavaScript inicial de 308.53 kB (96.82 kB comprimido). |
+| `scripts/e2e.sh` | Pasan todas con el binario 1.0.0; `TestBackupAndRestore` cubre ahora la retención de 30 días y `--no-owner`. |
+| Paquete del VPS | `bin/konto-1.0.0-linux-amd64.tar.gz` con sus 22 sumas correctas, armado otra vez después de las correcciones. |
+
+Simulación en la Mac de lo que se podía simular de la guía:
+
+| Qué | Resultado |
+| --- | --- |
+| Sitio de Nginx de pruebas (generado por `render.sh`, con el Nginx de Homebrew; solo cambian puertos, certificado y registros) | `nginx -t` correcto. Con los comandos de 2.9: 19 MiB llegan a Konto (403 `origin_not_allowed`) y 21 MiB reciben el 413 `body_too_large` de Nginx. El `X-Request-Id` cruza el registro de Konto con el de Nginx. |
+| 1.6, 2.2 a 2.5, 6.2 y 6.3 con un entorno con roles propios en el clúster local | Llave generada en el disco en memoria, clásica (`age1…`); respaldo cifrado; sin la base temporal, el script explica el `createdb`; con ella, «Prueba de restauración correcta». |
+| 12.4, restauración de emergencia, y «Volver atrás» | La base se aparta, se restaura con `age -d \| pg_restore` y los archivos subidos vuelven a su lugar; los permisos del esquema y el acceso del rol de la aplicación quedan igual; «Volver atrás» deja todo como estaba. |
+| 9, descargar a la Mac | Sumas iguales, `shasum -c` correcto; sin `--no-owner` la restauración falla (los roles no existen) y con `--no-owner` pasa. El disco en memoria se expulsa con la llave adentro. |
+
+Corrección que salió de la simulación: la guía esperaba un 405 para el POST de 19 MB y Konto contesta 403
+(`origin_not_allowed`), porque revisa el origen antes que la ruta. Se corrigieron 2.9 y 3.9.
+
+También con el Nginx de la Mac: un sitio «de ADEL» sin `default_server` y el de Konto en el mismo puerto. Una
+petición con un dominio desconocido la contesta Konto si su enlace se llama `konto.…` y el otro sitio si se llama
+`zz-konto.…`. Por eso la guía usa el prefijo `zz-`.
+
+Todos los bloques `bash` de la guía (96) pasan `bash -n` y `zsh -n`. El único bloque de la Mac con comentarios al
+final de la línea (que la terminal de macOS no toma como comentarios) se corrigió.
+
+**Revisión independiente de la guía** (un agente, sin ver las conclusiones de la simulación). Encontró 12 puntos;
+todos se verificaron contra el código y se corrigieron:
+
+| Hallazgo | Corrección |
+| --- | --- |
+| «Volver atrás» de 12.4 podía borrar la única base si el `RENAME` del paso 4 fallaba o se perdía la sesión SSH. | Solo actúa si la base apartada existe; se probó en el clúster local en los tres casos. Las variables de 12.4 llevan `${…:?}`. |
+| Volver a la versión anterior con la base ya migrada: al restaurar con el binario nuevo, su `migrate` la volvía a migrar. | 12.3 cambia primero el binario y después restaura. |
+| La revisión de la llave pública (`^age1[^p]`) rechazaba llaves clásicas válidas que empiezan con `age1p` (una de cada ~32). | Revisa la forma completa: `age1` y 58 caracteres. |
+| Varios `journalctl -n 3` o `-n 5` dejaban fuera las líneas del script. | `--since` y `grep` de `ERROR`, `AVISO` y `terminado`. |
+| El `grep` del registro de la subida de CFDI encontraba el GET de la lista, no el POST. | Busca `"method":"POST"`. |
+| `admin help` no ofrece restablecer contraseñas. | 12.2 dice que hace falta el correo, o crear otro superadministrador. |
+| Si ningún sitio de ADEL declara `default_server`, Konto podía volverse el sitio por omisión; y con `listen [::]`, el único en IPv6. | Enlace `zz-…`, `listen [::]` solo si ADEL ya escucha en IPv6, y la respuesta de la IP del VPS se compara antes y después. |
+| `pg_hba.conf` no se revisaba. | 1.4 revisa que deje entrar por contraseña desde `127.0.0.1`, sin cambiarlo. |
+| Escala de `systemd-analyze security` incompleta; `konto version` imprime `konto 1.0.0 (…)`; una referencia a 12.3 que era 12.2; una contraseña SMTP con comillas o `\` la leen distinto systemd y la consola. | Corregidos en la guía. |
+
+Criterios del prompt y dónde se cumplen:
+
+| Criterio | Dónde |
+| --- | --- |
+| `deploy/` de producción sin duplicar lo compartido | Plantillas y `deploy/render.sh` (D-086); `TestDeployRender`. |
+| Diferencias de producción revisadas | D-087; `TestEnvironmentDifferences`, `TestDeployExamplesLoad`. |
+| Retención de 30 días y espacio estimado | D-088; `TestBackupAndRestore`; guía 6.6. |
+| Una sola guía en el orden pedido, con las secciones de consulta | `docs/INSTALACION_VPS.md` (D-090). |
+| Comprobaciones de lo que no se prueba en la Mac | Guía 2.6 a 2.10, 3.6 a 3.10, 5.3 a 5.7, 6.2 a 6.5; material de D-089. |
+| Versión 1.0.0, README y CHANGELOG | `internal/version`, `web/package.json`, `README.md`, `CHANGELOG.md`. |
+| Comprobaciones, simulación y paquete con sumas | Tablas de arriba. |
+
+### 4. Pasos para el propietario
+
+```
+git status
+git add --dry-run -A .  # lista lo que entraría; no debe aparecer nada de .local/, bin/, web/dist/ ni web/node_modules/
+git add -A .
+git commit              # con el mensaje de abajo
+git push origin main
+```
+
+**La etiqueta `v1.0.0` no se crea todavía**: se crea al final de la instalación, cuando producción ya está
+comprobada (sección 6.7 de la guía, que trae los comandos). Después del commit, compila el paquete otra vez
+(sección 1.7): el que quedó en `bin/` se armó con cambios sin confirmar y su versión dice `+cambios`.
+
+`git add -A .` también registra:
+
+- Ocho archivos renombrados en `deploy/`: los de pruebas pasaron a plantillas (`konto-test` → `konto-ENV`,
+  `konto-test-*.service|timer` → `konto-ENV-*`, `konto-test.sicrat.com.conf` → `konto-ENV.conf`).
+- `docs/DEPLOY_TEST_UBUNTU_24_04.md` reducido a un enlace a la guía nueva (la versión completa queda en `v0.8.0`).
+- El prompt de la etapa, `docs/etapas/ETAPA_09_cierre_produccion_v2.md`.
+
+El repositorio es público. Se comprobó sobre el estado final:
+
+- Con `git add --dry-run -A .` (34 entradas), que no entra nada de `.local/`, `bin/`, `web/dist/` ni
+  `web/node_modules/`, ningún PDF, ZIP ni llave. El material de `gen-samples` vive en `.local/`.
+- En `deploy/`, la guía y los ejemplos no hay llaves, contraseñas ni `KONTO_DATA_KEY`: solo marcadores
+  (`CAMBIAR`, `la-contraseña-del-buzón`, `age1…`) y variables de la terminal que se llenan en el VPS. La llave de
+  `age` y los roles de la simulación vivieron en un disco en memoria y en el scratchpad, y se borraron.
+- Los únicos RFC son los sintéticos (homoclave `ZZ`) y los genéricos del SAT; los dominios son los tuyos
+  (`sicrat.com`) y los de ejemplo reservados.
+- No hay estados de cuenta, CFDI ni datos financieros reales.
+
+Archivos que conviene revisar antes del commit:
+
+- `docs/INSTALACION_VPS.md`, completa: es lo que vas a seguir.
+- `deploy/render.sh` y las plantillas de `deploy/`; `scripts/build.sh`. En el sitio de Nginx solo cambió el
+  comentario del encabezado (el enlace `zz-` y la regla de IPv6).
+- `deploy/konto-backup.sh`: retención de 30 días y `--no-owner`.
+- `docs/DECISIONS.md`, de D-086 a D-090.
+- `README.md` y `CHANGELOG.md`.
+
+Mensaje de commit sugerido:
+
+```
+Etapa 9: guía de instalación de pruebas y producción, versión 1.0.0
+
+- deploy/ con plantillas únicas para pruebas y producción
+  (deploy/render.sh); el paquete del VPS trae test/ y prod/.
+- Diferencias de producción revisadas y fijadas con pruebas.
+- Respaldos de 30 días por omisión y restore-test --no-owner
+  para probar en la Mac un respaldo del VPS.
+- Material sintético para comprobar en el VPS la lectura de PDF
+  y un ZIP de CFDI cerca del límite de 20 MB (gen-samples).
+- Guía única docs/INSTALACION_VPS.md, con comprobaciones en cada
+  paso y secciones de consulta; sustituye a la de pruebas.
+- Versión 1.0.0, README al día y CHANGELOG.
+```
+
+Etiqueta sugerida: `v1.0.0`, **después** de instalar y comprobar producción con la guía (sección 6.7).
+
+### 5. Pendientes y dudas
+
+Resueltos en esta etapa:
+
+- **La copia de los respaldos fuera del VPS:** manual, cuando decidas (sección 9 de la guía).
+- **El proveedor de correo:** se configura después, sin reinstalar (sección 8).
+- **Probar en el VPS** lo pendiente de las etapas 4 a 8 (CFDI con el tope de Nginx, `age` de Ubuntu, Poppler y
+  Tesseract, huérfanos): son comprobaciones de la guía (secciones 2, 5 y 6).
+
+Dudas para ti (ninguna bloquea el commit):
+
+- **¿El Editor puede actuar sobre lo que subió otra persona?** Sigue abierta desde la etapa 8 (D-085).
+
+Pendientes:
+
+- **Instalar** pruebas y producción con la guía. Si algo no sale como dice una comprobación, tráelo a una sesión
+  nueva con lo que pide la sección 12.5.
+- **Crear la etiqueta `v1.0.0`** al terminar la instalación (6.7).
+- **Los perfiles de tus bancos**, en el probador de `konto-test` (sección 11).
+
+Siguiente etapa: no hay otra planeada. Lo que siga (correcciones del uso real, mejoras) se pide con un prompt nuevo.

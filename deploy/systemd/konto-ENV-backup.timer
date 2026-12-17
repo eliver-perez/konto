@@ -1,0 +1,21 @@
+# Konto, entorno de @ENV_LABEL@: arranca konto-@ENV@-backup.service cada día de madrugada (hora de
+# Monterrey), después del mantenimiento. Si el VPS estaba apagado a esa hora, corre al encender
+# (Persistent). El panel avisa si el último respaldo correcto tiene más de 26 horas. Producción
+# respalda a las 03:15 y pruebas a las 04:15, para que los dos respaldos nunca coincidan.
+#
+# Plantilla: deploy/render.sh pone los valores de cada entorno (pruebas o producción).
+#
+# Se activa con: sudo systemctl enable --now konto-@ENV@-backup.timer
+# Próxima corrida: systemctl list-timers 'konto-@ENV@-*'
+
+[Unit]
+Description=Konto (@ENV_LABEL@): respaldo diario
+
+[Timer]
+OnCalendar=*-*-* @BACKUP_AT@ America/Monterrey
+RandomizedDelaySec=10min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -3,7 +3,10 @@ package synth
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/base64"
 	"encoding/xml"
+	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 )
@@ -73,6 +76,10 @@ type CFDI struct {
 	Payments      []CFDIPayment
 	// Unstamped quita el timbre fiscal, para probar el rechazo.
 	Unstamped bool
+	// Addenda es un documento que algunos proveedores anexan al final del XML (por ejemplo, la
+	// representación impresa en PDF), en base64 dentro de cfdi:Addenda. Konto no lo lee: sirve
+	// para armar XML de tamaño realista. Vacío no escribe la addenda.
+	Addenda []byte
 }
 
 // CFDIPayment es un pago del complemento de pagos.
@@ -320,6 +327,66 @@ func BatchZIP() []byte {
 	return ZIP(entries)
 }
 
+// Tamaño del lote grande de CFDI para comprobar la subida a través de Nginx en el VPS: 200 XML (el
+// máximo de una subida) que comprimidos suman unos 19.8 MB (18.9 MiB), debajo del límite de 20 MiB de
+// Konto y de Nginx (sección 17.2).
+const (
+	LargeBatchCount        = 200
+	LargeBatchAddendaBytes = 83 * 1024
+)
+
+// LargeBatchCFDIs son las facturas del lote grande: count facturas PUE recibidas por Rosa de sus dos
+// proveedores, con UUID, folio, fecha e importe propios, y una addenda de addendaBytes bytes
+// pseudoaleatorios (siempre los mismos), que no se comprimen y dan a cada XML un tamaño realista.
+func LargeBatchCFDIs(count int, addendaBytes int) []CFDI {
+	source := rand.NewChaCha8([32]byte{'k', 'o', 'n', 't', 'o'})
+	samples := make([]CFDI, 0, count)
+	for number := 1; number <= count; number++ {
+		issuer := partyStationery
+		if number%2 == 0 {
+			issuer = partySoftware
+		}
+		subtotal := int64(10000 + number*731)
+		tax := subtotal * 16 / 100
+		addenda := make([]byte, addendaBytes)
+		_, _ = source.Read(addenda)
+		samples = append(samples, CFDI{
+			Name:          fmt.Sprintf("lote-grande-%03d", number),
+			Version:       "4.0",
+			UUID:          fmt.Sprintf("CFD20000-7000-4000-8000-%012X", number),
+			Kind:          "I",
+			Series:        "G",
+			Folio:         fmt.Sprint(number),
+			Date:          fmt.Sprintf("2026-10-%02dT%02d:%02d:00", 1+number%28, 8+number%10, number%60),
+			Issuer:        issuer,
+			Receiver:      partyRosa,
+			Currency:      "MXN",
+			Concept:       "Material de oficina (lote sintético de prueba de instalación)",
+			Subtotal:      cents(subtotal),
+			Transferred:   cents(tax),
+			Total:         cents(subtotal + tax),
+			PaymentMethod: "PUE",
+			PaymentForm:   "03",
+			Addenda:       addenda,
+		})
+	}
+	return samples
+}
+
+// LargeBatchZIP arma el ZIP del lote grande (LargeBatchCFDIs con los tamaños de arriba).
+func LargeBatchZIP() []byte {
+	entries := []ZIPEntry{}
+	for _, sample := range LargeBatchCFDIs(LargeBatchCount, LargeBatchAddendaBytes) {
+		entries = append(entries, ZIPEntry{Name: "lote-grande/" + sample.Name + ".xml", Data: sample.XML()})
+	}
+	return ZIP(entries)
+}
+
+// cents escribe un importe en centavos como texto decimal con dos decimales («1234.50»).
+func cents(amount int64) string {
+	return fmt.Sprintf("%d.%02d", amount/100, amount%100)
+}
+
 // ZIPEntry es un archivo dentro de un ZIP sintético.
 type ZIPEntry struct {
 	Name string
@@ -465,6 +532,14 @@ func (sample CFDI) XML() []byte {
 			}, true)
 		}
 		writer.close("cfdi:Complemento")
+	}
+	if len(sample.Addenda) > 0 {
+		writer.open("cfdi:Addenda", nil, false)
+		writer.buffer.WriteString(strings.Repeat("  ", writer.depth))
+		writer.buffer.WriteString(`<sintetico:Documento xmlns:sintetico="urn:konto:sintetico" Tipo="application/pdf">`)
+		writer.buffer.WriteString(base64.StdEncoding.EncodeToString(sample.Addenda))
+		writer.buffer.WriteString("</sintetico:Documento>\n")
+		writer.close("cfdi:Addenda")
 	}
 	writer.close("cfdi:Comprobante")
 	return writer.buffer.Bytes()

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/eliver-perez/konto/internal/system"
 )
 
@@ -94,6 +96,13 @@ func TestBackupAndRestore(t *testing.T) {
 	if err := os.MkdirAll(expired, 0o700); err != nil {
 		t.Fatalf("no se pudo crear el respaldo viejo de prueba: %v", err)
 	}
+	// Uno de hace 20 días: la retención por omisión es de 30 días, porque la copia fuera del VPS
+	// se hace a mano y sin fecha fija, así que debe conservarse.
+	recent := time.Now().UTC().AddDate(0, 0, -20).Format("20060102T150405Z")
+	if err := os.MkdirAll(filepath.Join(backupDir, recent), 0o700); err != nil {
+		t.Fatalf("no se pudo crear el respaldo reciente de prueba: %v", err)
+	}
+	previous := "20200101T000000Z," + recent
 	broken := append([]string{}, environment...)
 	broken = append(broken, "KONTO_OWNER_DATABASE_URL="+withPassword(t, install.database.OwnerURL, "incorrecta"))
 	if output, err := runBackupScript(script, broken, "backup"); err == nil {
@@ -101,8 +110,8 @@ func TestBackupAndRestore(t *testing.T) {
 	} else if !strings.Contains(output, "Los respaldos anteriores quedan intactos") {
 		t.Errorf("el respaldo fallido no lo dijo con claridad:\n%s", output)
 	}
-	if got := backupEntries(t, backupDir); strings.Join(got, ",") != "20200101T000000Z" {
-		t.Fatalf("después del fallo la carpeta de respaldos tiene %v; debía quedar solo el respaldo anterior", got)
+	if got := backupEntries(t, backupDir); strings.Join(got, ",") != previous {
+		t.Fatalf("después del fallo la carpeta de respaldos tiene %v; debían quedar solo los respaldos anteriores", got)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, system.BackupStatusFile)); !os.IsNotExist(err) {
 		t.Fatalf("el respaldo fallido dejó la marca de respaldo correcto (err=%v)", err)
@@ -121,7 +130,7 @@ func TestBackupAndRestore(t *testing.T) {
 	if err == nil || !strings.Contains(output, "No se pudo crear la tubería con nombre") {
 		t.Fatalf("el respaldo sin FIFO no se detuvo con claridad (err=%v):\n%s", err, output)
 	}
-	if got := backupEntries(t, backupDir); strings.Join(got, ",") != "20200101T000000Z" {
+	if got := backupEntries(t, backupDir); strings.Join(got, ",") != previous {
 		t.Fatalf("después del fallo sin FIFO la carpeta de respaldos tiene %v", got)
 	}
 	leftovers, err := filepath.Glob(filepath.Join(backupDir, ".partial-*"))
@@ -129,7 +138,7 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Fatalf("el respaldo sin FIFO dejó carpetas a medias: %v (err=%v)", leftovers, err)
 	}
 
-	step(t, "El respaldo correcto guarda la base y los archivos cifrados, y borra el que pasó de 14 días")
+	step(t, "El respaldo correcto guarda la base y los archivos cifrados, borra el que pasó de 30 días y conserva el de hace 20")
 	// En el VPS el script corre como root y la carpeta de datos es del usuario del servicio, que
 	// podría preparar enlaces simbólicos: uno con el nombre fijo que usaba antes el archivo
 	// temporal, apuntando a un archivo ajeno, y la propia marca apuntando a otra carpeta. El
@@ -163,11 +172,14 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Fatalf("la marca debe ser un archivo normal con permisos 0644: %v (err=%v)", info, err)
 	}
 	entries := backupEntries(t, backupDir)
-	if len(entries) != 1 || !backupStampPattern.MatchString(entries[0]) {
-		t.Fatalf("la carpeta de respaldos tiene %v; se esperaba solo el respaldo nuevo", entries)
+	if len(entries) != 2 || entries[0] != recent || !backupStampPattern.MatchString(entries[1]) {
+		t.Fatalf("la carpeta de respaldos tiene %v; se esperaban el de hace 20 días y el nuevo", entries)
 	}
-	latest := filepath.Join(backupDir, entries[0])
-	dumpName := sourceDatabase + "-" + entries[0] + ".dump.age"
+	if !strings.Contains(output, "Respaldos con más de 30 días borrados: 1.") {
+		t.Errorf("el respaldo no dijo que borró el respaldo vencido con la retención de 30 días:\n%s", output)
+	}
+	latest := filepath.Join(backupDir, entries[1])
+	dumpName := sourceDatabase + "-" + entries[1] + ".dump.age"
 	// En el orden de os.ReadDir: por bytes, las mayúsculas primero.
 	expected := []string{"MANIFEST", "SHA256SUMS", dumpName, "uploads.tar.age"}
 	stored, err := os.ReadDir(latest)
@@ -293,6 +305,43 @@ func TestBackupAndRestore(t *testing.T) {
 		if !strings.Contains(output, want) {
 			t.Errorf("la salida de la prueba de restauración no dice %q:\n%s", want, output)
 		}
+	}
+
+	step(t, "Con --no-owner restaura sin dueños ni permisos de los roles del respaldo (un respaldo del VPS en la Mac)")
+	target = fmt.Sprintf("konto_t_%d_%s", time.Now().Unix(), hex.EncodeToString(randomBytes(t, 4)))
+	output, err = runBackupScript(script, environment,
+		"restore-test", "--identity", owner.identityFile, "--target-db", target, "--keep", "--no-owner")
+	if err != nil || !strings.Contains(output, "Prueba de restauración correcta.") {
+		t.Fatalf("la prueba de restauración con --no-owner falló: %v\n%s", err, output)
+	}
+	ctx = context.Background()
+	source, err := pgx.Connect(ctx, install.database.OwnerURL)
+	if err != nil {
+		t.Fatalf("no se pudo abrir la base del entorno: %v", err)
+	}
+	defer source.Close(ctx)
+	t.Cleanup(func() {
+		_, _ = source.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{target}.Sanitize()+" WITH (FORCE)")
+	})
+	restored, err := pgx.Connect(ctx, withDatabase(t, install.database.OwnerURL, target))
+	if err != nil {
+		t.Fatalf("no se pudo abrir la base restaurada: %v", err)
+	}
+	const grants = `
+		SELECT
+			(SELECT count(*) FROM information_schema.role_table_grants WHERE grantee = $1)
+			+ (SELECT count(*) FROM information_schema.role_column_grants WHERE grantee = $1)`
+	var originalGrants, restoredGrants int
+	if err := source.QueryRow(ctx, grants, install.database.AppRole).Scan(&originalGrants); err != nil {
+		t.Fatalf("no se pudieron contar los permisos: %v", err)
+	}
+	if err := restored.QueryRow(ctx, grants, install.database.AppRole).Scan(&restoredGrants); err != nil {
+		t.Fatalf("no se pudieron contar los permisos: %v", err)
+	}
+	restored.Close(ctx)
+	if originalGrants == 0 || restoredGrants != 0 {
+		t.Errorf("el rol de la aplicación tiene %d permisos en la base y %d en la restaurada con --no-owner; se esperaban algunos y ninguno",
+			originalGrants, restoredGrants)
 	}
 
 	step(t, "La prueba de restauración nunca usa la base del entorno ni las del propio PostgreSQL")

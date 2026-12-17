@@ -1,27 +1,29 @@
-# Konto, entorno de pruebas: API y frontend (konto api).
+# Konto, entorno de @ENV_LABEL@: API y frontend (konto api).
 #
-# Se instala en /etc/systemd/system/. Escucha en la dirección de KONTO_LISTEN (127.0.0.1:8720):
-# el tráfico de internet llega por Nginx (deploy/nginx/konto-test.sicrat.com.conf).
+# Plantilla: deploy/render.sh pone los valores de cada entorno (pruebas o producción).
 #
-# Corre como el usuario de sistema konto-test, sin shell ni home. systemd lee config.env como
+# Se instala en /etc/systemd/system/. Escucha en la dirección de KONTO_LISTEN (127.0.0.1:@PORT@):
+# el tráfico de internet llega por Nginx (sitio @DOMAIN@).
+#
+# Corre como el usuario de sistema konto-@ENV@, sin shell ni home. systemd lee config.env como
 # root antes de arrancar, así que el archivo puede ser solo de root (0600). NO lee owner.env:
 # la API trabaja con el rol de la aplicación y nunca tiene a la mano la conexión del dueño.
 #
-# Revisión del endurecimiento: systemd-analyze security konto-test-api.service
+# Revisión del endurecimiento: systemd-analyze security konto-@ENV@-api.service
 
 [Unit]
-Description=Konto (pruebas): API y frontend
-Documentation=https://github.com/eliver-perez/konto/blob/main/docs/DEPLOY_TEST_UBUNTU_24_04.md
+Description=Konto (@ENV_LABEL@): API y frontend
+Documentation=https://github.com/eliver-perez/konto/blob/main/docs/INSTALACION_VPS.md
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=konto-test
-Group=konto-test
-EnvironmentFile=/srv/konto/test/shared/config.env
-WorkingDirectory=/srv/konto/test
-ExecStart=/srv/konto/test/bin/konto api
+User=konto-@ENV@
+Group=konto-@ENV@
+EnvironmentFile=/srv/konto/@ENV@/shared/config.env
+WorkingDirectory=/srv/konto/@ENV@
+ExecStart=/srv/konto/@ENV@/bin/konto api
 # konto api termina las peticiones en curso al recibir SIGTERM.
 TimeoutStopSec=30s
 Restart=on-failure
@@ -30,7 +32,7 @@ UMask=0077
 
 # Archivos: todo el sistema de solo lectura, salvo la carpeta de datos. /tmp propio.
 ProtectSystem=strict
-ReadWritePaths=/srv/konto/test/data
+ReadWritePaths=/srv/konto/@ENV@/data
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

@@ -1,37 +1,40 @@
-# Konto, entorno de pruebas: mantenimiento diario (konto maintenance).
+# Konto, entorno de @ENV_LABEL@: mantenimiento diario (konto maintenance).
 #
-# Lo arranca konto-test-maintenance.timer una vez al día. Borra sesiones, enlaces, intentos de
-# acceso, envíos de invitación, correos y archivos subidos (PDF) que ya vencieron, y da por
-# fallidos los correos pendientes que pasaron su vigencia. La bitácora no se toca.
+# Plantilla: deploy/render.sh pone los valores de cada entorno (pruebas o producción).
+#
+# Lo arranca konto-@ENV@-maintenance.timer una vez al día. Borra sesiones, enlaces, intentos de
+# acceso, envíos de invitación, correos y archivos subidos (PDF) que ya vencieron, da por
+# fallidos los correos pendientes que pasaron su vigencia y barre los archivos huérfanos (D-080).
+# La bitácora no se toca.
 #
 # Necesita la conexión del rol dueño (owner.env). Corre como root con el sistema de solo
-# lectura: así la conexión del dueño nunca está en un proceso del usuario konto-test, el de la
+# lectura: así la conexión del dueño nunca está en un proceso del usuario konto-@ENV@, el de la
 # API, que podría leer su entorno. Su única capacidad es CAP_DAC_OVERRIDE, para borrar los
-# archivos vencidos de la carpeta uploads, que es de konto-test (D-067); solo esa carpeta es
+# archivos vencidos de la carpeta uploads, que es de konto-@ENV@ (D-067); solo esa carpeta es
 # de escritura.
 #
-# A mano: sudo systemctl start konto-test-maintenance.service
-# Resultado: journalctl -u konto-test-maintenance.service -n 20
+# A mano: sudo systemctl start konto-@ENV@-maintenance.service
+# Resultado: journalctl -u konto-@ENV@-maintenance.service -n 20
 
 [Unit]
-Description=Konto (pruebas): mantenimiento diario
-Documentation=https://github.com/eliver-perez/konto/blob/main/docs/DEPLOY_TEST_UBUNTU_24_04.md
+Description=Konto (@ENV_LABEL@): mantenimiento diario
+Documentation=https://github.com/eliver-perez/konto/blob/main/docs/INSTALACION_VPS.md
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-EnvironmentFile=/srv/konto/test/shared/config.env
-EnvironmentFile=/srv/konto/test/shared/owner.env
-WorkingDirectory=/srv/konto/test
-ExecStart=/srv/konto/test/bin/konto maintenance
+EnvironmentFile=/srv/konto/@ENV@/shared/config.env
+EnvironmentFile=/srv/konto/@ENV@/shared/owner.env
+WorkingDirectory=/srv/konto/@ENV@
+ExecStart=/srv/konto/@ENV@/bin/konto maintenance
 UMask=0077
 Nice=10
 
 # Archivos: todo de solo lectura salvo los archivos subidos, donde borra los vencidos. El «-»
 # deja arrancar el servicio aunque todavía no se haya subido ningún archivo.
 ProtectSystem=strict
-ReadWritePaths=-/srv/konto/test/data/uploads
+ReadWritePaths=-/srv/konto/@ENV@/data/uploads
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -41,7 +44,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 IPAddressDeny=any
 IPAddressAllow=localhost
 
-# root solo con CAP_DAC_OVERRIDE: entra a la carpeta de konto-test para borrar; lo demás sigue
+# root solo con CAP_DAC_OVERRIDE: entra a la carpeta de konto-@ENV@ para borrar; lo demás sigue
 # de solo lectura por ProtectSystem.
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_DAC_OVERRIDE

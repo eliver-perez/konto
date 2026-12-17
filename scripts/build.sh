@@ -10,9 +10,12 @@
 #                                       bin/konto-<versión>-linux-<arq>.tar.gz y su .sha256
 #
 # La arquitectura del VPS se ve con «uname -m»: x86_64 es amd64 y aarch64 es arm64. El paquete
-# lleva el binario y todo lo que instala la guía docs/DEPLOY_TEST_UBUNTU_24_04.md: el script de
-# respaldo, la envoltura konto-test, las unidades de systemd, el sitio de Nginx y los ejemplos
-# de configuración, con un SHA256SUMS adentro. Nunca lleva configuración real ni secretos.
+# lleva todo lo que instala la guía docs/INSTALACION_VPS.md, con un SHA256SUMS adentro:
+#   konto, konto-backup.sh   el binario y el script de respaldo, iguales para los dos entornos
+#   test/, prod/             lo de cada entorno, armado con deploy/render.sh: la envoltura
+#                            konto-<entorno>, las unidades de systemd, el sitio de Nginx y los
+#                            ejemplos de configuración
+# Nunca lleva configuración real ni secretos.
 
 set -euo pipefail
 
@@ -89,14 +92,14 @@ STAGE="bin/$NAME"
 
 echo "Compilando el binario para linux/$VPS_ARCH ..."
 rm -rf "$STAGE" "bin/$NAME.tar.gz" "bin/$NAME.tar.gz.sha256"
-mkdir -p "$STAGE/systemd" "$STAGE/nginx"
+mkdir -p "$STAGE"
 CGO_ENABLED=0 GOOS=linux GOARCH="$VPS_ARCH" go build -trimpath -ldflags "$LDFLAGS" -o "$STAGE/konto" ./cmd/konto
 
-cp deploy/konto-backup.sh deploy/konto-test deploy/config.env.example deploy/owner.env.example "$STAGE/"
-cp deploy/systemd/*.service deploy/systemd/*.timer "$STAGE/systemd/"
-cp deploy/nginx/*.conf "$STAGE/nginx/"
-chmod 755 "$STAGE/konto" "$STAGE/konto-backup.sh" "$STAGE/konto-test"
-chmod 644 "$STAGE"/*.example "$STAGE"/systemd/* "$STAGE"/nginx/*
+cp deploy/konto-backup.sh "$STAGE/"
+chmod 755 "$STAGE/konto" "$STAGE/konto-backup.sh"
+for environment in test prod; do
+    deploy/render.sh "$environment" "$STAGE/$environment"
+done
 
 # Sumas de cada archivo (se comprueban en el VPS con «sha256sum -c SHA256SUMS»).
 (

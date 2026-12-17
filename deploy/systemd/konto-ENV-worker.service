@@ -1,32 +1,34 @@
-# Konto, entorno de pruebas: cola de correo, avisos e importaciones (konto worker).
+# Konto, entorno de @ENV_LABEL@: cola de correo, avisos e importaciones (konto worker).
+#
+# Plantilla: deploy/render.sh pone los valores de cada entorno (pruebas o producción).
 #
 # Se instala en /etc/systemd/system/. Sin las variables KONTO_SMTP_* de config.env no envía
 # nada: los correos esperan en la cola (sin gastar reintentos) hasta que se configuren y se
-# reinicie este servicio. Ver «Configurar el correo después» en la guía de despliegue.
+# reinicie este servicio. Ver «Configurar el correo» en docs/INSTALACION_VPS.md.
 #
-# Desde la etapa 6 también lee los estados de cuenta subidos (dos a la vez), con pdftotext,
+# También lee los estados de cuenta subidos (dos a la vez), con pdftotext,
 # pdftoppm y tesseract (paquetes poppler-utils, tesseract-ocr y tesseract-ocr-spa). Si faltan,
 # arranca igual y deja las importaciones en cola. Los PDF cifrados están en data/uploads y el
 # temporal de cada lectura en su /tmp propio, que se borra al terminar.
 #
-# Corre como konto-test. Lee config.env (necesita KONTO_DATA_KEY para descifrar la cola y los
+# Corre como konto-@ENV@. Lee config.env (necesita KONTO_DATA_KEY para descifrar la cola y los
 # PDF, y KONTO_DATA_DIR) y no owner.env.
 #
-# Revisión del endurecimiento: systemd-analyze security konto-test-worker.service
+# Revisión del endurecimiento: systemd-analyze security konto-@ENV@-worker.service
 
 [Unit]
-Description=Konto (pruebas): cola de correo, avisos e importaciones
-Documentation=https://github.com/eliver-perez/konto/blob/main/docs/DEPLOY_TEST_UBUNTU_24_04.md
+Description=Konto (@ENV_LABEL@): cola de correo, avisos e importaciones
+Documentation=https://github.com/eliver-perez/konto/blob/main/docs/INSTALACION_VPS.md
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=konto-test
-Group=konto-test
-EnvironmentFile=/srv/konto/test/shared/config.env
-WorkingDirectory=/srv/konto/test
-ExecStart=/srv/konto/test/bin/konto worker
+User=konto-@ENV@
+Group=konto-@ENV@
+EnvironmentFile=/srv/konto/@ENV@/shared/config.env
+WorkingDirectory=/srv/konto/@ENV@
+ExecStart=/srv/konto/@ENV@/bin/konto worker
 # konto worker termina el envío en curso al recibir SIGTERM.
 TimeoutStopSec=60s
 Restart=on-failure
@@ -35,7 +37,7 @@ UMask=0077
 
 # Archivos: todo el sistema de solo lectura, salvo la carpeta de datos. /tmp propio.
 ProtectSystem=strict
-ReadWritePaths=/srv/konto/test/data
+ReadWritePaths=/srv/konto/@ENV@/data
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

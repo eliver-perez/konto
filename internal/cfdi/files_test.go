@@ -124,3 +124,35 @@ func TestExpandRejectsZIPBomb(t *testing.T) {
 		t.Errorf("la bomba debía rechazarse: %v", err)
 	}
 }
+
+// TestLargeBatchFitsTheLimits comprueba el lote grande con el que la guía de instalación prueba la
+// subida a través de Nginx (scripts/gen-samples): pesa cerca de 20 MB sin pasar el límite de
+// Konto ni el de Nginx (20 MiB, con margen para los encabezados de la petición), trae el máximo de
+// XML de una subida y cada uno se lee completo pese a la addenda, con su UUID propio.
+func TestLargeBatchFitsTheLimits(t *testing.T) {
+	data := synth.LargeBatchZIP()
+	if len(data) < 19_000_000 || len(data) > MaxUploadBytes-64*1024 {
+		t.Fatalf("el lote grande pesa %d bytes: debe quedar entre 19 MB y el límite de %d menos 64 KiB", len(data), MaxUploadBytes)
+	}
+	entries, err := Expand([]File{{Name: "lote-grande.zip", Data: data}})
+	if err != nil {
+		t.Fatalf("el lote grande no pasa los límites: %v", err)
+	}
+	if len(entries) != MaxXMLFiles {
+		t.Fatalf("el lote grande trae %d XML y debía traer %d", len(entries), MaxXMLFiles)
+	}
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.Problem != "" || entry.Skipped {
+			t.Fatalf("%s no se leyó: %q", entry.Name, entry.Problem)
+		}
+		document, err := Parse(entry.Data)
+		if err != nil {
+			t.Fatalf("%s: %v", entry.Name, err)
+		}
+		if document.Kind != "I" || document.ReceiverRFC != synth.RFCRosa || document.TotalCents <= 0 || seen[document.UUID] {
+			t.Fatalf("%s se leyó mal: %+v", entry.Name, document)
+		}
+		seen[document.UUID] = true
+	}
+}

@@ -1,39 +1,41 @@
-# Konto, entorno de pruebas: respaldo diario (deploy/konto-backup.sh backup).
+# Konto, entorno de @ENV_LABEL@: respaldo diario (deploy/konto-backup.sh backup).
 #
-# Lo arranca konto-test-backup.timer una vez al día. Guarda en /srv/konto/test/backups la base
+# Plantilla: deploy/render.sh pone los valores de cada entorno (pruebas o producción).
+#
+# Lo arranca konto-@ENV@-backup.timer una vez al día. Guarda en /srv/konto/@ENV@/backups la base
 # (pg_dump en formato custom) y los archivos subidos, cifrados con age para la llave pública
 # KONTO_BACKUP_AGE_RECIPIENT de owner.env (sin ella no corre; la llave privada no vive en el
-# servidor). Conserva 14 días y deja la marca /srv/konto/test/data/backup-status.json que el
+# servidor). Conserva 30 días (KONTO_BACKUP_KEEP_DAYS) y deja la marca /srv/konto/@ENV@/data/backup-status.json que el
 # panel enseña en «Sistema». Un fallo no borra respaldos anteriores.
 #
 # Corre como root para que los respaldos (carpeta root:root 0700) y la conexión del dueño
-# queden fuera del alcance del usuario konto-test. Solo conserva dos capacidades: leer la
-# carpeta de datos de konto-test (CAP_DAC_READ_SEARCH) y escribir en ella la marca
+# queden fuera del alcance del usuario konto-@ENV@. Solo conserva dos capacidades: leer la
+# carpeta de datos de konto-@ENV@ (CAP_DAC_READ_SEARCH) y escribir en ella la marca
 # (CAP_DAC_OVERRIDE). No recibe config.env: no necesita KONTO_DATA_KEY.
 #
-# A mano (por ejemplo, antes de actualizar): sudo systemctl start konto-test-backup.service
-# Resultado: journalctl -u konto-test-backup.service -n 30
+# A mano (por ejemplo, antes de actualizar): sudo systemctl start konto-@ENV@-backup.service
+# Resultado: journalctl -u konto-@ENV@-backup.service -n 30
 
 [Unit]
-Description=Konto (pruebas): respaldo diario
-Documentation=https://github.com/eliver-perez/konto/blob/main/docs/DEPLOY_TEST_UBUNTU_24_04.md
+Description=Konto (@ENV_LABEL@): respaldo diario
+Documentation=https://github.com/eliver-perez/konto/blob/main/docs/INSTALACION_VPS.md
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-Environment=KONTO_DATA_DIR=/srv/konto/test/data
-Environment=KONTO_BACKUP_DIR=/srv/konto/test/backups
-EnvironmentFile=/srv/konto/test/shared/owner.env
-WorkingDirectory=/srv/konto/test
-ExecStart=/srv/konto/test/bin/konto-backup.sh backup
+Environment=KONTO_DATA_DIR=/srv/konto/@ENV@/data
+Environment=KONTO_BACKUP_DIR=/srv/konto/@ENV@/backups
+EnvironmentFile=/srv/konto/@ENV@/shared/owner.env
+WorkingDirectory=/srv/konto/@ENV@
+ExecStart=/srv/konto/@ENV@/bin/konto-backup.sh backup
 UMask=0077
 Nice=10
 IOSchedulingClass=idle
 
 # Archivos: todo de solo lectura salvo los respaldos y la carpeta de datos (para la marca).
 ProtectSystem=strict
-ReadWritePaths=/srv/konto/test/backups /srv/konto/test/data
+ReadWritePaths=/srv/konto/@ENV@/backups /srv/konto/@ENV@/data
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

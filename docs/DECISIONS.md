@@ -2227,3 +2227,107 @@ sin su corrección.
 - **`GET /cards` escribe periodos:** es idempotente, pasa por la función con su tope y las cookies van con
   SameSite=Lax.
 - **El alcance de plataforma puede reescribir credenciales:** límite ya documentado en D-029 y D-035.
+
+## Etapa 9
+
+### D-086 — Pruebas y producción salen de las mismas plantillas de `deploy/`
+
+Etapa 9, paso 1. El prompt pide `deploy/` para producción «sin duplicar lo que se pueda compartir». Las unidades,
+el sitio de Nginx, la envoltura y los ejemplos de configuración de pruebas se volvieron plantillas
+(`deploy/konto-ENV`, `deploy/systemd/konto-ENV-*`, `deploy/nginx/konto-ENV.conf`, `deploy/*.env.example`) con seis
+marcas (`@ENV@`, `@ENV_LABEL@`, `@DOMAIN@`, `@PORT@`, `@MAINTENANCE_AT@`, `@BACKUP_AT@`). `deploy/render.sh test|prod
+CARPETA` las llena con la tabla de cada entorno (sección 3.3) y `scripts/build.sh --vps` arma el paquete con
+`test/` y `prod/`; el binario y `konto-backup.sh` son uno solo para los dos.
+
+- **Por qué plantillas y no unidades `konto-api@.service` de systemd:** el prompt nombra `konto-prod-*` y
+  `/usr/local/bin/konto-prod`, y los nombres con `@` cambiarían todos los comandos de la guía. Con plantillas, cada
+  entorno tiene sus nombres de siempre y la guía no cambia de forma.
+- **Mismo endurecimiento y mismos límites por construcción:** `TestDeployRender` (en `internal/config`) llena las
+  dos, comprueba que no queda ninguna marca, que ninguna línea de configuración apunta al otro entorno (usuario,
+  carpetas, puerto, dominio, roles de la base, zonas de Nginx) y que, cambiando los valores propios por marcas, las
+  dos son idénticas salvo la hora de los temporizadores. `TestDeployExamplesLoad` carga los ejemplos de cada
+  entorno con el cargador real.
+- **Horarios escalonados:** producción hace su mantenimiento a las 02:30 y su respaldo a las 03:15; pruebas, a las
+  03:30 y 04:15 (hora de Monterrey), para que los dos respaldos nunca coincidan.
+- Los nombres de las zonas y de la caché TLS de Nginx llevan el prefijo `konto_<entorno>_`: los dos sitios viven en
+  el mismo bloque `http` que los de ADEL POS Cloud.
+
+### D-087 — Diferencias entre producción y pruebas
+
+Etapa 9, paso 2. Revisado contra el código: el binario solo distingue `dev` de «no `dev`». En `test` y en `prod`
+manda HSTS (`max-age=31536000`, sin `includeSubDomains`, porque los otros subdominios de `sicrat.com` no son de
+Konto), las cookies llevan `__Host-` y `Secure`, solo se acepta el origen de `KONTO_PUBLIC_URL`, el registro sale en
+JSON, y se rechazan `KONTO_PUBLIC_URL` con http, escuchar fuera de `127.0.0.1`, `KONTO_MAIL_DIR`, el SMTP sin TLS y la
+lectura automática de `.local/`. Lo único propio de producción es el nombre en las apps autenticadoras («Konto»
+en lugar de «Konto (test)»), para no confundir las dos cuentas; el panel y el correo de prueba dicen el entorno.
+
+No se agregó nada: ya estaba cubierto por `TestLoadProductionRules`, `TestLocalPlaintextOnlyInDevelopment`, las
+pruebas de `httpapi` con el servidor fuera de desarrollo (`__Host-`, HSTS, origen) y la de `.local/` en `cli`. Se
+sumó `TestEnvironmentDifferences` para fijar el nombre en la app autenticadora, y los límites de Nginx iguales los
+fija `TestDeployRender` (D-086). Cada entorno tiene su propia `KONTO_DATA_KEY`, su base, sus roles y su usuario de
+sistema; la llave pública de `age` puede ser la misma.
+
+### D-088 — Retención de respaldos de 30 días y espacio en disco
+
+Etapa 9, paso 3. La copia fuera del VPS la hace el propietario a mano y sin fecha fija, así que la retención por
+omisión de `deploy/konto-backup.sh` pasa de 14 a 30 días en los dos entornos (sigue configurable con
+`KONTO_BACKUP_KEEP_DAYS` en `owner.env`, sin reiniciar nada). Cambia la sección 17.3 de la especificación. La prueba
+de respaldo ahora deja uno de 2020 y uno de hace 20 días: el respaldo correcto borra solo el primero.
+
+Estimación del espacio, medida en la Mac el 17 de diciembre de 2026 con el escenario de la prueba de rendimiento
+(15,928 movimientos en tres años, D-084): la base ocupa 19 MB en PostgreSQL y su `pg_dump` en formato custom pesa
+1.05 MB (age no comprime ni infla). Lo que más pesa en un respaldo son los archivos subidos, que ya van cifrados:
+los PDF de estados de cuenta solo viven 30 días después de confirmarse (sección 5.6) y los XML de CFDI se quedan.
+Con 6 estados de cuenta al mes de ~0.5 MB y 100 CFDI al mes de ~8 KB, un respaldo pesa unos 15 MB el primer año y
+unos 35 MB al tercero; 30 respaldos, unos 0.5 GB y 1 GB por entorno. La guía pide dejar al menos 3 GB libres para
+los dos entornos y enseña a medir el uso real con `du` y `df`.
+
+### D-089 — Material sintético para las comprobaciones en el VPS
+
+Etapa 9, paso 5. Lo que no se puede probar en la Mac se comprueba en `konto-test` con material inventado que
+escribe `go run ./scripts/gen-samples` en `.local/muestras-instalacion/` y que se sube desde el navegador de la Mac
+(no viaja en el paquete): el estado de cuenta de «Banca Imaginaria» con texto y escaneado, su perfil en el formato
+de «Exportar» del panel, y `cfdi-lote-grande.zip`, con 200 facturas recibidas por el RFC sintético
+`ROPR800101ZZ9` (el máximo de una subida) que pesa 19,826,206 bytes (18.9 MiB): cerca del límite de 20 MiB de
+Nginx y de Konto. Para llegar a ese tamaño con XML válidos, cada factura lleva una addenda de 83 KiB
+pseudoaleatorios (como la representación impresa que anexan algunos proveedores), que no se comprime;
+`synth.CFDI.Addenda` es opcional y no cambia los XML de `testdata/cfdi/`. `TestLargeBatchFitsTheLimits` comprueba el
+tamaño, que pasa los límites de `Expand` y que Konto lee los 200 XML con su addenda.
+
+Las comprobaciones de los límites de Nginx sin datos (un cuerpo de 19 MB llega a Konto y uno de 21 MB recibe el
+413 de Nginx con el formato de Konto) se hacen en los dos entornos; las que cargan datos (importación, CFDI,
+mantenimiento con fechas forzadas) solo en pruebas.
+
+### D-090 — Una sola guía; la llave privada de los respaldos solo en memoria
+
+Etapa 9, paso 4. `docs/INSTALACION_VPS.md` sustituye a `docs/DEPLOY_TEST_UBUNTU_24_04.md`, que queda como enlace:
+una parte A en el orden de la instalación (preparación común, pruebas, producción, ADEL POS Cloud, comprobaciones,
+respaldos, PWA) y una parte B de consulta (correo, descargar respaldos, actualizar, perfiles, si algo falla). La
+sección 2 explica cada paso de pruebas; la 3 repite los comandos de producción y solo explica lo que cambia. Las
+secciones que sirven para los dos entornos usan `E=test` o `E=prod` con `${E:?}`, para que un `E` olvidado detenga
+el comando en lugar de usar una ruta incompleta. La guía parte de un VPS sin Konto: la instalación de pruebas de
+la guía anterior se pospuso desde la etapa 5 y nunca se hizo.
+
+La llave privada de `age` nunca se escribe en un disco: se genera en la Mac en un disco en memoria
+(`hdiutil attach -nomount ram://8192` y `diskutil erasevolume HFS+`), se guarda en el gestor de contraseñas y se
+expulsa el disco; para la prueba de restauración en el VPS se vuelve a poner en un disco en memoria y se sube con
+`ssh … cat >` a `/run/user/<uid>` (tmpfs de la sesión), de donde se borra al terminar. Se genera con
+`age-keygen -pq=false` porque Ubuntu 24.04 trae `age` 1.1.1, que no entiende las llaves post-cuánticas.
+
+`konto-backup.sh restore-test` acepta `--no-owner`, que pasa `--no-owner --no-privileges` a `pg_restore`, para
+probar en la Mac un respaldo del VPS: sus roles (`konto_owner_prod`, `konto_app_prod`) no existen en el clúster local.
+Las políticas de seguridad por fila no nombran roles, así que se restauran igual; lo que se omite son los dueños y
+los `GRANT`. `TestBackupAndRestore` lo comprueba. La restauración de emergencia (12.4) sigue sin `--no-owner`.
+
+Para no cambiar nada de ADEL POS Cloud en el Nginx compartido: el enlace del sitio en `sites-enabled` se llama
+`zz-<dominio>`, porque si ningún sitio declara `default_server` en el 443, Nginx usa el primero en orden alfabético
+para las peticiones sin un dominio conocido; y las líneas `listen [::]` se borran si ADEL POS Cloud no escucha en
+IPv6, porque Konto sería el único sitio de ese protocolo y quien entrara a ADEL POS Cloud por IPv6 recibiría su
+certificado. La guía guarda en 1.3 lo que responde la IP del VPS (códigos y certificado) y lo compara en 2.7, 3.7 y
+4. También revisa en 1.4 que `pg_hba.conf` deje entrar por contraseña desde `127.0.0.1`, sin cambiarlo.
+
+La revisión independiente de la guía encontró además: «Volver atrás» de 12.4 podía borrar la única base si el
+`RENAME` fallaba o la sesión SSH se perdía (ahora solo actúa si la base apartada existe; probado en el clúster
+local en los tres casos); la vuelta a la versión anterior con la base ya migrada debía cambiar primero el binario y
+después restaurar; la revisión de la llave pública rechazaba llaves clásicas válidas que empiezan con `age1p`; y
+varios `journalctl -n` dejaban fuera las líneas del script. Se corrigieron todos.
