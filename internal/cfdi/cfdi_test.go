@@ -28,6 +28,21 @@ func TestParseSamples(t *testing.T) {
 		"nota-credito": {"4.0", "E", synth.RFCStationery, synth.RFCRosa, "2026-11-15", "MXN", "1", "PUE", 25000, 4000, 0, 29000},
 		"emitida-3.3":  {"3.3", "I", synth.RFCRosa, synth.RFCClient, "2023-03-10", "MXN", "1", "PUE", 500000, 80000, 0, 580000},
 		"ajena":        {"4.0", "I", synth.RFCStranger, synth.RFCOtherStranger, "2026-11-18", "MXN", "1", "PUE", 50000, 8000, 0, 58000},
+		// Etapa 8: varios pagos y pagos en otra moneda.
+		"emitida-tres-a":        {"4.0", "I", synth.RFCRosa, synth.RFCClient, "2026-12-01", "MXN", "1", "PPD", 500000, 80000, 0, 580000},
+		"emitida-tres-b":        {"4.0", "I", synth.RFCRosa, synth.RFCClient, "2026-12-03", "MXN", "1", "PPD", 1000000, 160000, 0, 1160000},
+		"emitida-tres-c":        {"4.0", "I", synth.RFCRosa, synth.RFCClient, "2026-12-05", "MXN", "1", "PPD", 200000, 32000, 0, 232000},
+		"pago-tres":             {"4.0", "P", synth.RFCRosa, synth.RFCClient, "2026-12-11", "XXX", "1", "", 0, 0, 0, 0},
+		"emitida-parcialidades": {"4.0", "I", synth.RFCRosa, synth.RFCClient, "2026-10-15", "MXN", "1", "PPD", 3000000, 480000, 0, 3480000},
+		"pago-parcialidad-1":    {"4.0", "P", synth.RFCRosa, synth.RFCClient, "2026-10-31", "XXX", "1", "", 0, 0, 0, 0},
+		"pago-parcialidad-2":    {"4.0", "P", synth.RFCRosa, synth.RFCClient, "2026-12-01", "XXX", "1", "", 0, 0, 0, 0},
+		"pago-parcialidad-3":    {"4.0", "P", synth.RFCRosa, synth.RFCClient, "2026-12-16", "XXX", "1", "", 0, 0, 0, 0},
+		"emitida-pesos":         {"4.0", "I", synth.RFCRosa, synth.RFCClient, "2026-12-01", "MXN", "1", "PPD", 30000000, 4800000, 0, 34800000},
+		"pago-dolares":          {"4.0", "P", synth.RFCRosa, synth.RFCClient, "2026-12-12", "XXX", "1", "", 0, 0, 0, 0},
+		"emitida-dolares":       {"4.0", "I", synth.RFCRosa, synth.RFCClient, "2026-12-01", "USD", "17.7331", "PPD", 30000000, 4800000, 0, 34800000},
+		"pago-pesos":            {"4.0", "P", synth.RFCRosa, synth.RFCClient, "2026-12-12", "XXX", "1", "", 0, 0, 0, 0},
+		"emitida-saldo":         {"4.0", "I", synth.RFCRosa, synth.RFCClient, "2026-12-08", "MXN", "1", "PPD", 1000000, 160000, 0, 1160000},
+		"pago-saldo-no-cuadra":  {"4.0", "P", synth.RFCRosa, synth.RFCClient, "2026-12-14", "XXX", "1", "", 0, 0, 0, 0},
 	}
 	for _, sample := range synth.SampleCFDIs() {
 		expected, ok := cases[sample.Name]

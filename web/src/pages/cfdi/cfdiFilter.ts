@@ -17,6 +17,7 @@ const DIRECTIONS: Record<string, CfdiFilter["direction"]> = {
 /** Estados del filtro con su nombre en la dirección. */
 const STATUSES: Record<string, CfdiStatus> = {
   pendiente: "pending",
+  "pagada-en-parte": "partial",
   ligado: "linked",
   ignorado: "ignored",
 };

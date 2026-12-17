@@ -549,6 +549,40 @@ describe("datos generales del espacio", () => {
     expect(select.value).toBe("Europe/Madrid");
     expect(optionsOf(select)[0]).toBe("Europe/Madrid");
   });
+
+  it("cambia el umbral de gasto hormiga", async () => {
+    const api = fakeApi({
+      "GET /spaces/e-casa/analysis-settings": {
+        body: { ant_expense_threshold_cents: 20_000, currency: "MXN" },
+      },
+      "PUT /spaces/e-casa/analysis-settings": {
+        body: { ant_expense_threshold_cents: 15_000, currency: "MXN" },
+      },
+    });
+    renderInSpace(<SpaceGeneralPage />);
+
+    const field = (await screen.findByLabelText(
+      "Umbral de gasto hormiga (MXN)",
+    )) as HTMLInputElement;
+    expect(field.value).toBe("200.00");
+    const card = within(
+      screen.getByRole("heading", { name: "Gasto hormiga" }).closest("section") as HTMLElement,
+    );
+    const save = card.getByRole("button", { name: "Guardar" });
+    expect(save.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(field, { target: { value: "doscientos" } });
+    fireEvent.click(save);
+    expect(await card.findByText("Escribe un importe, como 200.00.")).toBeTruthy();
+    expect(api.callsTo("PUT /spaces/e-casa/analysis-settings")).toHaveLength(0);
+
+    fireEvent.change(field, { target: { value: "150" } });
+    fireEvent.click(save);
+    expect(await card.findByText("El umbral de gasto hormiga quedó guardado.")).toBeTruthy();
+    expect(api.lastCall("PUT /spaces/e-casa/analysis-settings").body).toEqual({
+      ant_expense_threshold_cents: 15_000,
+    });
+    expect(save.hasAttribute("disabled")).toBe(true);
+  });
 });
 
 /** Arma un registro de la bitácora del espacio. */

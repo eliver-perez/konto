@@ -9,6 +9,7 @@ import {
   AccountsPage,
   AdminLayout,
   AuditPage,
+  BudgetsPage,
   CardDetailPage,
   CardsPage,
   CatalogPage,
@@ -19,10 +20,12 @@ import {
   ClientSettingsPage,
   ClientsPage,
   ExchangeRatesPage,
+  FixedExpensesPage,
   HomePage,
   ImportPreviewPage,
   ImportsPage,
   IncomePage,
+  LeaksPage,
   MembersPage,
   MovementDetailPage,
   MovementsPage,
@@ -145,6 +148,18 @@ export function App() {
                 <Route
                   path="/ingresos"
                   element={<IncomePage />}
+                />
+                <Route
+                  path="/gastos-fijos"
+                  element={<FixedExpensesPage />}
+                />
+                <Route
+                  path="/fugas"
+                  element={<LeaksPage />}
+                />
+                <Route
+                  path="/topes"
+                  element={<BudgetsPage />}
                 />
                 <Route
                   path="/importaciones"

@@ -15,7 +15,8 @@ const DIRECTION_OPTIONS: ReadonlyArray<SelectOption<CfdiFilter["direction"]>> = 
 const STATUS_OPTIONS: ReadonlyArray<SelectOption<CfdiFilter["status"]>> = [
   { value: "", label: "Todos" },
   { value: "pending", label: "Pendientes" },
-  { value: "linked", label: "Ligados" },
+  { value: "partial", label: "Pagadas en parte" },
+  { value: "linked", label: "Pagadas o ligados" },
   { value: "ignored", label: "Ignorados" },
 ];
 

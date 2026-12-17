@@ -16,7 +16,18 @@ import (
 const (
 	// NoticePaymentDue es el aviso de límite de pago de tarjeta, para Titulares y Editores.
 	NoticePaymentDue = "payment_due"
+	// NoticeBudget es el aviso de tope al primer porcentaje y al 100 %, para Titulares.
+	NoticeBudget = "budget"
+	// NoticeRecurring es el aviso de recurrente nuevo, que subió de precio o que no llegó, para
+	// Titulares.
+	NoticeRecurring = "recurring"
+	// NoticeWeeklySummary es el resumen semanal de los lunes: activo por omisión para Titulares
+	// y opcional (apagado por omisión) para Editores.
+	NoticeWeeklySummary = "weekly_summary"
 )
+
+// NoticeKinds son los tipos de aviso configurables, en el orden en que se muestran.
+var NoticeKinds = []string{NoticePaymentDue, NoticeBudget, NoticeRecurring, NoticeWeeklySummary}
 
 // Límites de los días de anticipación de un aviso.
 const (
@@ -50,14 +61,48 @@ type NotificationPrefInput struct {
 	DaysBefore []int
 }
 
-// noticeAvailable dice si un tipo de aviso aplica a un rol.
+// noticeAvailable dice si un tipo de aviso aplica a un rol (sección 13.2): el de pago y el
+// resumen semanal, a Titulares y Editores; los de topes y recurrentes, solo a Titulares.
 func noticeAvailable(kind string, role Role) bool {
 	switch kind {
-	case NoticePaymentDue:
+	case NoticePaymentDue, NoticeWeeklySummary:
 		return role.Can(ActionCapture)
+	case NoticeBudget, NoticeRecurring:
+		return role == RoleOwner
 	default:
 		return false
 	}
+}
+
+// noticeDefault dice si un aviso está activo cuando el usuario no lo ha configurado: todos lo
+// están, salvo el resumen semanal de quien no es Titular, que es opcional (sección 13.2).
+func noticeDefault(kind string, role Role) bool {
+	return kind != NoticeWeeklySummary || role == RoleOwner
+}
+
+// NoticeEnabled lee, dentro de una transacción con el alcance del usuario, si un aviso sin días
+// de anticipación (topes, recurrentes, resumen semanal) está activo para él en un espacio. Sin
+// configuración guardada vale el de omisión de su rol; si el aviso no aplica a su rol, no está
+// activo.
+func NoticeEnabled(ctx context.Context, tx pgx.Tx, access Access, kind string) (bool, error) {
+	if !noticeAvailable(kind, access.Space.Role) {
+		return false, nil
+	}
+	const query = `
+		SELECT enabled
+		FROM notification_prefs
+		WHERE user_id = $1
+		  AND space_id = $2
+		  AND kind = $3`
+	var enabled bool
+	err := tx.QueryRow(ctx, query, access.Caller.Identity.UserID, access.Space.ID, kind).Scan(&enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return noticeDefault(kind, access.Space.Role), nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("espacios: no se pudo leer la configuración de avisos: %w", err)
+	}
+	return enabled, nil
 }
 
 // PaymentDuePreference lee, dentro de una transacción con el alcance del usuario, si el aviso
@@ -97,26 +142,30 @@ func sortedDays(stored []int16) []int {
 	return days
 }
 
-// NotificationPrefs devuelve la configuración de avisos del usuario de la sesión en cada uno de
-// sus espacios en uso, por nombre de espacio («Mis avisos» en Mi cuenta).
+// NotificationPrefs devuelve la configuración de cada tipo de aviso del usuario de la sesión en
+// cada uno de sus espacios en uso, por nombre de espacio y en el orden de NoticeKinds («Mis
+// avisos» en Mi cuenta).
 func (service *Service) NotificationPrefs(ctx context.Context, caller platform.Caller) ([]NotificationPref, error) {
 	prefs := []NotificationPref{}
 	err := service.inApplication(ctx, caller, func(tx pgx.Tx) error {
 		prefs = []NotificationPref{}
 		const query = `
 			SELECT` + spaceColumns + `,
+				kind.name,
 				p.enabled,
 				p.days_before
 			FROM spaces s
+			CROSS JOIN unnest($1::text[]) WITH ORDINALITY AS kind (name, position)
 			LEFT JOIN notification_prefs p
 				ON p.space_id = s.id
 				AND p.user_id = konto_user_id()
-				AND p.kind = $1
+				AND p.kind = kind.name
 			WHERE s.archived_at IS NULL
 			ORDER BY
 				lower(s.name),
-				s.id`
-		rows, err := tx.Query(ctx, query, NoticePaymentDue)
+				s.id,
+				kind.position`
+		rows, err := tx.Query(ctx, query, NoticeKinds)
 		if err != nil {
 			return fmt.Errorf("espacios: no se pudo leer la configuración de avisos: %w", err)
 		}
@@ -124,6 +173,7 @@ func (service *Service) NotificationPrefs(ctx context.Context, caller platform.C
 		for rows.Next() {
 			var (
 				space   Space
+				kind    string
 				enabled *bool
 				days    []int16
 			)
@@ -134,6 +184,7 @@ func (service *Service) NotificationPrefs(ctx context.Context, caller platform.C
 				&space.BaseCurrency,
 				&space.Role,
 				&space.ArchivedAt,
+				&kind,
 				&enabled,
 				&days,
 			)
@@ -143,7 +194,7 @@ func (service *Service) NotificationPrefs(ctx context.Context, caller platform.C
 			if !space.Role.Valid() {
 				continue
 			}
-			prefs = append(prefs, buildPref(space, NoticePaymentDue, enabled, days))
+			prefs = append(prefs, buildPref(space, kind, enabled, days))
 		}
 		return rows.Err()
 	})
@@ -154,6 +205,8 @@ func (service *Service) NotificationPrefs(ctx context.Context, caller platform.C
 }
 
 // buildPref arma la configuración de un aviso con lo guardado (nil si no hay nada guardado).
+// Solo el aviso de pago lleva días de anticipación; los demás van con la lista vacía. Un aviso
+// que no aplica al rol del usuario va apagado.
 func buildPref(space Space, kind string, enabled *bool, days []int16) NotificationPref {
 	pref := NotificationPref{
 		SpaceID:    space.ID,
@@ -161,31 +214,43 @@ func buildPref(space Space, kind string, enabled *bool, days []int16) Notificati
 		Role:       space.Role,
 		Kind:       kind,
 		Available:  noticeAvailable(kind, space.Role),
-		Enabled:    true,
-		DaysBefore: slices.Clone(DefaultPaymentDueDays),
+		Enabled:    noticeDefault(kind, space.Role),
+		DaysBefore: []int{},
+	}
+	if kind == NoticePaymentDue {
+		pref.DaysBefore = slices.Clone(DefaultPaymentDueDays)
 	}
 	if enabled != nil {
 		pref.Enabled = *enabled
 		pref.DaysBefore = sortedDays(days)
 	}
+	// Un aviso que no aplica al rol no sale aunque haya quedado guardado de un rol anterior.
+	pref.Enabled = pref.Enabled && pref.Available
 	return pref
 }
 
-// SetNotificationPref cambia un aviso del usuario de la sesión en un espacio: activo o no y los
-// días de anticipación (de uno a tres valores distintos, de 1 a 15). Solo se cambia un aviso que
-// aplica al rol del usuario. Es una preferencia personal: no va a la bitácora del espacio.
+// SetNotificationPref cambia un aviso del usuario de la sesión en un espacio: activo o no y, en
+// el de pago, los días de anticipación (de uno a tres valores distintos, de 1 a 15; los demás
+// avisos no llevan días). Solo se cambia un aviso que aplica al rol del usuario. Es una
+// preferencia personal: no va a la bitácora del espacio. Un espacio archivado no se cambia, como
+// al recordar el último espacio: la lista de avisos ya no lo muestra (D-085).
 func (service *Service) SetNotificationPref(ctx context.Context, caller platform.Caller, spaceID string, kind string, input NotificationPrefInput) (NotificationPref, error) {
 	var saved NotificationPref
-	err := service.InSpace(ctx, caller, spaceID, Need{Action: ActionView}, func(tx pgx.Tx, access Access) error {
-		if kind != NoticePaymentDue {
+	need := Need{Action: ActionView, Write: true}
+	err := service.InSpace(ctx, caller, spaceID, need, func(tx pgx.Tx, access Access) error {
+		if !slices.Contains(NoticeKinds, kind) {
 			return platform.ErrNotFound
 		}
 		if !noticeAvailable(kind, access.Space.Role) {
 			return ErrForbidden
 		}
-		days, problem := cleanNoticeDays(input.DaysBefore)
-		if problem != "" {
-			return &platform.ValidationError{Fields: map[string]string{"days_before": problem}}
+		var days []int
+		if kind == NoticePaymentDue {
+			cleaned, problem := cleanNoticeDays(input.DaysBefore)
+			if problem != "" {
+				return &platform.ValidationError{Fields: map[string]string{"days_before": problem}}
+			}
+			days = cleaned
 		}
 		const upsert = `
 			INSERT INTO notification_prefs (

@@ -3,7 +3,7 @@
 // fuentes de ingreso, saldos y tablero. Los nombres de los campos son los del JSON que
 // escriben internal/platform/catalog.go e internal/ledger.
 
-import type { CfdiLink } from "./cfdiTypes";
+import type { TransactionCfdi } from "./cfdiTypes";
 
 /** Banco del catálogo. */
 export interface Bank {
@@ -219,8 +219,11 @@ export interface HistoryEntry {
 /** Movimiento con su historia. */
 export interface TransactionDetail extends Transaction {
   history: HistoryEntry[];
-  /** CFDI ligado al movimiento (etapa 7). El servidor siempre lo manda; null si no tiene. */
-  cfdi?: CfdiLink | null;
+  /**
+   * Facturas ligadas al movimiento y lo que le queda sin factura (etapa 8). El servidor siempre lo
+   * manda; null si no tiene ninguna.
+   */
+  cfdi?: TransactionCfdi | null;
 }
 
 /** Datos de un gasto, ingreso o devolución en la captura y en la edición. */
@@ -444,15 +447,92 @@ export interface CategorySpend {
   count: number;
 }
 
-/** Tablero provisional de un mes, en la moneda base. */
+/** Ámbito del tablero: solo negocio, solo personal o todo (vacío). */
+export type DashboardScope = "" | "business" | "personal";
+
+/** Filtros globales del tablero (sección 12.5). Un mes, o un rango con desde y hasta. */
+export interface DashboardQuery {
+  month?: string;
+  from?: string;
+  to?: string;
+  person_id?: string;
+  account_id?: string;
+  scope?: DashboardScope;
+}
+
+/** Totales de un periodo, para comparar con el anterior. */
+export interface DashboardTotals {
+  from: string;
+  to: string;
+  income_cents: number;
+  expense_cents: number;
+  difference_cents: number;
+}
+
+/** Gasto de una categoría principal en cada uno de los meses de la evolución. */
+export interface TrendSeries {
+  category_id: string;
+  name: string;
+  color: string;
+  amounts_cents: number[];
+}
+
+/**
+ * Evolución del gasto en los seis meses que terminan en el del periodo: el total de cada mes y
+ * las categorías principales con más gasto en esos meses.
+ */
+export interface DashboardTrend {
+  months: string[];
+  total_cents: number[];
+  series: TrendSeries[];
+}
+
+/** Gasto neto de una persona o de una cuenta. La persona vacía junta los gastos sin persona. */
+export interface GroupSpend {
+  id: string;
+  name: string;
+  color: string;
+  amount_cents: number;
+  count: number;
+}
+
+/** Gastos e ingresos de negocio separados de los personales. */
+export interface BusinessSplit {
+  business_expense_cents: number;
+  personal_expense_cents: number;
+  business_income_cents: number;
+  personal_income_cents: number;
+}
+
+/** Lo facturado en el periodo y lo que falta por cobrar de las facturas emitidas. */
+export interface InvoicedSummary {
+  issued_count: number;
+  issued_total_cents: number;
+  pending_count: number;
+  pending_balance_cents: number;
+}
+
+/** Tablero principal de un periodo, en la moneda base (sección 12.5). */
 export interface Dashboard {
+  /** Mes «AAAA-MM» si se pidió un mes; vacío si se pidió un rango. */
   month: string;
+  from: string;
+  to: string;
   currency: string;
+  person_id: string;
+  account_id: string;
+  scope: DashboardScope;
   income_cents: number;
   expense_cents: number;
   difference_cents: number;
   unrecorded_cents: number;
+  previous: DashboardTotals;
   by_category: CategorySpend[];
+  trend: DashboardTrend;
+  by_person: GroupSpend[];
+  by_account: GroupSpend[];
+  business: BusinessSplit;
+  invoiced: InvoicedSummary;
   unconverted: number;
 }
 

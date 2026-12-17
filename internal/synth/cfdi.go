@@ -86,8 +86,11 @@ type CFDIPayment struct {
 
 // CFDIRelated es una factura que salda un pago. Los campos vacíos no se escriben.
 type CFDIRelated struct {
-	UUID            string
-	Currency        string
+	UUID     string
+	Currency string
+	// Equivalence es EquivalenciaDR (TipoCambioDR en pagos 1.0): cuántas unidades de la moneda de
+	// la factura vale una de la moneda del pago.
+	Equivalence     string
 	Installment     string
 	PreviousBalance string
 	Paid            string
@@ -104,6 +107,21 @@ const (
 	UUIDCreditNote  = "CFD10000-7000-4000-8000-000000000006"
 	UUIDIssued33    = "CFD10000-7000-4000-8000-000000000007"
 	UUIDStranger    = "CFD10000-7000-4000-8000-000000000008"
+	// Facturas con varios pagos y pagos en otra moneda (etapa 8).
+	UUIDThreeA         = "CFD10000-7000-4000-8000-000000000009"
+	UUIDThreeB         = "CFD10000-7000-4000-8000-00000000000A"
+	UUIDThreeC         = "CFD10000-7000-4000-8000-00000000000B"
+	UUIDPaymentThree   = "CFD10000-7000-4000-8000-00000000000C"
+	UUIDInstallments   = "CFD10000-7000-4000-8000-00000000000D"
+	UUIDInstallment1   = "CFD10000-7000-4000-8000-00000000000E"
+	UUIDInstallment2   = "CFD10000-7000-4000-8000-00000000000F"
+	UUIDInstallment3   = "CFD10000-7000-4000-8000-000000000010"
+	UUIDPesosInvoice   = "CFD10000-7000-4000-8000-000000000011"
+	UUIDPaymentDollars = "CFD10000-7000-4000-8000-000000000012"
+	UUIDDollarsInvoice = "CFD10000-7000-4000-8000-000000000013"
+	UUIDPaymentPesos   = "CFD10000-7000-4000-8000-000000000014"
+	UUIDShortInvoice   = "CFD10000-7000-4000-8000-000000000015"
+	UUIDPaymentShort   = "CFD10000-7000-4000-8000-000000000016"
 )
 
 // SampleCFDIs son los CFDI de muestra del espacio de Rosa:
@@ -118,7 +136,14 @@ const (
 //	ajena            factura entre dos empresas que no son del espacio
 //
 // Noviembre de 2026: emitido 30,666.67; recibido 1,450.00 + 2,001.00 − 290.00 = 3,161.00.
+//
+// Los de varios pagos y otra moneda (etapa 8) están en MultiPaymentCFDIs.
 func SampleCFDIs() []CFDI {
+	return append(basicCFDIs(), MultiPaymentCFDIs()...)
+}
+
+// basicCFDIs son los CFDI de muestra de la etapa 7.
+func basicCFDIs() []CFDI {
 	return []CFDI{
 		{
 			Name: "emitida-pue", Version: "4.0", UUID: UUIDIssuedPUE, Kind: "I", Series: "A", Folio: "101",
@@ -174,6 +199,98 @@ func SampleCFDIs() []CFDI {
 			Concept: "Servicio", Subtotal: "500.00", Transferred: "80.00", Total: "580.00",
 			PaymentMethod: "PUE", PaymentForm: "03",
 		},
+	}
+}
+
+// MultiPaymentCFDIs son los CFDI de muestra de la etapa 8: facturas con varios pagos y pagos en otra
+// moneda, todos emitidos por Rosa a la comercializadora.
+//
+//	emitida-tres-a, -b, -c  tres facturas PPD de diciembre: 5,800.00, 11,600.00 y 2,320.00
+//	pago-tres               un solo pago de 19,720.00 que salda las tres
+//	emitida-parcialidades   factura PPD de 34,800.00, de octubre
+//	pago-parcialidad-1..3   tres parcialidades de 11,600.00 (octubre, noviembre y diciembre)
+//	emitida-pesos           factura PPD de 348,000.00 pesos
+//	pago-dolares            la paga con 19,624.32 dólares: EquivalenciaDR 17.7331 (TipoCambioP 17.7331)
+//	emitida-dolares         factura PPD de 348,000.00 dólares (TipoCambio 17.7331)
+//	pago-pesos              la paga con 6,171,118.80 pesos: EquivalenciaDR 0.0563917194
+//	emitida-saldo           factura PPD de 11,600.00
+//	pago-saldo-no-cuadra    segunda parcialidad que dice un saldo anterior de 5,800.00 (falta la primera)
+//
+// Los dos pagos en otra moneda son los ejemplos de la guía de llenado del complemento de pagos 2.0
+// del SAT (apéndice de facturas en pesos pagadas en dólares y en dólares pagadas en pesos), con los
+// mismos importes y equivalencias.
+func MultiPaymentCFDIs() []CFDI {
+	invoice := func(name string, uuid string, folio string, date string, concept string, subtotal string, iva string, total string) CFDI {
+		return CFDI{
+			Name: name, Version: "4.0", UUID: uuid, Kind: "I", Series: "A", Folio: folio, Date: date,
+			Issuer: partyRosa, Receiver: partyClient, Currency: "MXN", Concept: concept,
+			Subtotal: subtotal, Transferred: iva, Total: total, PaymentMethod: "PPD", PaymentForm: "99",
+		}
+	}
+	payment := func(name string, uuid string, folio string, date string, payments ...CFDIPayment) CFDI {
+		return CFDI{
+			Name: name, Version: "4.0", UUID: uuid, Kind: "P", Series: "P", Folio: folio, Date: date,
+			Issuer: partyRosa, Receiver: partyClient, Currency: "XXX", Concept: "Pago", Subtotal: "0", Total: "0",
+			Payments: payments,
+		}
+	}
+	paid := func(uuid string, installment string, previous string, amount string, balance string) CFDIRelated {
+		return CFDIRelated{
+			UUID: uuid, Currency: "MXN", Equivalence: "1", Installment: installment,
+			PreviousBalance: previous, Paid: amount, Balance: balance,
+		}
+	}
+	dollars := invoice("emitida-dolares", UUIDDollarsInvoice, "230", "2026-12-01T10:00:00",
+		"Maquinaria para exportación", "300000.00", "48000.00", "348000.00")
+	dollars.Currency, dollars.ExchangeRate = "USD", "17.7331"
+	return []CFDI{
+		invoice("emitida-tres-a", UUIDThreeA, "201", "2026-12-01T09:00:00", "Soporte de diciembre", "5000.00", "800.00", "5800.00"),
+		invoice("emitida-tres-b", UUIDThreeB, "202", "2026-12-03T09:00:00", "Licencias de diciembre", "10000.00", "1600.00", "11600.00"),
+		invoice("emitida-tres-c", UUIDThreeC, "203", "2026-12-05T09:00:00", "Capacitación", "2000.00", "320.00", "2320.00"),
+		payment("pago-tres", UUIDPaymentThree, "20", "2026-12-11T10:00:00", CFDIPayment{
+			Date: "2026-12-10T12:00:00", Currency: "MXN", ExchangeRate: "1", Amount: "19720.00",
+			Related: []CFDIRelated{
+				paid(UUIDThreeA, "1", "5800.00", "5800.00", "0.00"),
+				paid(UUIDThreeB, "1", "11600.00", "11600.00", "0.00"),
+				paid(UUIDThreeC, "1", "2320.00", "2320.00", "0.00"),
+			},
+		}),
+		invoice("emitida-parcialidades", UUIDInstallments, "210", "2026-10-15T09:00:00",
+			"Implementación en tres pagos", "30000.00", "4800.00", "34800.00"),
+		payment("pago-parcialidad-1", UUIDInstallment1, "21", "2026-10-31T10:00:00", CFDIPayment{
+			Date: "2026-10-30T12:00:00", Currency: "MXN", ExchangeRate: "1", Amount: "11600.00",
+			Related: []CFDIRelated{paid(UUIDInstallments, "1", "34800.00", "11600.00", "23200.00")},
+		}),
+		payment("pago-parcialidad-2", UUIDInstallment2, "22", "2026-12-01T10:00:00", CFDIPayment{
+			Date: "2026-11-30T12:00:00", Currency: "MXN", ExchangeRate: "1", Amount: "11600.00",
+			Related: []CFDIRelated{paid(UUIDInstallments, "2", "23200.00", "11600.00", "11600.00")},
+		}),
+		payment("pago-parcialidad-3", UUIDInstallment3, "23", "2026-12-16T10:00:00", CFDIPayment{
+			Date: "2026-12-15T12:00:00", Currency: "MXN", ExchangeRate: "1", Amount: "11600.00",
+			Related: []CFDIRelated{paid(UUIDInstallments, "3", "11600.00", "11600.00", "0.00")},
+		}),
+		invoice("emitida-pesos", UUIDPesosInvoice, "220", "2026-12-01T11:00:00",
+			"Maquinaria para trabajar madera", "300000.00", "48000.00", "348000.00"),
+		payment("pago-dolares", UUIDPaymentDollars, "24", "2026-12-12T10:00:00", CFDIPayment{
+			Date: "2026-12-11T12:00:00", Currency: "USD", ExchangeRate: "17.7331", Amount: "19624.32",
+			Related: []CFDIRelated{{
+				UUID: UUIDPesosInvoice, Currency: "MXN", Equivalence: "17.7331", Installment: "1",
+				PreviousBalance: "348000.00", Paid: "348000.00", Balance: "0.00",
+			}},
+		}),
+		dollars,
+		payment("pago-pesos", UUIDPaymentPesos, "25", "2026-12-12T11:00:00", CFDIPayment{
+			Date: "2026-12-11T12:00:00", Currency: "MXN", ExchangeRate: "1", Amount: "6171118.80",
+			Related: []CFDIRelated{{
+				UUID: UUIDDollarsInvoice, Currency: "USD", Equivalence: "0.0563917194", Installment: "1",
+				PreviousBalance: "348000.00", Paid: "348000.00", Balance: "0.00",
+			}},
+		}),
+		invoice("emitida-saldo", UUIDShortInvoice, "240", "2026-12-08T09:00:00", "Auditoría", "10000.00", "1600.00", "11600.00"),
+		payment("pago-saldo-no-cuadra", UUIDPaymentShort, "26", "2026-12-14T10:00:00", CFDIPayment{
+			Date: "2026-12-13T12:00:00", Currency: "MXN", ExchangeRate: "1", Amount: "5800.00",
+			Related: []CFDIRelated{paid(UUIDShortInvoice, "2", "5800.00", "5800.00", "0.00")},
+		}),
 	}
 }
 
@@ -413,9 +530,14 @@ func (sample CFDI) writePayments(writer *xmlWriter) {
 			{"Monto", payment.Amount},
 		}, false)
 		for _, related := range payment.Related {
+			equivalence := "EquivalenciaDR"
+			if sample.Version == "3.3" {
+				equivalence = "TipoCambioDR"
+			}
 			writer.open(prefix+":DoctoRelacionado", []attribute{
 				{"IdDocumento", related.UUID},
 				{"MonedaDR", related.Currency},
+				{equivalence, related.Equivalence},
 				{"NumParcialidad", related.Installment},
 				{"ImpSaldoAnt", related.PreviousBalance},
 				{"ImpPagado", related.Paid},

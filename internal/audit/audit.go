@@ -160,6 +160,23 @@ const (
 	ActionCFDIUnlinked     = "cfdi.unlinked"
 	ActionCFDIIgnored      = "cfdi.ignored"
 	ActionCFDIRestored     = "cfdi.restored"
+	// Etapa 8 (D-079): el estado de una factura o un complemento que cambia sin que se haya tocado
+	// directamente (un complemento que llega, se ignora o se restaura).
+	ActionCFDIStatusChanged = "cfdi.status_changed"
+	// Gastos fijos (sección 12.2, etapa 8): la serie manual que da de alta el Titular, sus
+	// cambios, y confirmar, ignorar, terminar o volver a abrir una serie. La detección del worker
+	// no se anota: no es una acción de una persona (D-081).
+	ActionRecurringCreated   = "recurring.created"
+	ActionRecurringUpdated   = "recurring.updated"
+	ActionRecurringConfirmed = "recurring.confirmed"
+	ActionRecurringIgnored   = "recurring.ignored"
+	ActionRecurringEnded     = "recurring.ended"
+	ActionRecurringRestored  = "recurring.restored"
+	// Topes (sección 13.1, etapa 8): ponerlo, cambiarlo, apagarlo y volver a prenderlo.
+	ActionBudgetCreated     = "budget.created"
+	ActionBudgetUpdated     = "budget.updated"
+	ActionBudgetDeactivated = "budget.deactivated"
+	ActionBudgetActivated   = "budget.activated"
 	// Perfiles de lectura (secciones 10.3 y 16): los cambia el superadministrador desde el panel.
 	// El borrador no se anota (se guarda muchas veces mientras se ajusta); su publicación sí.
 	ActionStatementProfileCreated   = "statement_profile.created"
@@ -195,6 +212,9 @@ const (
 	// EntityTaxID es un RFC del espacio y EntityCFDI, un CFDI.
 	EntityTaxID = "space_tax_id"
 	EntityCFDI  = "cfdi_document"
+
+	EntityRecurringSeries = "recurring_series"
+	EntityBudget          = "budget"
 	// EntityStatementProfile es un perfil de lectura de estados de cuenta (catálogo global).
 	EntityStatementProfile = "statement_profile"
 	// EntityBank y EntityCurrency son las filas del catálogo global.
@@ -224,6 +244,8 @@ var SpaceEntities = []string{
 	EntityStatementImport,
 	EntityTaxID,
 	EntityCFDI,
+	EntityRecurringSeries,
+	EntityBudget,
 }
 
 // SpaceActions son las acciones que pueden aparecer en la bitácora de un espacio, para el
@@ -285,6 +307,17 @@ var SpaceActions = []string{
 	ActionCFDIUnlinked,
 	ActionCFDIIgnored,
 	ActionCFDIRestored,
+	ActionCFDIStatusChanged,
+	ActionRecurringCreated,
+	ActionRecurringUpdated,
+	ActionRecurringConfirmed,
+	ActionRecurringIgnored,
+	ActionRecurringEnded,
+	ActionRecurringRestored,
+	ActionBudgetCreated,
+	ActionBudgetUpdated,
+	ActionBudgetDeactivated,
+	ActionBudgetActivated,
 }
 
 // Entry es un registro de bitácora por escribir. Los campos de texto vacíos se guardan como NULL.

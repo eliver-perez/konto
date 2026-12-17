@@ -17,7 +17,8 @@ import (
 // commandMaintenance implementa «konto maintenance»: la limpieza diaria de lo que ya venció
 // (sesiones, enlaces, dispositivos recordados, intentos de acceso, correos ya entregados y
 // envíos de invitación que ya no cuentan para el tope diario del cliente), el borrado de los
-// archivos subidos que pasaron su delete_after (D-067) y el vencimiento de los correos que
+// archivos subidos que pasaron su delete_after (D-067), el de los archivos huérfanos de más de
+// 24 horas (sin registro, de una subida que se cayó; etapa 8) y el vencimiento de los correos que
 // pasaron su vigencia sin enviarse (D-048), que así no se quedan pendientes mientras no hay
 // servidor de correo. Usa la conexión del rol dueño, porque
 // el rol de la aplicación no puede borrar en esas tablas. La bitácora no se toca nunca.
@@ -25,7 +26,7 @@ func (run *runner) commandMaintenance(ctx context.Context, arguments []string) e
 	flags := flag.NewFlagSet("maintenance", flag.ContinueOnError)
 	flags.SetOutput(run.env.Stderr)
 	flags.Usage = func() {
-		fmt.Fprint(run.env.Stderr, "Uso: konto maintenance\n\nBorra sesiones, enlaces, intentos de acceso, envíos de invitación, correos y archivos subidos que ya vencieron, y da por fallidos los correos pendientes que pasaron su vigencia. Está pensado para correr una vez al día.\n")
+		fmt.Fprint(run.env.Stderr, "Uso: konto maintenance\n\nBorra sesiones, enlaces, intentos de acceso, envíos de invitación, correos y archivos subidos que ya vencieron, borra los archivos sin registro de más de 24 horas y da por fallidos los correos pendientes que pasaron su vigencia. Está pensado para correr una vez al día.\n")
 	}
 	if err := flags.Parse(arguments); err != nil {
 		return usagef("opciones inválidas para maintenance")
@@ -59,6 +60,7 @@ func (run *runner) commandMaintenance(ctx context.Context, arguments []string) e
 	now := time.Now()
 	var access auth.PurgeResult
 	var mails, expired, invitationSends, removedFiles int64
+	var orphans files.OrphanResult
 	err = database.InPlatform(ctx, func(tx pgx.Tx) error {
 		var err error
 		access, err = auth.Purge(ctx, tx, now)
@@ -78,6 +80,10 @@ func (run *runner) commandMaintenance(ctx context.Context, arguments []string) e
 			return err
 		}
 		removedFiles, err = files.PurgeExpired(ctx, tx, cleaner, now)
+		if err != nil {
+			return err
+		}
+		orphans, err = files.PurgeOrphans(ctx, tx, cleaner, now)
 		return err
 	})
 	if err != nil {
@@ -94,6 +100,8 @@ func (run *runner) commandMaintenance(ctx context.Context, arguments []string) e
 	fmt.Fprintf(run.env.Stdout, "  correos ya entregados o fallidos:  %d\n", mails)
 	if cleaner != nil {
 		fmt.Fprintf(run.env.Stdout, "  archivos subidos vencidos:         %d\n", removedFiles)
+		fmt.Fprintf(run.env.Stdout, "  archivos sin registro (huérfanos): %d\n", orphans.Removed)
+		fmt.Fprintf(run.env.Stdout, "  temporales de escrituras truncas:  %d\n", orphans.Temporaries)
 	} else {
 		fmt.Fprintln(run.env.Stdout, "  archivos subidos: sin KONTO_DATA_DIR, no se revisaron")
 	}

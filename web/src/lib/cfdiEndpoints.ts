@@ -1,15 +1,19 @@
-// Una función por cada operación de los CFDI y de los RFC del espacio (etapa 7). Como en
+// Una función por cada operación de los CFDI y de los RFC del espacio (etapas 7 y 8). Como en
 // ledgerEndpoints.ts, las pantallas llaman a estas funciones y nunca arman las rutas a mano. El
 // contrato está en internal/httpapi/routes.go y handlers_cfdi.go.
 
 import { API_PREFIX, queryString, request } from "./api";
 import type {
   AddedTaxId,
+  CfdiAllocation,
+  CfdiAllocationLink,
   CfdiDetail,
   CfdiDirection,
   CfdiFilter,
+  CfdiLinkInput,
   CfdiPage,
   CfdiTransactionInput,
+  CfdiUnlinkInput,
   CfdiUploadSummary,
   TaxId,
 } from "./cfdiTypes";
@@ -78,20 +82,63 @@ export function setCfdiDirection(
   return request("PUT", `${documentPath(spaceId, documentId)}/direction`, { direction });
 }
 
-/** Liga un CFDI con un movimiento que ya existe. */
+/**
+ * Liga un CFDI con un movimiento que ya existe: una factura por una parte o por lo que le falta;
+ * un complemento, todas las facturas de uno de sus pagos.
+ */
 export function linkCfdi(
   spaceId: string,
   documentId: string,
-  transactionId: string,
+  input: CfdiLinkInput,
 ): Promise<CfdiDetail> {
-  return request("POST", `${documentPath(spaceId, documentId)}/link`, {
-    transaction_id: transactionId,
-  });
+  return request("POST", `${documentPath(spaceId, documentId)}/link`, input);
 }
 
-/** Suelta el movimiento ligado a un CFDI. */
-export function unlinkCfdi(spaceId: string, documentId: string): Promise<CfdiDetail> {
-  return request("POST", `${documentPath(spaceId, documentId)}/unlink`);
+/** Suelta una liga de una factura, un pago de un complemento o, sin datos, todas sus ligas. */
+export function unlinkCfdi(
+  spaceId: string,
+  documentId: string,
+  input: CfdiUnlinkInput = {},
+): Promise<CfdiDetail> {
+  return request("POST", `${documentPath(spaceId, documentId)}/unlink`, input);
+}
+
+/** Ruta del reparto de un movimiento entre facturas. */
+function allocationPath(spaceId: string, transactionId: string): string {
+  return `/spaces/${encodeURIComponent(spaceId)}/transactions/${encodeURIComponent(transactionId)}`;
+}
+
+/**
+ * El reparto de un movimiento entre facturas. Sin documents, el que tiene guardado; con
+ * documents (aunque vaya vacío), la propuesta de Konto para esas facturas. search busca facturas
+ * para agregar.
+ */
+export function fetchCfdiAllocation(
+  spaceId: string,
+  transactionId: string,
+  options: { documents?: ReadonlyArray<string>; search?: string } = {},
+): Promise<CfdiAllocation> {
+  const search = new URLSearchParams();
+  if (options.documents !== undefined) {
+    search.set("documents", options.documents.join(","));
+  }
+  if (options.search !== undefined && options.search !== "") {
+    search.set("q", options.search);
+  }
+  const query = search.toString();
+  return request(
+    "GET",
+    `${allocationPath(spaceId, transactionId)}/cfdi-allocation${query === "" ? "" : `?${query}`}`,
+  );
+}
+
+/** Guarda el reparto de un movimiento: sus ligas a mano quedan como dice la lista. */
+export function saveCfdiAllocation(
+  spaceId: string,
+  transactionId: string,
+  links: ReadonlyArray<CfdiAllocationLink>,
+): Promise<CfdiAllocation> {
+  return request("PUT", `${allocationPath(spaceId, transactionId)}/cfdi-links`, { links });
 }
 
 /** Crea el ingreso, el gasto o la devolución de un CFDI y lo liga. */

@@ -1947,3 +1947,311 @@ Pendientes:
   estaba pendiente de las etapas 4 a 6.
 
 Siguiente etapa: `docs/etapas/ETAPA_08_analisis_y_topes.md`.
+
+## Etapa 8 — Facturas con varios pagos, recurrentes, gasto hormiga, fugas, tablero, topes y avisos
+
+- Estado: terminada el 17 de diciembre de 2026. Sigue la etapa de cierre: instalación en el VPS, producción en
+  `konto.sicrat.com` y versión 1.0.0. Su prompt se escribe después de esta etapa.
+- Inicio: 17 de diciembre de 2026.
+- Versión: 0.8.0.
+- Prompt: `docs/etapas/ETAPA_08_analisis_y_topes_v2.md`, que sustituye a `ETAPA_08_analisis_y_topes.md`. Decisiones
+  de la etapa: D-079 a D-085 en `docs/DECISIONS.md`.
+
+### 1. Resumen
+
+Lo construido:
+
+- **Facturas con varios pagos y pagos con varias facturas** (parte A, D-079, migración `0012`):
+  - Una factura se paga con uno o varios movimientos, y un movimiento paga una o varias facturas. Cada liga guarda
+    lo aplicado en la moneda de la factura, lo que toma del movimiento en la moneda de su cuenta y la equivalencia.
+  - Estados de la factura: pendiente, pagada en parte, pagada (saldo cero) e ignorada. El detalle muestra el saldo
+    y cada pago; la lista de CFDI filtra «Pagada en parte».
+  - «Repartir entre facturas», en el detalle del movimiento: Konto propone cuánto va a cada factura, primero las
+    más viejas, y se corrige antes de guardar. Una liga no pasa del saldo de la factura ni de lo libre del
+    movimiento; la base lo vuelve a revisar para que dos sesiones no se crucen.
+  - Complementos de pago: cada `ImpPagado` se aplica a su factura. El complemento propone el movimiento de su pago
+    y liga todas sus líneas en un paso, también en otra moneda, con la `EquivalenciaDR` del complemento.
+  - Si el saldo anterior de un complemento no cuadra con lo que Konto esperaba, la factura lo avisa sin bloquear.
+    Un complemento que no cumple las reglas de la guía del SAT se guarda, no cuenta para el saldo y la pantalla
+    dice por qué.
+  - Las ligas de la etapa 7 se copian a las nuevas al migrar. Un complemento en dólares ya puede crear su
+    movimiento en una cuenta en pesos (antes no se guardaba su tipo de cambio).
+- **Barrido de archivos huérfanos** (parte B, D-080): `konto maintenance` borra de `uploads/` los archivos
+  cifrados sin registro vivo y los temporales de una escritura que no terminó, solo si tienen más de 24 horas. A lo
+  más 1,000 por corrida; los demás archivos y carpetas no se tocan.
+- **Recurrentes** (D-081, migración `0013`): el worker busca cada día, por espacio, cargos que se repiten en el
+  mismo comercio y cuenta: semanal, quincenal, mensual, bimestral, trimestral y anual, con tolerancia en la fecha
+  y en el importe. Lo que encuentra queda sugerido; la Titular lo confirma, lo ignora o lo termina, y puede dar de
+  alta una serie a mano (renta, colegiaturas). «Buscar recurrentes ahora» no espera al worker.
+- **Gastos fijos** (`/gastos-fijos`): las series confirmadas y las compras a meses, el total mensual comprometido y
+  su peso frente al ingreso esperado; abajo, lo sugerido por confirmar y lo terminado o ignorado.
+- **Gasto hormiga** (D-082): los gastos de menos del umbral del espacio ($200.00 de entrada; de $1 a $10,000, en
+  «Configuración del espacio → General»), por categoría, contra el promedio de los tres meses anteriores.
+- **Fugas del mes** (`/fugas`): dinero sin registrar, intereses y comisiones, gasto hormiga, recurrentes nuevos,
+  categorías arriba de su promedio y lo que falta identificar.
+- **Tablero principal** (Inicio, D-083), que sustituye al provisional de la etapa 3:
+  - Arriba, el saludo con accesos rápidos (capturar, subir estado de cuenta, «Por identificar»), los pagos de
+    tarjeta y los compromisos fijos del mes.
+  - Filtros: mes por mes o entre dos fechas (hasta 366 días), persona, cuenta y negocio o personal.
+  - Resumen con ingresos, gastos, diferencia y lo no registrado, cada uno contra el periodo anterior.
+  - Gasto por categoría, por persona y por cuenta; evolución de seis meses por categoría; negocio contra personal;
+    lo facturado en el periodo y lo pendiente de cobro.
+  - Gráficas en SVG propio, sin biblioteca, de un solo tono validado en claro y oscuro. Las líneas se leen con el
+    puntero o con las flechas del teclado, y las mismas cifras están en una tabla plegada.
+- **Topes** (`/topes`, D-081, D-082): uno por categoría de gasto (con sus subcategorías), con su barra de avance.
+  Aviso por correo al porcentaje elegido (80 % de entrada) y al 100 %, una vez por mes, umbral y Titular. El
+  worker revisa cada 5 minutos.
+- **Avisos** (D-082): recurrente nuevo, que subió de precio o que no llegó; resumen semanal los lunes desde las
+  7:00 en la zona del espacio. «Mis avisos» trae los cuatro tipos (pago de tarjeta, topes, recurrentes y resumen
+  semanal), cada uno con su interruptor por espacio.
+- **Rendimiento** (D-084): con 15,928 movimientos sintéticos en 36 meses, la consulta más lenta del análisis tarda
+  64 ms (el tablero de un año) y la lista de movimientos 124 ms. No hicieron falta índices ni vistas
+  materializadas.
+- **Tamaño del frontend** (comprimido con gzip):
+
+  | Archivo | Al cerrar la etapa 7 | Ahora |
+  | --- | --- | --- |
+  | JavaScript inicial (`index-*.js`) | 307.18 kB (96.40 kB) | 308.53 kB (96.82 kB) |
+  | CSS inicial | 28.62 kB (5.97 kB) | 28.94 kB (6.01 kB) |
+  | Tablero: JavaScript (`dashboard-*.js`) | 5.92 kB (2.20 kB) | 19.44 kB (6.47 kB) |
+  | Tablero: CSS (`dashboard-*.css`) | No tenía | 3.21 kB (1.00 kB) |
+
+  El JavaScript inicial creció 1.35 kB (0.42 kB comprimido) por el menú, los íconos y la carga de las tres secciones
+  nuevas (Gastos fijos, Fugas del mes y Topes). Las gráficas no suman nada al paquete inicial: van completas en la
+  sección del tablero, y su entrada en el mapa de precarga son 70 bytes. El CSS inicial creció por los estilos
+  compartidos de las pantallas nuevas (barras de avance y renglones con importe).
+- **Revisión visual en Chrome** (390 × 844 y 1280 × 900, claro y oscuro): se corrigieron la altura de la
+  evolución por categoría, el globo que tapaba el punto, el importe partido en «Fugas», los accesos rápidos
+  vacíos de quien solo consulta y el periodo anterior de un rango de meses completos.
+- **Correcciones de la revisión independiente** (D-085, sección 3): la migración `0014` cierra en la base nueve
+  casos que solo se alcanzaban con SQL propio, la API valida la fecha de las series manuales y los avisos de un
+  espacio archivado, y Nginx limita toda la API.
+- **Pruebas:**
+  - 442 funciones de prueba en Go (eran 399) y 422 pruebas de Vitest en 37 archivos (eran 389 en 32).
+  - `TestAnalysisAcceptance` es nueva, de punta a punta, y `TestCFDIAcceptance` suma los pasos de la parte A.
+  - `TestAnalysisPerformance` mide el análisis con la historia sintética de tres años.
+
+Lo que quedó fuera y por qué:
+
+- **Instalación en el VPS, producción y 1.0.0:** van en la etapa de cierre, según el prompt.
+- **Recharts u otra biblioteca de gráficas:** no hizo falta (D-083). Las gráficas son barras y líneas de un tono,
+  y dibujarlas a mano dejó todo el control del color y la accesibilidad sin sumar paquetes.
+- **Movimientos marcados como de una serie:** no hay columna; la serie son los gastos de su comercio y cuenta
+  (D-081). Corregir el comercio de un movimiento lo saca de la serie sin más pasos.
+- **Aviso de tope en el momento de guardar el gasto:** sale del worker a más tardar 5 minutos después, para que la
+  captura y la importación no esperen al correo (D-082).
+- **El resumen semanal de un lunes en que el worker no corrió** no se manda después (D-082).
+
+### 2. Cómo probarlo a mano
+
+En la Mac, con la base local y **en un espacio de prueba**, no en tus datos reales. `bin/konto migrate` aplica la
+`0012` y la `0013`. Si tenías CFDI ligados de la etapa 7, siguen ligados después de migrar.
+
+```
+scripts/dev-db.sh start
+scripts/build.sh        # corre npm ci porque cambió package-lock.json
+bin/konto migrate
+bin/konto api       # terminal 1
+bin/konto worker    # terminal 2
+```
+
+Los archivos de prueba están en `testdata/cfdi/`. Las facturas son de «Rosa Robles Pérez», con RFC
+`ROPR800101ZZ9`, a «Comercializadora Lince».
+
+1. **RFC** (como Titular): en «Espacio → RFC», agrega `ROPR800101ZZ9`.
+2. **Un depósito y tres facturas:** sube `emitida-tres-a.xml`, `emitida-tres-b.xml` y `emitida-tres-c.xml`
+   (A-201 por $5,800.00, A-202 por $11,600.00 y A-203 por $2,320.00). Captura un ingreso de $19,000.00 el 10 de
+   diciembre de 2026. En su detalle, «Repartir entre facturas» y elige las tres: propone $5,800.00, $11,600.00 y
+   $1,600.00. Guarda. A-201 y A-202 quedan «Pagada»; A-203, «Pagada en parte» con saldo de $720.00.
+3. **Parcialidades:** sube `emitida-parcialidades.xml` (A-210 por $34,800.00) y los tres
+   `pago-parcialidad-*.xml`. La factura queda «Pagada» con saldo $0.00 y su detalle muestra los tres pagos de
+   $11,600.00. Cada complemento propone su movimiento, o «Crear un ingreso».
+4. **Otra moneda:** sube `emitida-pesos.xml` (A-220 por $348,000.00) y `pago-dolares.xml` (US$19,624.32). La factura
+   queda «Pagada» y el pago muestra la equivalencia 17.7331.
+5. **Saldo que no cuadra:** sube `emitida-saldo.xml` (A-240 por $11,600.00) y `pago-saldo-no-cuadra.xml`, que dice
+   un saldo anterior de $5,800.00. La factura avisa que no cuadra y queda «Pagada en parte».
+6. **Huérfanos:** crea en la carpeta de archivos uno viejo y otro de hoy, con nombre de Konto y sin registro, y
+   corre el mantenimiento. Borra solo el viejo:
+
+   ```
+   set -a; source .local/config.env; set +a
+   touch -t 202612010000 "$KONTO_DATA_DIR/uploads/00000000000000000000000000000001.bin"
+   touch "$KONTO_DATA_DIR/uploads/00000000000000000000000000000002.bin"
+   bin/konto maintenance
+   ```
+
+7. **Recurrentes:** captura tres gastos de «NETFLIX.COM» de $219.00 en la misma cuenta, hoy y hace 30 y 60 días.
+   En «Gastos fijos», «Buscar recurrentes ahora» la sugiere como mensual. Mientras siga sugerida, la siguiente
+   revisión del worker (cada hora, o al reiniciarlo) deja el correo «por confirmar» en la carpeta de
+   `KONTO_MAIL_DIR`. Después confírmala: entra al total mensual comprometido.
+8. **Gasto hormiga y fugas:** captura varios gastos de menos de $200.00 en «Comida fuera». «Fugas del mes» los
+   suma en hormiga, y la serie del paso 7 sale en recurrentes nuevos. Cambia el umbral en «Espacio → General».
+9. **Topes:** en «Topes», pon $1,000.00 a «Supermercado» y captura un gasto de $850.00. La barra dice 85 %, y en
+   menos de 5 minutos llega un correo. Captura otro gasto chico: no llega otro aviso del 80 % este mes.
+10. **Tablero:** en Inicio, cambia de mes, elige «Elegir fechas» y un rango, y filtra por persona, cuenta y negocio.
+    Pasa el puntero por la evolución por categoría, o enfócala con Tab y usa las flechas; abre «Ver las cifras en
+    una tabla». Entra con alguien que solo consulta: no ve los accesos rápidos.
+11. **Mis avisos:** en «Mi cuenta», cada espacio trae los cuatro tipos de aviso.
+12. **Secciones:** con la pestaña «Red» del navegador, `/entrar` solo baja `index-*.js`, y Inicio baja
+    `dashboard-*.js` y `dashboard-*.css`.
+
+El resumen semanal sale el lunes desde las 7:00 en la zona del espacio; a mano solo se ve si el worker corre un
+lunes. Lo comprueba `TestWeeklySummary`.
+
+### 3. Resultado de las comprobaciones
+
+Se corrieron sobre el estado final del código el 17 de diciembre de 2026.
+
+| Comprobación | Resultado |
+| --- | --- |
+| `gofmt -l .` | Sin archivos por formatear. |
+| `go build ./...` | Correcto. |
+| `go vet ./...` | Sin avisos. |
+| `KONTO_REQUIRE_DB=1 go test ./...` | Los 22 paquetes con pruebas pasan, incluidas las de integración, la de rendimiento y las ocho nuevas de la `0014`. Con `KONTO_REQUIRE_OCR=1` pasan también las de OCR. |
+| `npm run lint` | ESLint y Prettier sin avisos. |
+| `npm run typecheck` | Correcto. |
+| `npm test` | 37 archivos, 422 pruebas, todas pasan. |
+| `npm run build` | Correcto: JavaScript inicial de 308.53 kB (96.82 kB comprimido), sin aviso de Vite. |
+| `scripts/e2e.sh` | Pasan las nueve pruebas con el binario 0.8.0, entre ellas `TestAnalysisAcceptance` (nueva) y `TestCFDIAcceptance` con los pasos de la parte A. |
+| `nginx -t` con una copia del sitio | Correcto. Una ráfaga a la API recibe 429 después de 80 peticiones, y las rutas de acceso conservan su límite. |
+
+Criterios de aceptación del prompt y dónde se comprueba cada uno:
+
+| Criterio | Dónde se comprueba |
+| --- | --- |
+| Un depósito se liga con tres facturas repartiendo su importe, y cada factura muestra su saldo. | `TestCFDIAllocation`, `TestCFDIComplementThreeInvoices` y `TestCFDIAcceptance`. |
+| Una factura pagada en tres parcialidades llega a saldo cero y su detalle muestra los tres pagos. | `TestCFDIInstallments` y `TestCFDIAcceptance`. |
+| Un complemento de una factura en pesos pagada en dólares la salda con la equivalencia del complemento. | `TestCFDIOtherCurrency`, `TestConvertWithEquivalence` y `TestCFDIAcceptance`. |
+| Un complemento con saldo anterior que no cuadra muestra un aviso. | `TestCFDIPreviousBalanceWarning` (y `TestCFDIInconsistentComplement` para el que no cumple la guía del SAT). |
+| Las ligas que existían antes de esta etapa se conservan. | `TestCFDILinksMigration`: siembra con el esquema de la `0011` y migra. |
+| El mantenimiento borra los huérfanos de más de 24 horas y respeta los demás. | `TestMaintenanceRemovesOrphanFiles`. |
+| Con un año de datos sintéticos se detectan las suscripciones mensuales y la anual, y no un comercio irregular. | `TestRecurringDetection`, `TestDetectEachFrequency`, `TestDetectRejectsIrregular` y `TestAnalysisAcceptance`. |
+| Las fugas muestran sin registrar, intereses y comisiones, hormiga, recurrentes nuevos y categorías arriba de su promedio. | `TestLeaks` y `TestAntExpenses`. |
+| Un tope al 80 % envía un solo aviso en el mes. | `TestBudgetAlerts` y `TestAnalysisAcceptance` (el aviso no se repite aunque se reinicie el worker). |
+| El resumen semanal llega el lunes en la zona horaria del espacio. | `TestWeeklySummary`. |
+| El paquete inicial no creció por las gráficas. | La tabla de tamaños de la sección 1: las gráficas van completas en `dashboard-*.js` y `dashboard-*.css`. |
+
+**Rendimiento** (paso 17, D-084): `TestAnalysisPerformance` corre con la suite de integración y falla si una
+consulta pasa de 500 ms. La más lenta del análisis es el tablero de un año (64 ms).
+
+**Revisión en Chrome** (paso 19). En 390 × 844 y 1280 × 900, en tema claro y oscuro, con Chrome sin ventana y una
+instalación temporal con datos sintéticos:
+
+- Pantallas: Inicio (por mes, entre fechas, con el globo de la gráfica y como Lector), «Fugas del mes», «Topes»,
+  «Gastos fijos», «Espacio → General» (umbral hormiga), «Mis avisos», la lista de CFDI, una factura pagada en parte,
+  la de parcialidades y un depósito ligado a tres facturas.
+- Sin desplazamiento lateral ni errores de consola (solo el aviso conocido de `browsing-topics` del navegador).
+- Se corrigieron cinco detalles (sección 1).
+
+**Revisión independiente** (paso 20, D-085). Dos agentes revisaron toda la aplicación sin ver mis conclusiones:
+uno la base (las 14 migraciones, la seguridad por fila, las funciones `SECURITY DEFINER` y los permisos) y otro las
+~230 rutas de la API y el worker. Ninguno encontró un camino para leer o escribir datos de otro cliente, ni de un
+espacio sin rol. Cada hallazgo se comprobó aquí, contra el código, y todos eran reales:
+
+| Hallazgo | Gravedad | Qué se hizo |
+| --- | --- | --- |
+| Con SQL propio, un Editor creaba una importación con el XML de un CFDI; su error detenía la revisión de la cola del worker para todos los clientes. | Media. | La llave foránea exige el tipo de archivo, en importaciones y en CFDI. |
+| Sin límite general de peticiones: un Lector podía pedir en un ciclo el tablero de un año y cargar la base de todos. | Media. | Nginx limita la API a 20 por segundo por IP, con ráfagas de 80. Probado con el Nginx de la Mac. |
+| Con SQL propio, un Lector generaba periodos de tarjeta sin fin. | Baja. | Ningún periodo corta a más de diez años. |
+| Con SQL propio, un Lector dejaba registros falsos en la historia de un movimiento. | Baja. | Solo Titular y Editor. |
+| La llave del periodo de un aviso de pago mandado no incluía el espacio. | Baja. | Ahora lo incluye. |
+| «Confirmada por» aceptaba a cualquier usuario, y se podían borrar las líneas de una importación confirmada. | Baja. | Lo fija la base al confirmar; las líneas confirmadas no se borran. |
+| La base reconocía al titular del cliente con el cliente suspendido o sin sus dos pasos exigidos. | Baja. | Pide lo mismo que para entrar a un espacio, también en el directorio. |
+| Con SQL propio, se anotaban intentos fallidos con el correo de otra persona (la bloqueaba) o se encolaba correo a cualquier dirección. | Baja. | Intentos con el correo propio; correo solo a usuarios del cliente. |
+| La fecha del siguiente cargo de una serie manual no tenía rango: con una muy vieja, la detección daba miles de vueltas. | Baja. | De un año atrás a dos adelante, y nada antes de 1990 en la base. |
+| Un aviso de un espacio archivado se podía cambiar. | Baja. | Ya no, como el último espacio recordado. |
+
+Cada corrección tiene su prueba, y cada prueba falló al quitar su corrección: las ocho de
+`internal/db/hardening_test.go` sin la `0014`, `TestRecurringDetection` y `TestNotificationPrefsOfArchivedSpace`.
+Quedaron como están, con su motivo en D-085: que el Editor actúe sobre importaciones y CFDI que subió otra persona
+(es el diseño de D-071 y D-076; ver la duda de la sección 5), la versión en `/api/v1/health` (la usa la guía de
+instalación), «Buscar recurrentes ahora» sin pausa y la lista de candidatos al agregar miembros.
+
+### 4. Pasos para el propietario
+
+```
+git status
+git add --dry-run -A .  # lista lo que entraría; no debe aparecer nada de .local/, bin/, web/dist/ ni web/node_modules/
+git add -A .
+git commit              # con el mensaje de abajo
+git tag -a v0.8.0 -m "Konto 0.8.0: facturas con varios pagos, fugas, tablero y topes"
+git push origin main
+git push origin v0.8.0
+```
+
+`git add -A .` también registra:
+
+- Tres archivos borrados: `docs/etapas/ETAPA_08_analisis_y_topes.md` (lo sustituiste por la versión 2),
+  `web/src/pages/cfdi/CfdiLinkCard.tsx` y `web/src/pages/home/MonthDashboard.tsx` (el tablero provisional).
+- Un archivo renombrado: `web/src/pages/home/CategoryBars.tsx` pasó a `SpendBars.tsx`.
+- Tres migraciones nuevas: `0012`, `0013` y `0014`.
+
+El repositorio es público. Se comprobó sobre el estado final:
+
+- Con `git add --dry-run -A .` (167 entradas), que no entra nada de `.local/`, `bin/`, `web/dist/` ni `web/node_modules/`, ningún
+  PDF y ninguna llave privada.
+- Los únicos XML son los de `testdata/cfdi/`: 14 nuevos, generados por `scripts/gen-cfdi` con RFC de homoclave «ZZ»
+  (o los genéricos del SAT), nombres y UUID inventados. `go run ./scripts/gen-cfdi` los rehace idénticos.
+- Los correos son de `example.test`, `ejemplo.test` y los dominios reservados `.example` de las pruebas, más el
+  ejemplo `tu@correo.com` de la guía de instalación.
+- No hay estados de cuenta, CFDI ni datos financieros reales. La revisión en Chrome usó una instalación temporal
+  con datos sintéticos; `konto_dev` no se tocó.
+
+Archivos que conviene revisar antes del commit:
+
+- `migrations/0012_ligas_de_cfdi.sql`, `0013_recurrentes_y_topes.sql` y `0014_endurecimiento_de_permisos.sql`.
+- `docs/DECISIONS.md`, de D-079 a D-085.
+- Parte A: `internal/cfdi/payments.go`, `internal/ledger/cfdi_links.go` y `cfdi_allocation.go`.
+- Análisis: `internal/insights/`, `internal/ledger/recurring.go`, `fixed.go`, `ant.go`, `leaks.go`, `budgets.go`,
+  `dashboard.go` y `analysis_alerts.go`; `internal/alerts/analysis.go` y `internal/notify/analysis.go`.
+- Huérfanos: `internal/files/orphans.go` e `internal/cli/maintenance.go`.
+- `deploy/nginx/konto-test.sicrat.com.conf`: el límite general de la API (D-085). Se aplica al instalar en el VPS.
+- Frontend: `web/src/pages/home/`, `leaks/`, `budgets/`, `fixed/`, `cfdi/` y `movements/`.
+
+Mensaje de commit sugerido:
+
+```
+Etapa 8: facturas con varios pagos, fugas, tablero y topes
+
+- CFDI con ligas de muchos a muchos (migración 0012): reparto de
+  un depósito entre facturas, parcialidades, pago en otra moneda
+  con su equivalencia y aviso de saldo anterior que no cuadra.
+- Barrido de archivos cifrados huérfanos en konto maintenance.
+- Recurrentes detectados por el worker, gastos fijos, gasto
+  hormiga con umbral por espacio y fugas del mes (migración 0013).
+- Tablero principal con filtros, periodo anterior y gráficas en
+  SVG propio, cargadas solo en su sección.
+- Topes por categoría con avisos al 80 % y al 100 %, avisos de
+  recurrentes y resumen semanal; Mis avisos con cuatro tipos.
+- Revisión de permisos de todas las rutas (migración 0014) y
+  límite general de la API en Nginx.
+- Pruebas de rendimiento y de punta a punta; versión 0.8.0.
+```
+
+Etiqueta sugerida: `v0.8.0`.
+
+### 5. Pendientes y dudas
+
+Resueltos en esta etapa (venían de la etapa 7):
+
+- **Archivos cifrados huérfanos:** los barre `konto maintenance` (D-080).
+- **Un depósito que paga varias facturas:** ya se reparte entre ellas (D-079).
+
+Dudas para ti (ninguna bloquea el commit):
+
+- **¿El Editor puede actuar sobre lo que subió otra persona?** Hoy revisa, confirma o descarta cualquier
+  importación y liga o ignora cualquier CFDI (D-071, D-076, D-085). Si prefieres que solo toque lo suyo, es un
+  cambio chico.
+- **¿Dónde va la copia de los respaldos fuera del VPS?** Sigue pendiente.
+- **El proveedor de correo** para el VPS sigue pendiente.
+
+Pendientes:
+
+- **Instalación en el VPS** (etapa de cierre): migraciones `0012` a `0014`, el sitio de Nginx con el límite general
+  de la API y lo que ya estaba pendiente de probar allá (la subida de CFDI con el tope de 20 MB de Nginx, el respaldo
+  con el `age` de Ubuntu, Poppler y Tesseract).
+- **El resumen semanal de un lunes en que el worker no corrió** no se manda después (D-082).
+- **La dirección IP de un intento de acceso** la escribe la aplicación; la base no la puede comprobar (D-085).
+
+Siguiente etapa: la de cierre (instalación en el VPS, producción en `konto.sicrat.com` y versión 1.0.0). Su prompt
+se escribe al terminar esta.

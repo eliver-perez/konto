@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -9,9 +10,9 @@ import (
 	"github.com/eliver-perez/konto/internal/testdb"
 )
 
-// Pruebas de las tablas de CFDI (migración 0011, D-076): los RFC del espacio los administra su
-// Titular, un CFDI es dato del espacio, un UUID está una vez por espacio, los XML no se borran y
-// las reglas de la liga con los movimientos.
+// Pruebas de las tablas de CFDI (migraciones 0011 y 0012, D-076 y D-079): los RFC del espacio los
+// administra su Titular, un CFDI es dato del espacio, un UUID está una vez por espacio, los XML no
+// se borran, las reglas de las ligas con los movimientos y el estado que sigue a lo aplicado.
 
 // insertCFDIFile crea con el rol dueño el archivo cifrado de un XML en un espacio del cliente A.
 // Devuelve su identificador.
@@ -155,163 +156,360 @@ func TestCFDIDocumentsAreSpaceData(t *testing.T) {
 	}
 }
 
-// TestCFDILinkRules comprueba las reglas de la liga: ligar a un movimiento deja el CFDI «ligado»,
-// un movimiento se liga con un solo CFDI, sin sentido no se liga, una PPD puede quedar ligada por
-// sus complementos sin movimiento, al borrar el movimiento el CFDI se suelta y no se liga uno
+// insertLink es la sentencia con la que las pruebas ligan a mano una factura con un movimiento:
+// cliente, espacio, factura, movimiento, lo aplicado y lo que toma del movimiento.
+const insertLink = `
+	INSERT INTO cfdi_links (
+		client_id,
+		space_id,
+		document_id,
+		transaction_id,
+		applied_cents,
+		transaction_cents,
+		equivalence,
+		source
+	)
+	VALUES ($1, $2, $3, $4, $5, $6, 1, 'manual')`
+
+// cfdiStatus lee con el rol dueño el estado de un CFDI.
+func cfdiStatus(t *testing.T, database *testdb.Database, document string) string {
+	t.Helper()
+	return ownerValue[string](t, database, `SELECT status FROM cfdi_documents WHERE id = $1`, document)
+}
+
+// refreshCFDI recalcula, como el Editor, el estado de unos CFDI.
+func refreshCFDI(t *testing.T, database *testdb.Database, data ledgerFixture, documents ...string) {
+	t.Helper()
+	if _, err := run(database, data.clientA, data.memberA, `SELECT konto_cfdi_refresh($1::uuid[])`, documents); err != nil {
+		t.Fatalf("el Editor debía poder recalcular el estado de los CFDI: %v", err)
+	}
+}
+
+// TestCFDILinkRules comprueba las reglas de las ligas (D-079): el Editor liga movimientos que no
+// capturó, una factura se liga con varios movimientos y un movimiento con varias facturas, pero la
+// misma pareja una sola vez a mano; una liga manual lleva factura y una de complemento su
+// documento relacionado; el Lector no liga; el movimiento de una liga no cambia; al borrar el
+// movimiento se quitan sus ligas y la factura recalcula su estado; no se liga un movimiento
 // borrado ni uno de otro espacio (KT012).
 func TestCFDILinkRules(t *testing.T) {
 	database := testdb.New(t)
 	data := seedLedger(t, database)
-	transaction := ownerValue[string](t, database, insertExpense+` RETURNING id::text`, data.clientA, data.home, data.cash, data.groceries)
+	first := ownerValue[string](t, database, insertExpense+` RETURNING id::text`, data.clientA, data.home, data.cash, data.groceries)
+	second := ownerValue[string](t, database, insertExpense+` RETURNING id::text`, data.clientA, data.home, data.cash, data.groceries)
 	pue := newCFDI(t, database, data, "AAAAAAAA-0000-4000-8000-000000000010", "PUE", "received", "pending")
 	other := newCFDI(t, database, data, "AAAAAAAA-0000-4000-8000-000000000011", "PUE", "received", "pending")
-	unknown := newCFDI(t, database, data, "AAAAAAAA-0000-4000-8000-000000000012", "PUE", nil, "pending")
-	ppd := newCFDI(t, database, data, "AAAAAAAA-0000-4000-8000-000000000013", "PPD", "issued", "pending")
 
-	const link = `
-		UPDATE cfdi_documents
-		SET
-			transaction_id = $2,
-			status = $3
-		WHERE id = $1`
-	if _, err := run(database, data.clientA, data.memberA, link, pue, transaction, "pending"); db.ErrorCode(err) != stateCheck {
-		t.Errorf("un CFDI con movimiento debía estar ligado: %v", err)
+	// Una factura con dos movimientos y un movimiento con dos facturas.
+	if _, err := run(database, data.clientA, data.memberA, insertLink, data.clientA, data.home, pue, first, 6000, 6000); err != nil {
+		t.Fatalf("el Editor debía ligar la factura a un movimiento que no capturó: %v", err)
 	}
-	if _, err := run(database, data.clientA, data.memberA, link, pue, transaction, "linked"); err != nil {
-		t.Fatalf("el Editor debía ligar el CFDI a un movimiento que no capturó: %v", err)
+	if _, err := run(database, data.clientA, data.memberA, insertLink, data.clientA, data.home, pue, second, 4000, 4000); err != nil {
+		t.Fatalf("una factura PUE debía poder ligarse con un segundo movimiento: %v", err)
 	}
-	if _, err := run(database, data.clientA, data.ownerA, link, other, transaction, "linked"); db.ErrorCode(err) != stateUnique {
-		t.Errorf("un movimiento no debía ligarse con dos CFDI: %v", err)
+	if _, err := run(database, data.clientA, data.ownerA, insertLink, data.clientA, data.home, other, first, 4000, 4000); err != nil {
+		t.Fatalf("un movimiento debía poder ligarse con una segunda factura: %v", err)
 	}
-	if _, err := run(database, data.clientA, data.ownerA, link, unknown, nil, "linked"); db.ErrorCode(err) != stateCheck {
-		t.Errorf("una factura PUE no debía quedar ligada sin movimiento: %v", err)
+	if _, err := run(database, data.clientA, data.ownerA, insertLink, data.clientA, data.home, pue, first, 100, 100); db.ErrorCode(err) != stateUnique {
+		t.Errorf("la misma factura y el mismo movimiento no debían ligarse dos veces a mano: %v", err)
 	}
-	if _, err := run(database, data.clientA, data.ownerA, `UPDATE cfdi_documents SET status = 'linked' WHERE id = $1`, ppd); err != nil {
-		t.Errorf("una factura PPD saldada debía poder quedar ligada sin movimiento: %v", err)
+	if _, err := run(database, data.clientA, data.ownerA, insertLink, data.clientA, data.home, nil, first, 100, 100); db.ErrorCode(err) != stateCheck {
+		t.Errorf("una liga manual sin factura debía rechazarse: %v", err)
 	}
-	second := ownerValue[string](t, database, insertExpense+` RETURNING id::text`, data.clientA, data.home, data.cash, data.groceries)
-	if _, err := run(database, data.clientA, data.ownerA, link, unknown, second, "linked"); db.ErrorCode(err) != stateCheck {
-		t.Errorf("un CFDI sin sentido no debía ligarse: %v", err)
+	const complementWithoutLine = `
+		INSERT INTO cfdi_links (client_id, space_id, document_id, transaction_id, applied_cents, transaction_cents, equivalence, source)
+		VALUES ($1, $2, $3, $4, 100, 100, 1, 'complement')`
+	if _, err := run(database, data.clientA, data.ownerA, complementWithoutLine, data.clientA, data.home, other, second); db.ErrorCode(err) != stateCheck {
+		t.Errorf("una liga de complemento sin su documento relacionado debía rechazarse: %v", err)
 	}
-
-	// Al borrar el movimiento, el CFDI vuelve a pendiente.
-	if _, err := run(database, data.clientA, data.ownerA, `UPDATE transactions SET deleted_at = now() WHERE id = $1`, transaction); err != nil {
-		t.Fatalf("la Titular debía borrar el movimiento: %v", err)
+	if _, err := run(database, data.clientA, data.ownerA, insertLink, data.clientA, data.home, other, second, 0, 0); db.ErrorCode(err) != stateCheck {
+		t.Errorf("una liga sin importes debía rechazarse: %v", err)
 	}
-	status := ownerValue[string](t, database, `
-		SELECT status || ':' || coalesce(transaction_id::text, '-')
-		FROM cfdi_documents
-		WHERE id = $1`, pue)
-	if status != "pending:-" {
-		t.Errorf("al borrar el movimiento, el CFDI debía soltarse y quedar pendiente: %s", status)
+	if got := visibleSpaces(t, database, data.clientA, data.carla, "cfdi_links"); len(got) != 0 {
+		t.Errorf("Carla, sin rol en «Casa», no debía ver sus ligas: %v", got)
+	}
+	if _, err := run(database, data.clientA, data.ownerA, `UPDATE cfdi_links SET transaction_id = $1`, second); db.ErrorCode(err) != stateDenied {
+		t.Errorf("el movimiento de una liga no debía poder cambiarse: %v", err)
+	}
+	if affected, err := run(database, data.clientA, data.memberA, `UPDATE cfdi_links SET applied_cents = 5000, transaction_cents = 5000 WHERE document_id = $1 AND transaction_id = $2`, pue, first); err != nil || affected != 1 {
+		t.Errorf("el Editor debía poder corregir el importe de una liga: %d %v", affected, err)
 	}
 
-	// No se liga un movimiento borrado ni uno de otro espacio, aunque quien liga pueda verlo.
-	if _, err := run(database, data.clientA, data.ownerA, link, other, transaction, "linked"); db.ErrorCode(err) != "KT012" {
-		t.Errorf("un CFDI no debía ligarse con un movimiento borrado: %v", err)
-	}
+	// El Lector («Negocio» para Luis) no liga.
 	businessCash := spaceValue(t, database, `SELECT id::text FROM accounts WHERE space_id = $1 AND kind = 'cash'`, data.business)
 	businessGroceries := spaceValue(t, database, `SELECT id::text FROM categories WHERE space_id = $1 AND name = 'Supermercado'`, data.business)
 	elsewhere := ownerValue[string](t, database, insertExpense+` RETURNING id::text`, data.clientA, data.business, businessCash, businessGroceries)
-	if _, err := run(database, data.clientA, data.ownerA, link, other, elsewhere, "linked"); db.ErrorCode(err) != "KT012" {
-		t.Errorf("un CFDI no debía ligarse con un movimiento de otro espacio: %v", err)
+	businessFile := insertCFDIFile(t, database, data, data.business)
+	businessInvoice := ownerValue[string](t, database, insertCFDI, data.clientA, data.business, "AAAAAAAA-0000-4000-8000-000000000012", businessFile, "PUE", "received", "pending")
+	if _, err := run(database, data.clientA, data.memberA, insertLink, data.clientA, data.business, businessInvoice, elsewhere, 100, 100); db.ErrorCode(err) != stateDenied {
+		t.Errorf("el Lector no debía ligar: %v", err)
+	}
+
+	// Lo aplicado decide el estado: 5,000 + 4,000 de 116,000 es pagada en parte.
+	refreshCFDI(t, database, data, pue, other)
+	if got := cfdiStatus(t, database, pue); got != "partial" {
+		t.Errorf("con parte aplicada la factura debía quedar pagada en parte: %s", got)
+	}
+
+	// Al borrar el primer movimiento se quitan sus ligas; la factura conserva la del segundo.
+	if _, err := run(database, data.clientA, data.ownerA, `UPDATE transactions SET deleted_at = now() WHERE id = $1`, first); err != nil {
+		t.Fatalf("la Titular debía borrar el movimiento: %v", err)
+	}
+	links := ownerValue[int](t, database, `SELECT count(*)::int FROM cfdi_links WHERE transaction_id = $1`, first)
+	if links != 0 {
+		t.Errorf("al borrar el movimiento debían quitarse sus %d ligas", links)
+	}
+	if got := cfdiStatus(t, database, other); got != "pending" {
+		t.Errorf("sin ligas la otra factura debía volver a pendiente: %s", got)
+	}
+	if got := cfdiStatus(t, database, pue); got != "partial" {
+		t.Errorf("la factura debía seguir pagada en parte por su segundo movimiento: %s", got)
+	}
+
+	// No se liga un movimiento borrado ni uno de otro espacio, aunque quien liga pueda verlo.
+	if _, err := run(database, data.clientA, data.ownerA, insertLink, data.clientA, data.home, other, first, 100, 100); db.ErrorCode(err) != "KT012" {
+		t.Errorf("no debía ligarse un movimiento borrado: %v", err)
+	}
+	if _, err := run(database, data.clientA, data.ownerA, insertLink, data.clientA, data.home, other, elsewhere, 100, 100); db.ErrorCode(err) != "KT012" {
+		t.Errorf("no debía ligarse un movimiento de otro espacio: %v", err)
 	}
 }
 
-// TestCFDIPaymentSettlement comprueba konto_cfdi_settled: una factura PPD sin pagos no está
-// saldada; con un pago parcial tampoco; con el saldo en cero, sí, salvo que se ignore el
-// complemento. Al borrar el movimiento que se
-// ligó a mano a una PPD saldada, la factura sigue ligada por sus complementos.
-func TestCFDIPaymentSettlement(t *testing.T) {
+// insertPaymentDocument da de alta un complemento de pago en «Casa»: cliente, espacio, UUID y
+// archivo.
+const insertPaymentDocument = `
+	INSERT INTO cfdi_documents (
+		client_id,
+		space_id,
+		uuid,
+		version,
+		kind,
+		issuer_rfc,
+		receiver_rfc,
+		issue_date,
+		currency,
+		payment_date,
+		payment_currency,
+		payment_amount_cents,
+		file_id,
+		direction
+	)
+	VALUES ($1, $2, $3, '4.0', 'P', 'ROPR800101ZZ9', 'CLI900101ZZ8', '2026-12-01', 'XXX', '2026-11-30', 'MXN', 116000, $4, 'issued')
+	RETURNING id::text`
+
+// insertPaymentLine guarda un documento relacionado de un complemento: cliente, espacio,
+// complemento, posición (también la parcialidad), factura, saldo anterior, pagado e insoluto.
+const insertPaymentLine = `
+	INSERT INTO cfdi_payments (
+		client_id,
+		space_id,
+		payment_document_id,
+		position,
+		related_uuid,
+		related_document_id,
+		payment_date,
+		currency,
+		installment,
+		previous_balance_cents,
+		paid_cents,
+		balance_cents,
+		payment_number,
+		payment_currency,
+		payment_amount_cents,
+		payment_exchange_rate,
+		equivalence
+	)
+	VALUES ($1, $2, $3, $4, 'AAAAAAAA-0000-4000-8000-000000000020', $5, '2026-11-30', 'MXN', $4, $6, $7, $8,
+		1, 'MXN', $7, 1, 1)
+	RETURNING id::text`
+
+// TestCFDIAppliedAndStatus comprueba konto_cfdi_applied y konto_cfdi_refresh: una factura PPD
+// sin pagos está pendiente; con un pago parcial, pagada en parte; con lo pagado igual al total,
+// ligada. Un complemento ignorado o con error no cuenta. Un complemento queda ligado cuando cada
+// pago tiene su movimiento. Una liga manual también suma, y al borrar su movimiento deja de
+// sumar.
+func TestCFDIAppliedAndStatus(t *testing.T) {
 	database := testdb.New(t)
 	data := seedLedger(t, database)
 	invoice := newCFDI(t, database, data, "AAAAAAAA-0000-4000-8000-000000000020", "PPD", "issued", "pending")
-	file := insertCFDIFile(t, database, data, data.home)
-	const insertPaymentDocument = `
-		INSERT INTO cfdi_documents (
-			client_id,
-			space_id,
-			uuid,
-			version,
-			kind,
-			issuer_rfc,
-			receiver_rfc,
-			issue_date,
-			currency,
-			payment_date,
-			payment_currency,
-			payment_amount_cents,
-			file_id,
-			direction
-		)
-		VALUES ($1, $2, 'AAAAAAAA-0000-4000-8000-000000000021', '4.0', 'P', 'ROPR800101ZZ9', 'CLI900101ZZ8',
-			'2026-12-01', 'XXX', '2026-11-30', 'MXN', 116000, $3, 'issued')
-		RETURNING id::text`
-	payment := ownerValue[string](t, database, insertPaymentDocument, data.clientA, data.home, file)
+	payment := ownerValue[string](t, database, insertPaymentDocument, data.clientA, data.home,
+		"AAAAAAAA-0000-4000-8000-000000000021", insertCFDIFile(t, database, data, data.home))
 
-	settled := func() bool {
+	applied := func() int64 {
 		t.Helper()
-		var result bool
+		var result int64
 		err := asUser(database, data.clientA, data.memberA, func(tx pgx.Tx) error {
-			return tx.QueryRow(t.Context(), `SELECT konto_cfdi_settled($1, 116000)`, invoice).Scan(&result)
+			return tx.QueryRow(t.Context(), `SELECT konto_cfdi_applied($1)`, invoice).Scan(&result)
 		})
 		if err != nil {
-			t.Fatalf("no se pudo revisar si la factura está saldada: %v", err)
+			t.Fatalf("no se pudo leer lo aplicado a la factura: %v", err)
 		}
 		return result
 	}
-	if settled() {
-		t.Error("una factura sin pagos no debía estar saldada")
+	check := func(wantApplied int64, wantStatus string, when string) {
+		t.Helper()
+		refreshCFDI(t, database, data, invoice, payment)
+		if got := applied(); got != wantApplied {
+			t.Errorf("%s: lo aplicado debía ser %d y fue %d", when, wantApplied, got)
+		}
+		if got := cfdiStatus(t, database, invoice); got != wantStatus {
+			t.Errorf("%s: la factura debía quedar %s y quedó %s", when, wantStatus, got)
+		}
 	}
-	const insertPayment = `
-		INSERT INTO cfdi_payments (
-			client_id,
-			space_id,
-			payment_document_id,
-			position,
-			related_uuid,
-			related_document_id,
-			payment_date,
-			currency,
-			installment,
-			previous_balance_cents,
-			paid_cents,
-			balance_cents
-		)
-		VALUES ($1, $2, $3, $4, 'AAAAAAAA-0000-4000-8000-000000000020', $5, '2026-11-30', 'MXN', $4, $6, $7, $8)`
-	if _, err := run(database, data.clientA, data.memberA, insertPayment, data.clientA, data.home, payment, 1, invoice, 116000, 50000, 66000); err != nil {
-		t.Fatalf("el Editor debía registrar el pago: %v", err)
-	}
-	if settled() {
-		t.Error("con un pago parcial la factura no debía estar saldada")
-	}
-	if _, err := run(database, data.clientA, data.memberA, insertPayment, data.clientA, data.home, payment, 2, invoice, 66000, 66000, 0); err != nil {
-		t.Fatalf("el Editor debía registrar el segundo pago: %v", err)
-	}
-	if !settled() {
-		t.Error("con el saldo en cero la factura debía estar saldada")
-	}
-	// Un complemento ignorado (cancelado o ajeno) no salda la factura.
-	ownerExec(t, database, `UPDATE cfdi_documents SET status = 'ignored' WHERE id = $1`, payment)
-	if settled() {
-		t.Error("con su complemento ignorado la factura no debía estar saldada")
-	}
-	ownerExec(t, database, `UPDATE cfdi_documents SET status = 'pending' WHERE id = $1`, payment)
+	check(0, "pending", "sin pagos")
 
-	// Ligada a mano a un movimiento que luego se borra: sigue ligada por sus complementos.
-	transaction := ownerValue[string](t, database, `
+	var lines []string
+	add := func(position int, previous, paid, balance int64) {
+		t.Helper()
+		var line string
+		err := asUser(database, data.clientA, data.memberA, func(tx pgx.Tx) error {
+			return tx.QueryRow(t.Context(), insertPaymentLine, data.clientA, data.home, payment, position, invoice, previous, paid, balance).Scan(&line)
+		})
+		if err != nil {
+			t.Fatalf("el Editor debía registrar el pago %d: %v", position, err)
+		}
+		lines = append(lines, line)
+	}
+	add(1, 116000, 50000, 66000)
+	check(50000, "partial", "con un pago parcial")
+	add(2, 66000, 66000, 0)
+	check(116000, "linked", "con lo pagado igual al total")
+	if got := cfdiStatus(t, database, payment); got != "pending" {
+		t.Errorf("un complemento sin movimiento debía quedar pendiente: %s", got)
+	}
+
+	// Ignorado o con error, el complemento no cuenta.
+	ownerExec(t, database, `UPDATE cfdi_documents SET status = 'ignored' WHERE id = $1`, payment)
+	check(0, "pending", "con el complemento ignorado")
+	ownerExec(t, database, `UPDATE cfdi_documents SET status = 'pending', payment_error = 'No cuadra.' WHERE id = $1`, payment)
+	check(0, "pending", "con el complemento con error")
+	ownerExec(t, database, `UPDATE cfdi_documents SET payment_error = NULL WHERE id = $1`, payment)
+
+	// Con un movimiento para cada pago, el complemento queda ligado; la factura no suma dos veces.
+	deposit := ownerValue[string](t, database, `
 		INSERT INTO transactions (client_id, space_id, account_id, date, direction, amount_cents, type, category_id, source, status)
 		VALUES ($1, $2, $3, '2026-11-30', 'in', 116000, 'income', $4, 'manual', 'confirmed')
 		RETURNING id::text`, data.clientA, data.home, data.cash, data.salary)
-	ownerExec(t, database, `UPDATE cfdi_documents SET transaction_id = $2, status = 'linked' WHERE id = $1`, invoice, transaction)
-	if _, err := run(database, data.clientA, data.ownerA, `UPDATE transactions SET deleted_at = now() WHERE id = $1`, transaction); err != nil {
+	const complementLink = `
+		INSERT INTO cfdi_links (client_id, space_id, document_id, transaction_id, applied_cents, transaction_cents, equivalence, source, payment_line_id)
+		VALUES ($1, $2, $3, $4, $5, $5, 1, 'complement', $6)`
+	if _, err := run(database, data.clientA, data.memberA, complementLink, data.clientA, data.home, invoice, deposit, 50000, lines[0]); err != nil {
+		t.Fatalf("el Editor debía ligar el primer pago: %v", err)
+	}
+	refreshCFDI(t, database, data, payment)
+	if got := cfdiStatus(t, database, payment); got != "pending" {
+		t.Errorf("con un pago sin movimiento el complemento debía seguir pendiente: %s", got)
+	}
+	if _, err := run(database, data.clientA, data.memberA, complementLink, data.clientA, data.home, invoice, deposit, 66000, lines[1]); err != nil {
+		t.Fatalf("el Editor debía ligar el segundo pago: %v", err)
+	}
+	if _, err := run(database, data.clientA, data.memberA, complementLink, data.clientA, data.home, invoice, deposit, 66000, lines[1]); db.ErrorCode(err) != stateUnique {
+		t.Errorf("un pago no debía ligarse con dos movimientos: %v", err)
+	}
+	check(116000, "linked", "con los pagos ligados")
+	if got := cfdiStatus(t, database, payment); got != "linked" {
+		t.Errorf("con todos sus pagos ligados el complemento debía quedar ligado: %s", got)
+	}
+
+	// Una liga manual suma; al borrar su movimiento deja de sumar y el complemento se suelta.
+	ownerExec(t, database, `UPDATE cfdi_documents SET status = 'ignored' WHERE id = $1`, payment)
+	if _, err := run(database, data.clientA, data.ownerA, insertLink, data.clientA, data.home, invoice, deposit, 116000, 116000); err != nil {
+		t.Fatalf("la Titular debía ligar a mano la factura: %v", err)
+	}
+	check(116000, "linked", "con la liga manual")
+	if _, err := run(database, data.clientA, data.ownerA, `UPDATE transactions SET deleted_at = now() WHERE id = $1`, deposit); err != nil {
 		t.Fatalf("la Titular debía borrar el movimiento: %v", err)
 	}
-	status := ownerValue[string](t, database, `
-		SELECT status || ':' || coalesce(transaction_id::text, '-')
-		FROM cfdi_documents
-		WHERE id = $1`, invoice)
-	if status != "linked:-" {
-		t.Errorf("la PPD saldada debía seguir ligada por sus complementos: %s", status)
+	if got := cfdiStatus(t, database, invoice); got != "pending" {
+		t.Errorf("al borrar el movimiento la factura debía volver a pendiente: %s", got)
+	}
+	if got := cfdiStatus(t, database, payment); got != "ignored" {
+		t.Errorf("un complemento ignorado debía seguir ignorado: %s", got)
+	}
+}
+
+// TestCFDILinksMigration comprueba la migración 0012 sobre CFDI de la etapa 7: la factura ligada
+// conserva su liga (por su total, contra todo el movimiento); el complemento ligado reparte su
+// movimiento entre sus pagos, también el de una factura que no está en Konto; los pagos guardan
+// su Pago; y cada CFDI toma el estado de lo aplicado: una PPD que la 0011 daba por saldada con un
+// saldo insoluto en cero, pero con pagos que no cubren su total, queda pagada en parte.
+func TestCFDILinksMigration(t *testing.T) {
+	database := migratedUpTo(t, 11)
+	data := seedLedger(t, database)
+	const insertOldCFDI = `
+		INSERT INTO cfdi_documents (
+			client_id, space_id, uuid, version, kind, issuer_rfc, receiver_rfc, issue_date, currency,
+			subtotal_cents, taxes_cents, total_cents, payment_method, file_id, direction, status, transaction_id
+		)
+		VALUES ($1, $2, $3, '4.0', 'I', 'ROPR800101ZZ9', 'CLI900101ZZ8', '2026-11-10', 'MXN', 100000, 16000, 116000,
+			$4, $5, 'issued', $6, $7)
+		RETURNING id::text`
+	income := func(amount int64) string {
+		return ownerValue[string](t, database, `
+			INSERT INTO transactions (client_id, space_id, account_id, date, direction, amount_cents, type, category_id, source, status)
+			VALUES ($1, $2, $3, '2026-11-30', 'in', $4, 'income', $5, 'manual', 'confirmed')
+			RETURNING id::text`, data.clientA, data.home, data.cash, amount, data.salary)
+	}
+	file := func() string { return insertCFDIFile(t, database, data, data.home) }
+
+	// Una factura PUE ligada a un depósito con comisión (115,000 de 116,000).
+	deposit := income(115000)
+	pue := ownerValue[string](t, database, insertOldCFDI, data.clientA, data.home, "AAAAAAAA-0000-4000-8000-000000000030", "PUE", file(), "linked", deposit)
+	// Dos PPD: una con un pago parcial y otra que su complemento deja en cero sin cubrir el total.
+	partial := ownerValue[string](t, database, insertOldCFDI, data.clientA, data.home, "AAAAAAAA-0000-4000-8000-000000000031", "PPD", file(), "pending", nil)
+	short := ownerValue[string](t, database, insertOldCFDI, data.clientA, data.home, "AAAAAAAA-0000-4000-8000-000000000032", "PPD", file(), "linked", nil)
+	// Un complemento ligado a un depósito de 100,000: 50,000 a la primera PPD, 16,000 a la segunda y
+	// 34,000 a una factura que no está en Konto.
+	transfer := income(100000)
+	const insertOldPayment = `
+		INSERT INTO cfdi_documents (
+			client_id, space_id, uuid, version, kind, issuer_rfc, receiver_rfc, issue_date, currency,
+			payment_date, payment_currency, payment_amount_cents, file_id, direction, status, transaction_id
+		)
+		VALUES ($1, $2, 'AAAAAAAA-0000-4000-8000-000000000033', '4.0', 'P', 'ROPR800101ZZ9', 'CLI900101ZZ8', '2026-12-01',
+			'XXX', '2026-11-30', 'MXN', 100000, $3, 'issued', 'linked', $4)
+		RETURNING id::text`
+	payment := ownerValue[string](t, database, insertOldPayment, data.clientA, data.home, file(), transfer)
+	const insertOldLine = `
+		INSERT INTO cfdi_payments (
+			client_id, space_id, payment_document_id, position, related_uuid, related_document_id, payment_date,
+			currency, installment, previous_balance_cents, paid_cents, balance_cents
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, '2026-11-30', 'MXN', 1, $7, $8, $9)`
+	ownerExec(t, database, insertOldLine, data.clientA, data.home, payment, 1, "AAAAAAAA-0000-4000-8000-000000000031", partial, 116000, 50000, 66000)
+	ownerExec(t, database, insertOldLine, data.clientA, data.home, payment, 2, "AAAAAAAA-0000-4000-8000-000000000032", short, 16000, 16000, 0)
+	ownerExec(t, database, insertOldLine, data.clientA, data.home, payment, 3, "AAAAAAAA-0000-4000-8000-000000000039", nil, 34000, 34000, 0)
+
+	finishMigrations(t, database)
+
+	const readLinks = `
+		SELECT string_agg(
+			concat_ws(':', coalesce(l.document_id::text, '-'), l.transaction_id, l.applied_cents, l.transaction_cents, l.source),
+			' ' ORDER BY l.source DESC, l.applied_cents DESC
+		)
+		FROM cfdi_links l`
+	want := strings.Join([]string{
+		pue + ":" + deposit + ":116000:115000:manual",
+		partial + ":" + transfer + ":50000:50000:complement",
+		"-:" + transfer + ":34000:34000:complement",
+		short + ":" + transfer + ":16000:16000:complement",
+	}, " ")
+	if got := ownerValue[string](t, database, readLinks); got != want {
+		t.Errorf("las ligas migradas no son las esperadas:\n got %s\nwant %s", got, want)
+	}
+	statuses := map[string]string{pue: "linked", partial: "partial", short: "partial", payment: "linked"}
+	for document, wantStatus := range statuses {
+		if got := cfdiStatus(t, database, document); got != wantStatus {
+			t.Errorf("el CFDI %s debía quedar %s y quedó %s", document, wantStatus, got)
+		}
+	}
+	const readPayments = `
+		SELECT string_agg(
+			concat_ws(':', payment_number, payment_currency, payment_amount_cents, payment_exchange_rate::text, equivalence::text),
+			' ' ORDER BY position
+		)
+		FROM cfdi_payments`
+	wantPayments := "1:MXN:100000:1.000000:1.0000000000 1:MXN:100000:1.000000:1.0000000000 1:MXN:100000:1.000000:1.0000000000"
+	if got := ownerValue[string](t, database, readPayments); got != wantPayments {
+		t.Errorf("los pagos migrados no guardaron su Pago:\n got %s\nwant %s", got, wantPayments)
 	}
 }

@@ -4,7 +4,9 @@
 
 import {
   CardIcon,
+  DropIcon,
   FileIcon,
+  GaugeIcon,
   HomeIcon,
   type IconComponent,
   InboxIcon,
@@ -12,6 +14,7 @@ import {
   ListIcon,
   LogIcon,
   PlusIcon,
+  RepeatIcon,
   ShieldIcon,
   SlidersIcon,
   UploadIcon,
@@ -51,6 +54,9 @@ export const MAIN_SECTIONS: ReadonlyArray<NavSection> = [
 export const FINANCE_SECTIONS: ReadonlyArray<NavSection> = [
   { to: "/cuentas", label: "Cuentas", icon: WalletIcon },
   { to: "/ingresos", label: "Ingresos", icon: IncomeIcon },
+  { to: "/gastos-fijos", label: "Gastos fijos", icon: RepeatIcon },
+  { to: "/fugas", label: "Fugas del mes", icon: DropIcon },
+  { to: "/topes", label: "Topes", icon: GaugeIcon },
   { to: "/importaciones", label: "Importaciones", icon: UploadIcon },
   { to: "/por-identificar", label: "Por identificar", icon: InboxIcon },
   { to: "/cfdi", label: "CFDI", icon: FileIcon },

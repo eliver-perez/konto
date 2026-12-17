@@ -1,26 +1,24 @@
 import { ButtonLink } from "../components/ButtonLink";
 import { Card } from "../components/Card";
-import { ErrorState } from "../components/ErrorState";
-import { NoSpace } from "../components/NoSpace";
 import { PageHeader } from "../components/PageHeader";
-import { CardPayments } from "./home/CardPayments";
-import { MonthDashboard } from "./home/MonthDashboard";
-import { spaceRoleLabel } from "../lib/labels";
 import { settingsSections } from "../navigation";
 import { useSession } from "../session/SessionContext";
 import { useSpaces } from "../spaces/SpaceContext";
+import { CardPayments } from "./home/CardPayments";
+import { Dashboard } from "./home/Dashboard";
+import { FixedCard } from "./home/FixedCard";
+import { WelcomeCard } from "./home/WelcomeCard";
 
 /**
- * Inicio: da la bienvenida, dice en qué espacio está el usuario y con qué rol, muestra los pagos
- * de tarjeta pendientes y el tablero provisional del mes (ingresos, gastos y gasto por
- * categoría) y deja a la mano la configuración que le toca. El tablero completo y las fugas llegan en la etapa 8.
+ * Inicio: el saludo con los accesos rápidos y, con un espacio abierto, el tablero principal
+ * (sección 12.5). Arriba va lo que no depende de los filtros (los pagos de tarjeta por hacer y
+ * los compromisos fijos del mes); debajo, los filtros globales y todo lo que filtran. Al final,
+ * la configuración que le toca al usuario.
  */
 export function HomePage() {
   const { session } = useSession();
-  const { current, loading, error, reload } = useSpaces();
-  const user = session.user;
-  const firstName = user?.name.split(" ")[0] ?? "";
-  const settings = settingsSections(user, current);
+  const { current } = useSpaces();
+  const settings = settingsSections(session.user, current);
 
   return (
     <div className="page">
@@ -28,46 +26,21 @@ export function HomePage() {
         title="Inicio"
         lead={session.client?.name}
       />
-      <Card title={firstName === "" ? "Te damos la bienvenida" : `Hola, ${firstName}`}>
-        {current !== null && (
-          <p>
-            Estás en el espacio <strong>{current.name}</strong>, con el rol de{" "}
-            <strong>{spaceRoleLabel(current.role)}</strong>.
-          </p>
-        )}
-        {current === null && error !== null && (
-          <ErrorState
-            message={error.message}
-            onRetry={reload}
-          />
-        )}
-        {current === null && error === null && !loading && session.client !== null && <NoSpace />}
-        {current === null && (
-          <p className="muted">
-            Mientras tanto puedes cuidar tu acceso: cambia tu contraseña, activa la verificación en
-            dos pasos y revisa tus sesiones abiertas.
-          </p>
-        )}
-        <div className="cluster">
-          <ButtonLink to="/cuenta">Ir a Mi cuenta</ButtonLink>
-          {user?.is_superadmin && (
-            <ButtonLink
-              to="/admin"
-              variant="secondary"
-            >
-              Panel de administración
-            </ButtonLink>
-          )}
-        </div>
-      </Card>
+      <WelcomeCard />
       {current !== null && (
-        <CardPayments
-          key={`pagos-${current.id}`}
-          space={current}
-        />
+        <div className="dashboard__grid">
+          <CardPayments
+            key={`pagos-${current.id}`}
+            space={current}
+          />
+          <FixedCard
+            key={`fijos-${current.id}`}
+            space={current}
+          />
+        </div>
       )}
       {current !== null && (
-        <MonthDashboard
+        <Dashboard
           key={current.id}
           space={current}
         />

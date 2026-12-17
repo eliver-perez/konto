@@ -597,6 +597,89 @@ describe("mis avisos", () => {
       target: { value: "1" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Guardar" }));
-    expect(await screen.findByText("Avisos de Casa: 1 día antes.")).toBeTruthy();
+    expect(await screen.findByText("Avisos de pago de Casa: 1 día antes.")).toBeTruthy();
+  });
+
+  it("muestra a cada rol sus avisos y guarda las casillas al marcarlas", async () => {
+    const api = fakeApi({
+      "GET /account/notifications": {
+        body: {
+          items: [
+            prefOf(),
+            prefOf({ kind: "budget", days_before: [] }),
+            prefOf({ kind: "recurring", days_before: [] }),
+            prefOf({ kind: "weekly_summary", days_before: [] }),
+            prefOf({ space_id: "e-negocio", space_name: "Negocio", role: "editor" }),
+            prefOf({
+              space_id: "e-negocio",
+              space_name: "Negocio",
+              role: "editor",
+              kind: "budget",
+              available: false,
+              enabled: false,
+              days_before: [],
+            }),
+            prefOf({
+              space_id: "e-negocio",
+              space_name: "Negocio",
+              role: "editor",
+              kind: "recurring",
+              available: false,
+              enabled: false,
+              days_before: [],
+            }),
+            prefOf({
+              space_id: "e-negocio",
+              space_name: "Negocio",
+              role: "editor",
+              kind: "weekly_summary",
+              enabled: false,
+              days_before: [],
+            }),
+          ],
+        },
+      },
+      "PUT /account/notifications/e-casa/weekly_summary": {
+        body: prefOf({ kind: "weekly_summary", enabled: false, days_before: [] }),
+      },
+    });
+    renderWithSession(<NotificationsSection />);
+
+    const casa = within(
+      (await screen.findByRole("heading", { name: "Casa · Titular" })).closest(
+        "section",
+      ) as HTMLElement,
+    );
+    const negocio = within(
+      screen.getByRole("heading", { name: "Negocio · Editor" }).closest("section") as HTMLElement,
+    );
+    expect(casa.getAllByRole("checkbox")).toHaveLength(4);
+    expect(negocio.getAllByRole("checkbox")).toHaveLength(2);
+    expect(negocio.queryByText("Avisarme cuando un tope", { exact: false })).toBeNull();
+    const weekly = negocio.getByRole("checkbox", {
+      name: "Mandarme el resumen semanal los lunes por la mañana",
+    }) as HTMLInputElement;
+    expect(weekly.checked).toBe(false);
+
+    fireEvent.click(
+      casa.getByRole("checkbox", { name: "Mandarme el resumen semanal los lunes por la mañana" }),
+    );
+    expect(await screen.findByText("Resumen semanal de Casa: desactivado.")).toBeTruthy();
+    expect(api.lastCall("PUT /account/notifications/e-casa/weekly_summary").body).toEqual({
+      enabled: false,
+      days_before: [],
+    });
+
+    // Si el servidor rechaza el cambio, la casilla vuelve a como estaba.
+    api.on(
+      "PUT /account/notifications/e-casa/budget",
+      apiError(403, "forbidden", "No tienes permiso para hacer esto."),
+    );
+    const budget = casa.getByRole("checkbox", {
+      name: "Avisarme cuando un tope llegue a su primer aviso y al 100 %",
+    }) as HTMLInputElement;
+    fireEvent.click(budget);
+    expect(await casa.findByText("No tienes permiso para hacer esto.")).toBeTruthy();
+    expect(budget.checked).toBe(true);
   });
 });

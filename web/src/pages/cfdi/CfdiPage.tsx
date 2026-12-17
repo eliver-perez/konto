@@ -15,11 +15,11 @@ import { usePagedList } from "../../hooks/usePagedList";
 import { listCfdi } from "../../lib/cfdiEndpoints";
 import {
   CFDI_DIRECTION_LABELS,
-  CFDI_STATUS_LABELS,
   CFDI_STATUS_TONES,
   cfdiAmount,
   cfdiCounterpart,
   cfdiDate,
+  cfdiStatusLabel,
   cfdiTitle,
 } from "../../lib/cfdiLabels";
 import type {
@@ -137,8 +137,17 @@ export function CfdiPage() {
       header: "Estado",
       render: (item) => (
         <span className="cluster cluster--tight">
-          <Badge tone={CFDI_STATUS_TONES[item.status]}>{CFDI_STATUS_LABELS[item.status]}</Badge>
-          {item.status === "pending" && item.proposal != null && (
+          <Badge tone={CFDI_STATUS_TONES[item.status]}>{cfdiStatusLabel(item)}</Badge>
+          {item.status === "partial" && (
+            <span className="muted">
+              Le faltan{" "}
+              <Money
+                cents={item.balance_cents}
+                currency={item.currency}
+              />
+            </span>
+          )}
+          {item.status !== "linked" && item.status !== "ignored" && item.proposal != null && (
             <span className="muted">Hay un movimiento que coincide</span>
           )}
         </span>

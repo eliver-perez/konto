@@ -35,6 +35,8 @@ const sections = {
   capture: () => import("./sections/capture"),
   income: () => import("./sections/income"),
   cfdi: () => import("./sections/cfdi"),
+  fixed: () => import("./sections/fixed"),
+  analysis: () => import("./sections/analysis"),
 };
 
 /**
@@ -96,6 +98,13 @@ export const SpaceSettingsLayout = page(
 export const AccountPage = page(sections.myAccount, (section) => section.AccountPage);
 export const QuickCapturePage = page(sections.capture, (section) => section.QuickCapturePage);
 export const IncomePage = page(sections.income, (section) => section.IncomePage);
+
+// Gastos fijos.
+export const FixedExpensesPage = page(sections.fixed, (section) => section.FixedExpensesPage);
+
+// Fugas del mes y topes.
+export const BudgetsPage = page(sections.analysis, (section) => section.BudgetsPage);
+export const LeaksPage = page(sections.analysis, (section) => section.LeaksPage);
 
 // CFDI.
 export const CfdiDetailPage = page(sections.cfdi, (section) => section.CfdiDetailPage);

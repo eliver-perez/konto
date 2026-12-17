@@ -68,10 +68,14 @@ type rawPayment struct {
 	Related      []rawRelated `xml:"DoctoRelacionado"`
 }
 
-// rawRelated es un documento relacionado de un pago: la factura que se salda.
+// rawRelated es un documento relacionado de un pago: la factura que se salda. La equivalencia se
+// llama EquivalenciaDR en pagos 2.0 y TipoCambioDR en pagos 1.0; las dos dicen cuántas unidades de
+// la moneda de la factura vale una unidad de la moneda del pago.
 type rawRelated struct {
 	UUID            string `xml:"IdDocumento,attr"`
 	Currency        string `xml:"MonedaDR,attr"`
+	Equivalence     string `xml:"EquivalenciaDR,attr"`
+	ExchangeRateDR  string `xml:"TipoCambioDR,attr"`
 	Installment     string `xml:"NumParcialidad,attr"`
 	PreviousBalance string `xml:"ImpSaldoAnt,attr"`
 	Paid            string `xml:"ImpPagado,attr"`

@@ -85,10 +85,33 @@ func TestPaymentDueAlerts(t *testing.T) {
 	var prefs struct {
 		Items []notificationPrefView `json:"items"`
 	}
+	// Cada espacio trae los cuatro tipos de aviso, en orden: pago, topes, recurrentes y resumen.
 	s.luis.get("/api/v1/account/notifications").expect(http.StatusOK).decode(&prefs)
-	if len(prefs.Items) != 2 || prefs.Items[0].SpaceName != "Casa" || !prefs.Items[0].Available || !prefs.Items[0].Enabled ||
-		len(prefs.Items[0].DaysBefore) != 2 || prefs.Items[0].DaysBefore[0] != 5 || prefs.Items[1].Available {
+	if len(prefs.Items) != 8 || prefs.Items[0].SpaceName != "Casa" || prefs.Items[0].Kind != "payment_due" ||
+		!prefs.Items[0].Available || !prefs.Items[0].Enabled ||
+		len(prefs.Items[0].DaysBefore) != 2 || prefs.Items[0].DaysBefore[0] != 5 || prefs.Items[4].Available {
 		t.Fatalf("los avisos de Luis no son los esperados: %+v", prefs.Items)
+	}
+	// Luis es Editor en Casa: los avisos de topes y recurrentes son de Titulares, y el resumen
+	// semanal es opcional (apagado por omisión).
+	for index, want := range []notificationPrefView{
+		{Kind: "budget", Available: false, Enabled: false},
+		{Kind: "recurring", Available: false, Enabled: false},
+		{Kind: "weekly_summary", Available: true, Enabled: false},
+	} {
+		got := prefs.Items[index+1]
+		if got.Kind != want.Kind || got.Available != want.Available || got.Enabled != want.Enabled || len(got.DaysBefore) != 0 {
+			t.Errorf("el aviso %s de Luis en Casa no es el esperado: %+v", want.Kind, got)
+		}
+	}
+	var rosaPrefs struct {
+		Items []notificationPrefView `json:"items"`
+	}
+	s.rosa.get("/api/v1/account/notifications").expect(http.StatusOK).decode(&rosaPrefs)
+	for _, pref := range rosaPrefs.Items {
+		if !pref.Available || !pref.Enabled {
+			t.Errorf("para la Titular todos los avisos aplican y están activos: %+v", pref)
+		}
 	}
 	settings := "/api/v1/account/notifications/" + s.casa.ID + "/payment_due"
 	var saved notificationPrefView
@@ -106,7 +129,15 @@ func TestPaymentDueAlerts(t *testing.T) {
 	}
 	s.luis.put("/api/v1/account/notifications/"+s.negocio.ID+"/payment_due", map[string]any{"enabled": true, "days_before": []int{5}}).
 		expectError(http.StatusForbidden, "forbidden")
+	var weekly notificationPrefView
 	s.luis.put("/api/v1/account/notifications/"+s.casa.ID+"/weekly_summary", map[string]any{"enabled": true, "days_before": []int{5}}).
+		expect(http.StatusOK).decode(&weekly)
+	if !weekly.Enabled || len(weekly.DaysBefore) != 0 {
+		t.Errorf("el resumen semanal no lleva días de anticipación: %+v", weekly)
+	}
+	s.luis.put("/api/v1/account/notifications/"+s.casa.ID+"/budget", map[string]any{"enabled": true}).
+		expectError(http.StatusForbidden, "forbidden")
+	s.luis.put("/api/v1/account/notifications/"+s.casa.ID+"/monthly_report", map[string]any{"enabled": true}).
 		expectError(http.StatusNotFound, "not_found")
 
 	// El 14 de diciembre faltan 11 días: no toca ningún aviso.
@@ -156,4 +187,25 @@ func TestPaymentDueAlerts(t *testing.T) {
 	if sent := runAlerts(t, f, job); sent != 0 {
 		t.Errorf("pasado el límite no debía salir ningún aviso: %d", sent)
 	}
+}
+
+// TestNotificationPrefsOfArchivedSpace comprueba que el aviso de un espacio archivado ya no se
+// cambia, como pasa con el último espacio recordado (D-085): «Mis avisos» ya no lo muestra y el
+// worker no avisa de él. Solo la titular del cliente conserva su rol en un espacio archivado.
+func TestNotificationPrefsOfArchivedSpace(t *testing.T) {
+	f := newFixture(t)
+	s := f.newCardScenario()
+	s.rosa.post("/api/v1/client/spaces/"+s.negocio.ID+"/archive", nil).expect(http.StatusOK)
+	s.rosa.put("/api/v1/account/notifications/"+s.negocio.ID+"/budget", map[string]any{"enabled": false}).
+		expectError(http.StatusConflict, "space_archived")
+	var prefs struct {
+		Items []notificationPrefView `json:"items"`
+	}
+	s.rosa.get("/api/v1/account/notifications").expect(http.StatusOK).decode(&prefs)
+	for _, pref := range prefs.Items {
+		if pref.SpaceName == "Negocio" {
+			t.Errorf("«Mis avisos» no debía mostrar el espacio archivado: %+v", pref)
+		}
+	}
+	s.rosa.put("/api/v1/account/notifications/"+s.casa.ID+"/budget", map[string]any{"enabled": false}).expect(http.StatusOK)
 }

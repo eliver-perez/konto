@@ -798,10 +798,20 @@ func (server *Server) handleCheckBalance(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusCreated, check)
 }
 
-// handleDashboard devuelve el tablero provisional de un mes. Parámetro: month (AAAA-MM; sin él,
-// el mes en curso).
+// handleDashboard devuelve el tablero principal. Parámetros: month (AAAA-MM; sin él, el mes en
+// curso) o from y to (AAAA-MM-DD, los dos incluidos), y los filtros person_id, account_id y scope
+// (business o personal).
 func (server *Server) handleDashboard(w http.ResponseWriter, r *http.Request, session sessionState) {
-	board, err := server.ledger.Dashboard(r.Context(), server.caller(r, session), r.PathValue("space_id"), r.URL.Query().Get("month"))
+	query := r.URL.Query()
+	filter := ledger.DashboardFilter{
+		Month:     query.Get("month"),
+		From:      query.Get("from"),
+		To:        query.Get("to"),
+		PersonID:  query.Get("person_id"),
+		AccountID: query.Get("account_id"),
+		Scope:     query.Get("scope"),
+	}
+	board, err := server.ledger.Dashboard(r.Context(), server.caller(r, session), r.PathValue("space_id"), filter)
 	if err != nil {
 		server.writeServiceError(w, r, err, passwordField{})
 		return

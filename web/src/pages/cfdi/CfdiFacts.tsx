@@ -47,8 +47,8 @@ function Party({ name, rfc }: { name: string; rfc: string }) {
 /**
  * Datos de un CFDI en su detalle: tipo y versión, emisor, receptor, fecha, folio fiscal, importes
  * (subtotal, descuento, impuestos trasladados y retenidos, total), moneda y tipo de cambio, método y
- * forma de pago, lo pagado de una factura, el pago de un complemento y el archivo, que se descarga
- * tal cual se subió.
+ * forma de pago, lo aplicado a una factura (a mano y por complementos) con lo que le falta, el pago
+ * de un complemento y el archivo, que se descarga tal cual se subió.
  */
 export function CfdiFacts({ spaceId, document }: CfdiFactsProps) {
   const foreign = document.currency !== "MXN" && document.currency !== "XXX";
@@ -140,15 +140,34 @@ export function CfdiFacts({ spaceId, document }: CfdiFactsProps) {
                 : "No lo dice"}
             {document.payment_form !== "" && ` · forma ${document.payment_form}`}
           </Item>
-          {document.payment_method === "PPD" && (
-            <Item label="Pagado según complementos">
-              <Money
-                cents={document.paid_cents}
-                currency={document.currency}
-              />
-              {document.settled ? " · saldada" : " · con saldo pendiente"}
-            </Item>
-          )}
+          <Item label="Aplicado">
+            <Money
+              cents={document.applied_cents}
+              currency={document.currency}
+            />
+            {document.balance_cents > 0 ? (
+              <>
+                {" "}
+                · le faltan{" "}
+                <Money
+                  cents={document.balance_cents}
+                  currency={document.currency}
+                />
+              </>
+            ) : (
+              " · pagada"
+            )}
+            {document.paid_cents > 0 && (
+              <>
+                {" "}
+                · por complementos{" "}
+                <Money
+                  cents={document.paid_cents}
+                  currency={document.currency}
+                />
+              </>
+            )}
+          </Item>
         </>
       )}
       {isPayment && document.payment_date !== null && (

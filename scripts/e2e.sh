@@ -28,6 +28,10 @@
 #            titular agrega su RFC, sube un ZIP con CFDI emitidos, recibidos, uno ajeno y una
 #            copia (cada archivo con su resultado), los totales del mes cuadran con los XML, una
 #            factura PUE se liga con su depósito y una PPD queda pendiente hasta su complemento.
+#   Etapa 8: un depósito se reparte entre tres facturas, una factura se salda en tres
+#            parcialidades y una en pesos con un pago en dólares; tres cargos mensuales se
+#            detectan como recurrente nuevo (sale en «Fugas del mes» y en un aviso por correo) y un
+#            tope al 85 % manda un solo aviso en el mes, aunque el worker se reinicie.
 #
 # Uso:
 #   scripts/e2e.sh                compila el binario y corre las pruebas

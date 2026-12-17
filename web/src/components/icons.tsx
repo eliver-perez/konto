@@ -275,3 +275,34 @@ export function FileIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** Dos flechas en círculo: los gastos fijos que se repiten. */
+export function RepeatIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M17 2l3 3-3 3" />
+      <path d="M4 11V9a4 4 0 0 1 4-4h12" />
+      <path d="M7 22l-3-3 3-3" />
+      <path d="M20 13v2a4 4 0 0 1-4 4H4" />
+    </Icon>
+  );
+}
+
+/** Gota: las fugas de dinero del mes. */
+export function DropIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 2.5s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z" />
+    </Icon>
+  );
+}
+
+/** Medidor: los topes de gasto por categoría. */
+export function GaugeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 18a8 8 0 1 1 16 0" />
+      <path d="M12 18l4-5" />
+    </Icon>
+  );
+}

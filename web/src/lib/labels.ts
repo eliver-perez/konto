@@ -95,6 +95,8 @@ export const SPACE_AUDIT_ENTITIES: ReadonlyArray<{ value: string; label: string 
   { value: "statement_import", label: "Importaciones de estados de cuenta" },
   { value: "space_tax_id", label: "RFC del espacio" },
   { value: "cfdi_document", label: "CFDI" },
+  { value: "recurring_series", label: "Gastos fijos" },
+  { value: "budget", label: "Topes" },
 ];
 
 /**
@@ -158,6 +160,17 @@ export const SPACE_AUDIT_ACTIONS: ReadonlyArray<string> = [
   "cfdi.unlinked",
   "cfdi.ignored",
   "cfdi.restored",
+  "cfdi.status_changed",
+  "recurring.created",
+  "recurring.updated",
+  "recurring.confirmed",
+  "recurring.ignored",
+  "recurring.ended",
+  "recurring.restored",
+  "budget.created",
+  "budget.updated",
+  "budget.deactivated",
+  "budget.activated",
 ];
 
 /** Nombre de cada grupo de acciones de la bitácora de plataforma. */
@@ -260,6 +273,17 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "cfdi.unlinked": "CFDI desligado",
   "cfdi.ignored": "CFDI ignorado",
   "cfdi.restored": "CFDI vuelto a pendiente",
+  "cfdi.status_changed": "Estado de CFDI recalculado",
+  "recurring.created": "Gasto fijo dado de alta",
+  "recurring.updated": "Gasto fijo cambiado",
+  "recurring.confirmed": "Cargo recurrente confirmado",
+  "recurring.ignored": "Cargo recurrente ignorado",
+  "recurring.ended": "Gasto fijo terminado",
+  "recurring.restored": "Gasto fijo vuelto a abrir",
+  "budget.created": "Tope puesto",
+  "budget.updated": "Tope cambiado",
+  "budget.deactivated": "Tope apagado",
+  "budget.activated": "Tope vuelto a prender",
   "statement_profile.created": "Perfil de lectura creado",
   "statement_profile.updated": "Perfil de lectura modificado",
   "statement_profile.published": "Perfil de lectura publicado",
@@ -362,6 +386,13 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   rate: "Tipo de cambio",
   rate_date: "Fecha",
   currency: "Moneda",
+  // Ligas de CFDI (etapa 8).
+  transaction_id: "Movimiento",
+  transactions: "Movimientos",
+  applied_cents: "Aplicado a la factura",
+  transaction_cents: "Tomado del movimiento",
+  payment_number: "Pago del complemento",
+  invoices: "Facturas",
 };
 
 /** Nombre de un campo de la bitácora. Si no se conoce, devuelve el del JSON. */
@@ -399,6 +430,11 @@ const AUDIT_VALUE_LABELS: Record<string, Record<string, string>> = {
     suspended: "suspendido",
     invited: "invitado",
     disabled: "desactivado",
+    // Estados de los CFDI (etapas 7 y 8).
+    pending: "pendiente",
+    partial: "pagada en parte",
+    linked: "ligado",
+    ignored: "ignorado",
   },
   role: SPACE_ROLE_LABELS,
   color: PERSON_COLOR_LABELS,

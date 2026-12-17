@@ -1,0 +1,260 @@
+/*
+ * Estilos del tablero (Inicio). Se importan desde su componente, así que viajan en el archivo de la
+ * sección del tablero y no en el paquete inicial (D-075, D-083). Solo usan variables del tema:
+ * los colores de modo claro y oscuro están en theme.css.
+ */
+
+/* Filtros globales: una franja encima de todo lo que filtran. */
+.dashboard-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.dashboard-filters__period {
+  margin: 0;
+  font-weight: 700;
+}
+
+/* Lo filtrado. Mientras llegan los datos nuevos se ve lo anterior, más tenue. */
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  transition: opacity 150ms ease;
+}
+
+.dashboard--busy {
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard {
+    transition: none;
+  }
+}
+
+/* Dos tarjetas lado a lado en el escritorio; una debajo de otra en el celular. */
+.dashboard__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  align-items: start;
+  gap: var(--space-5);
+}
+
+/* Varias tarjetas apiladas dentro de una columna de la rejilla. */
+.dashboard__column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* Comparación con el periodo anterior: el color acompaña a las palabras «más» o «menos». */
+.change {
+  font-weight: 700;
+}
+
+.change--good {
+  color: var(--color-positive);
+}
+
+.change--bad {
+  color: var(--color-negative);
+}
+
+/* Barras de gasto (categoría, persona, cuenta): un solo tono, delgadas, con el extremo
+   redondeado y la base recta. */
+.spend-bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spend-bars__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.spend-bars__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.spend-bars__track {
+  display: block;
+  height: 0.625rem;
+}
+
+.spend-bars__bar {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-chart-bar);
+}
+
+/* Evolución de 6 meses: el total arriba y una gráfica pequeña por categoría. */
+.trend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-4);
+}
+
+.trend-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.trend-panel__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+/* Gráfica de línea: el contenedor mide el ancho y lleva el globo de datos. */
+.line-chart {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+
+.line-chart:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.line-chart svg {
+  display: block;
+  overflow: visible;
+}
+
+.line-chart__grid {
+  stroke: var(--color-border);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.line-chart__base {
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.line-chart__tick {
+  fill: var(--color-text-muted);
+  font-family: var(--font-amount);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.line-chart__area {
+  fill: var(--color-chart-bar);
+  fill-opacity: 0.1;
+}
+
+.line-chart__line {
+  fill: none;
+  stroke: var(--color-chart-bar);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.line-chart__cross {
+  stroke: var(--color-text-muted);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+/* El anillo del color de la superficie separa el punto de la línea y de la rejilla. */
+.line-chart__dot {
+  fill: var(--color-chart-bar);
+  stroke: var(--color-surface);
+  stroke-width: 2;
+}
+
+.line-chart__hit {
+  fill: transparent;
+  cursor: crosshair;
+}
+
+/* Globo de datos: el importe primero y el mes debajo. Va al lado de la línea vertical, arriba
+   del área de trazo, y no recibe el puntero. */
+.line-chart__tip {
+  position: absolute;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.line-chart__tip--left {
+  transform: translateX(-100%);
+}
+
+.line-chart__tip[hidden] {
+  display: none;
+}
+
+.line-chart__tip strong {
+  font-family: var(--font-amount);
+  font-size: var(--text-sm);
+}
+
+.line-chart__tip span {
+  color: var(--color-text-muted);
+}
+
+/* Tabla con las cifras de las gráficas, plegada debajo de ellas. */
+.chart-table summary {
+  color: var(--color-link);
+  cursor: pointer;
+}
+
+.chart-table .table-wrap {
+  margin-top: var(--space-3);
+}
+
+/* En alto contraste las marcas se dibujan con los colores del sistema. */
+@media (forced-colors: active) {
+  .spend-bars__bar {
+    background: CanvasText;
+  }
+
+  .line-chart__line,
+  .line-chart__cross {
+    stroke: CanvasText;
+  }
+
+  .line-chart__dot {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
+
+  .line-chart__area {
+    fill: none;
+  }
+
+  .line-chart__tick {
+    fill: CanvasText;
+  }
+}

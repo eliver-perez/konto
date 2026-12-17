@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -15,15 +16,16 @@ import (
 	"github.com/eliver-perez/konto/internal/spaces"
 )
 
-// Acciones sobre un CFDI (pasos 7 y 8 del prompt de la etapa 7): decir si se emitió o se recibió,
-// ligarlo con un movimiento, soltarlo, ignorarlo, volverlo a pendiente y crear su ingreso o gasto.
-// Las hacen quienes capturan: el Titular y el Editor. Cada una devuelve el detalle como quedó.
+// Acciones sobre un CFDI (pasos 7 y 8 del prompt de la etapa 7, con las ligas de muchos a muchos de
+// la etapa 8): decir si se emitió o se recibió, ligarlo con un movimiento (una factura por una parte
+// o todo su saldo; un complemento por cada uno de sus pagos), soltarlo, ignorarlo, volverlo a
+// pendiente y crear su ingreso o gasto. Las hacen quienes capturan: el Titular y el Editor. Cada una
+// devuelve el detalle como quedó.
 
 // Mensajes de los conflictos de las acciones.
 const (
 	conflictNoDirection = "Primero di si este CFDI lo emitiste o lo recibiste."
 	conflictIgnored     = "El CFDI está ignorado: vuélvelo a pendiente para ligarlo."
-	conflictLinked      = "El CFDI ya está ligado a un movimiento: suéltalo primero."
 )
 
 // cfdiLockClass es la clase del candado consultivo que atiende una tras otra las subidas y las
@@ -33,8 +35,9 @@ const cfdiLockClass = 8725
 
 // lockSpaceCFDI toma el candado de los CFDI del espacio hasta el final de la transacción. Sin él,
 // dos subidas a la vez (una con la factura y otra con su complemento) no se ven entre sí y la
-// relación del pago con su factura se pierde; o un complemento ignorado mientras se sube otro deja
-// mal saldada su factura. Es un candado consultivo porque el Editor no puede bloquear filas ajenas.
+// relación del pago con su factura se pierde; o dos ligas a la vez aplican más que el saldo de la
+// factura o que lo libre del movimiento. Es un candado consultivo porque el Editor no puede
+// bloquear filas ajenas.
 func lockSpaceCFDI(ctx context.Context, tx pgx.Tx, spaceID string) error {
 	const serialize = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
 	if _, err := tx.Exec(ctx, serialize, cfdiLockClass, spaceID); err != nil {
@@ -66,7 +69,7 @@ func (service *Service) changeCFDI(ctx context.Context, caller platform.Caller, 
 }
 
 // SetCFDIDirection contesta «¿lo emitiste o lo recibiste?»: fija el sentido de un CFDI (o lo
-// corrige) mientras no esté ligado a un movimiento.
+// corrige) mientras no esté ligado a ningún movimiento.
 func (service *Service) SetCFDIDirection(ctx context.Context, caller platform.Caller, spaceID string, documentID string, direction string) (CFDIDetail, error) {
 	if direction != CFDIIssued && direction != CFDIReceived {
 		problems := newProblems()
@@ -74,8 +77,8 @@ func (service *Service) SetCFDIDirection(ctx context.Context, caller platform.Ca
 		return CFDIDetail{}, problems.err()
 	}
 	return service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
-		if current.Transaction != nil {
-			return &platform.ConflictError{Message: "El CFDI está ligado a un movimiento: suéltalo antes de cambiar su sentido."}
+		if current.LinkedTransactions > 0 {
+			return &platform.ConflictError{Message: "El CFDI está ligado a movimientos: suéltalo antes de cambiar su sentido."}
 		}
 		before := textOf(current.Direction)
 		if before == direction {
@@ -95,134 +98,112 @@ func (service *Service) SetCFDIDirection(ctx context.Context, caller platform.Ca
 	})
 }
 
-// checkLinkable revisa que un CFDI se pueda ligar: con sentido, no ignorado y sin movimiento.
-func checkLinkable(current CFDIDocument) error {
-	switch {
-	case current.Direction == nil:
-		return &platform.ConflictError{Message: conflictNoDirection}
-	case current.Status == CFDIIgnored:
-		return &platform.ConflictError{Message: conflictIgnored}
-	case current.Transaction != nil:
-		return &platform.ConflictError{Message: conflictLinked}
-	}
-	return nil
+// CFDILinkInput son los datos de una liga. En una factura: el movimiento y, si se quieren dar, lo
+// aplicado a la factura (en su moneda) y lo que se toma del movimiento (en la de su cuenta); lo que
+// falta lo propone Konto. Si ya estaban ligados, la liga se corrige. En un complemento: el
+// movimiento y el número del pago (cero es el primero sin ligar).
+type CFDILinkInput struct {
+	TransactionID    string
+	AppliedCents     *int64
+	TransactionCents *int64
+	PaymentNumber    int
 }
 
 // LinkCFDI liga un CFDI con un movimiento que ya existe: un gasto, un ingreso o una devolución vivo,
-// en la dirección que le toca y sin otro CFDI. El importe puede ser distinto (por ejemplo, un
-// depósito con comisión): la propuesta busca el mismo, pero quien liga decide. El movimiento no se
-// edita, así que el Editor puede ligar uno que capturó otra persona.
-func (service *Service) LinkCFDI(ctx context.Context, caller platform.Caller, spaceID string, documentID string, transactionID string) (CFDIDetail, error) {
-	return service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
-		if err := checkLinkable(current); err != nil {
+// en la dirección que le toca. Una factura se liga por lo que le falta o por una parte, con uno o
+// varios movimientos; un complemento liga en un paso todas las facturas de un pago. El movimiento
+// no se edita, así que el Editor puede ligar uno que capturó otra persona.
+func (service *Service) LinkCFDI(ctx context.Context, caller platform.Caller, spaceID string, documentID string, input CFDILinkInput) (CFDIDetail, error) {
+	var notices []string
+	detail, err := service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
+		if current.Kind == cfdi.KindPayment {
+			var err error
+			notices, err = linkPayment(ctx, tx, access, current, input)
 			return err
 		}
-		problems := newProblems()
-		// Sin bloqueo: la seguridad por fila no deja al Editor bloquear un movimiento ajeno. El
-		// disparador de la liga (migración 0011) revisa otra vez, con bloqueo, que siga vivo.
-		item, err := findTransaction(ctx, tx, access.Space.ID, transactionID, false)
-		expected := expectedCFDIType(current)
-		switch {
-		case errors.Is(err, platform.ErrNotFound):
-			problems.add("transaction_id", "Elige un movimiento del espacio.")
-		case err != nil:
-			return err
-		case item.DeletedAt != nil:
-			problems.add("transaction_id", "Ese movimiento está borrado.")
-		case !identifiable(item):
-			problems.add("transaction_id", "Un CFDI se liga con un gasto, un ingreso o una devolución.")
-		case item.Direction != directionOf(expected):
-			problems.add("transaction_id", fmt.Sprintf("Este CFDI va con un %s: el movimiento debe ser de dinero que %s.",
-				cfdiTypeName(expected), directionVerb(directionOf(expected))))
-		}
-		if err := problems.err(); err != nil {
-			return err
-		}
-		return linkCFDI(ctx, tx, access, current, item.ID, false)
+		return linkInvoice(ctx, tx, access, current, input)
 	})
+	detail.Notices = notices
+	return detail, err
 }
 
-// stateLinkCFDI es el código de error del disparador que revisa el movimiento de una liga
-// (konto_check_cfdi_transaction, migración 0011).
-const stateLinkCFDI = "KT012"
-
-// linkCFDI guarda la liga y la anota en la bitácora; created dice si el movimiento se creó desde el
-// CFDI.
-func linkCFDI(ctx context.Context, tx pgx.Tx, access spaces.Access, current CFDIDocument, transactionID string, created bool) error {
-	const update = `
-		UPDATE cfdi_documents
-		SET
-			transaction_id = $2,
-			status = 'linked'
-		WHERE id = $1`
-	_, err := tx.Exec(ctx, update, current.ID, transactionID)
-	switch {
-	case db.IsUniqueViolation(err, "cfdi_documents_one_per_transaction"):
-		return &platform.ConflictError{Message: "Ese movimiento ya está ligado a otro CFDI."}
-	case db.ErrorCode(err) == stateLinkCFDI:
-		return &platform.ConflictError{Message: db.ErrorMessage(err)}
-	case err != nil:
-		return fmt.Errorf("finanzas: no se pudo ligar el CFDI: %w", err)
-	}
-	after := map[string]any{"status": CFDILinked, "transaction_id": transactionID}
-	if created {
-		after["created_transaction"] = true
-	}
-	return record(ctx, tx, access, audit.ActionCFDILinked, audit.EntityCFDI, current.ID,
-		map[string]any{"status": current.Status}, after)
+// CFDIUnlinkInput dice qué se suelta. En una factura, LinkID es una de sus ligas manuales (vacío,
+// todas). En un complemento, PaymentNumber es el pago que se suelta (cero, todos). Las ligas que
+// vienen de un complemento se sueltan desde el complemento.
+type CFDIUnlinkInput struct {
+	LinkID        string
+	PaymentNumber int
 }
 
-// UnlinkCFDI suelta el movimiento ligado a un CFDI. El movimiento no cambia. El CFDI vuelve a
-// pendiente, salvo una factura PPD que sus complementos ya saldaron.
-func (service *Service) UnlinkCFDI(ctx context.Context, caller platform.Caller, spaceID string, documentID string) (CFDIDetail, error) {
+// UnlinkCFDI suelta ligas de un CFDI. Los movimientos no cambian; el CFDI y las facturas que tocaba
+// recalculan su estado.
+func (service *Service) UnlinkCFDI(ctx context.Context, caller platform.Caller, spaceID string, documentID string, input CFDIUnlinkInput) (CFDIDetail, error) {
 	return service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
-		if current.Transaction == nil {
-			return &platform.ConflictError{Message: "El CFDI no está ligado a ningún movimiento."}
+		var (
+			removed []removedLink
+			err     error
+		)
+		switch {
+		case current.Kind == cfdi.KindPayment:
+			removed, err = deleteLinks(ctx, tx, `p.payment_document_id = $1 AND ($2::int = 0 OR p.payment_number = $2::int)`,
+				current.ID, input.PaymentNumber)
+		case input.LinkID != "":
+			if !db.IsUUID(input.LinkID) {
+				problems := newProblems()
+				problems.add("link_id", "Elige una liga de la factura.")
+				return problems.err()
+			}
+			removed, err = deleteLinks(ctx, tx, `l.id = $1 AND l.document_id = $2 AND l.source = 'manual'`, input.LinkID, current.ID)
+		default:
+			removed, err = deleteLinks(ctx, tx, `l.document_id = $1 AND l.source = 'manual'`, current.ID)
 		}
-		status, err := reopenCFDI(ctx, tx, current, true)
 		if err != nil {
 			return err
 		}
-		return record(ctx, tx, access, audit.ActionCFDIUnlinked, audit.EntityCFDI, current.ID,
-			map[string]any{"status": current.Status, "transaction_id": current.Transaction.ID},
-			map[string]any{"status": status},
-		)
+		if len(removed) == 0 {
+			switch {
+			case current.Kind == cfdi.KindPayment:
+				return &platform.ConflictError{Message: "El complemento no tiene ese pago ligado a un movimiento."}
+			case current.LinkedTransactions > 0:
+				return &platform.ConflictError{Message: "Esa liga viene de un complemento de pago: suéltala desde el complemento."}
+			default:
+				return &platform.ConflictError{Message: "La factura no está ligada a ningún movimiento."}
+			}
+		}
+		changes, err := refreshCFDI(ctx, tx, append(touchedBy(removed), current.ID))
+		if err != nil {
+			return err
+		}
+		transactions := []string{}
+		for _, link := range removed {
+			transactions = append(transactions, link.TransactionID)
+		}
+		before := map[string]any{"status": current.Status, "transactions": transactions}
+		if input.PaymentNumber != 0 {
+			before["payment_number"] = input.PaymentNumber
+		}
+		if err := record(ctx, tx, access, audit.ActionCFDIUnlinked, audit.EntityCFDI, current.ID, before,
+			map[string]any{"status": statusAfter(changes, current.ID, current.Status)}); err != nil {
+			return err
+		}
+		return recordStatusChanges(ctx, tx, access, changes, current.ID)
 	})
 }
 
-// reopenCFDI deja un CFDI sin movimiento (si unlink) y en pendiente, o ligado si es una PPD saldada
-// por sus complementos. Devuelve el estado con que quedó.
-func reopenCFDI(ctx context.Context, tx pgx.Tx, current CFDIDocument, unlink bool) (string, error) {
-	const update = `
-		UPDATE cfdi_documents
-		SET
-			transaction_id = CASE WHEN $2 THEN NULL ELSE transaction_id END,
-			status = CASE
-				WHEN kind IN ('I', 'E') AND payment_method = 'PPD' AND konto_cfdi_settled(id, total_cents) THEN 'linked'
-				ELSE 'pending'
-			END
-		WHERE id = $1
-		RETURNING status`
-	var status string
-	if err := tx.QueryRow(ctx, update, current.ID, unlink).Scan(&status); err != nil {
-		return "", fmt.Errorf("finanzas: no se pudo cambiar el estado del CFDI: %w", err)
-	}
-	return status, nil
-}
-
 // IgnoreCFDI marca un CFDI como ignorado: no se liga ni cuenta en los totales del mes (por ejemplo,
-// una factura cancelada). No puede estar ligado: ni con un movimiento ni, una PPD, saldada por sus
-// complementos. Ignorar un complemento de pago deja de contar lo que pagó: las facturas que
-// saldaba vuelven a pendiente.
+// una factura cancelada). No puede tener ligas ni, una factura, pagos de complementos. Ignorar un
+// complemento de pago deja de contar lo que pagó: sus facturas recalculan su estado.
 func (service *Service) IgnoreCFDI(ctx context.Context, caller platform.Caller, spaceID string, documentID string) (CFDIDetail, error) {
 	return service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
 		switch {
 		case current.Status == CFDIIgnored:
 			return nil
-		case current.Transaction != nil:
-			return &platform.ConflictError{Message: "El CFDI está ligado a un movimiento: suéltalo antes de ignorarlo."}
-		case current.Status == CFDILinked:
-			return &platform.ConflictError{Message: "La factura ya está saldada por sus complementos de pago. Si uno se canceló, ignora ese complemento."}
+		case current.Kind == cfdi.KindPayment && current.LinkedTransactions > 0:
+			return &platform.ConflictError{Message: "El complemento tiene pagos ligados a movimientos: suéltalos antes de ignorarlo."}
+		case current.Kind != cfdi.KindPayment && current.PaidCents > 0:
+			return &platform.ConflictError{Message: "La factura tiene pagos de complementos. Si uno se canceló, ignora ese complemento."}
+		case current.LinkedTransactions > 0:
+			return &platform.ConflictError{Message: "La factura está ligada a movimientos: suéltala antes de ignorarla."}
 		}
 		const update = `
 			UPDATE cfdi_documents
@@ -242,41 +223,52 @@ func (service *Service) IgnoreCFDI(ctx context.Context, caller platform.Caller, 
 		if err != nil {
 			return err
 		}
-		return unsettleCFDIInvoices(ctx, tx, access, invoices)
+		changes, err := refreshCFDI(ctx, tx, invoices)
+		if err != nil {
+			return err
+		}
+		return recordStatusChanges(ctx, tx, access, changes)
 	})
 }
 
-// RestoreCFDI vuelve a pendiente un CFDI ignorado (o a ligado, una PPD saldada). Un complemento de
-// pago vuelve a contar: las facturas que salda pasan a ligadas.
+// RestoreCFDI vuelve a contar un CFDI ignorado: queda con el estado de lo que tiene aplicado. Un
+// complemento de pago vuelve a contar lo que pagó: sus facturas recalculan su estado.
 func (service *Service) RestoreCFDI(ctx context.Context, caller platform.Caller, spaceID string, documentID string) (CFDIDetail, error) {
 	return service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
 		if current.Status != CFDIIgnored {
 			return &platform.ConflictError{Message: "El CFDI no está ignorado."}
 		}
-		status, err := reopenCFDI(ctx, tx, current, false)
+		const update = `
+			UPDATE cfdi_documents
+			SET status = 'pending'
+			WHERE id = $1`
+		if _, err := tx.Exec(ctx, update, current.ID); err != nil {
+			return fmt.Errorf("finanzas: no se pudo restaurar el CFDI: %w", err)
+		}
+		touched := []string{current.ID}
+		if current.Kind == cfdi.KindPayment {
+			invoices, err := paidInvoices(ctx, tx, current.ID)
+			if err != nil {
+				return err
+			}
+			touched = append(touched, invoices...)
+		}
+		changes, err := refreshCFDI(ctx, tx, touched)
 		if err != nil {
 			return err
 		}
 		if err := record(ctx, tx, access, audit.ActionCFDIRestored, audit.EntityCFDI, current.ID,
-			map[string]any{"status": CFDIIgnored}, map[string]any{"status": status}); err != nil {
+			map[string]any{"status": CFDIIgnored}, map[string]any{"status": statusAfter(changes, current.ID, CFDIPending)}); err != nil {
 			return err
 		}
-		if current.Kind != cfdi.KindPayment {
-			return nil
-		}
-		invoices, err := paidInvoices(ctx, tx, current.ID)
-		if err != nil {
-			return err
-		}
-		_, err = settleCFDIInvoices(ctx, tx, access, invoices)
-		return err
+		return recordStatusChanges(ctx, tx, access, changes, current.ID)
 	})
 }
 
 // paidInvoices devuelve las facturas del espacio que paga un complemento de pago.
 func paidInvoices(ctx context.Context, tx pgx.Tx, paymentID string) ([]string, error) {
 	const query = `
-		SELECT DISTINCT related_document_id
+		SELECT DISTINCT related_document_id::text
 		FROM cfdi_payments
 		WHERE payment_document_id = $1
 		  AND related_document_id IS NOT NULL`
@@ -289,40 +281,6 @@ func paidInvoices(ctx context.Context, tx pgx.Tx, paymentID string) ([]string, e
 		return nil, fmt.Errorf("finanzas: no se pudieron leer las facturas del complemento: %w", err)
 	}
 	return invoices, nil
-}
-
-// unsettleCFDIInvoices regresa a pendiente las facturas PPD ligadas sin movimiento que ya no quedan
-// saldadas (porque se ignoró uno de sus complementos), y lo anota en la bitácora.
-func unsettleCFDIInvoices(ctx context.Context, tx pgx.Tx, access spaces.Access, invoices []string) error {
-	if len(invoices) == 0 {
-		return nil
-	}
-	const unsettle = `
-		UPDATE cfdi_documents
-		SET status = 'pending'
-		WHERE space_id = $1
-		  AND id = ANY ($2::uuid[])
-		  AND status = 'linked'
-		  AND transaction_id IS NULL
-		  AND kind IN ('I', 'E')
-		  AND payment_method = 'PPD'
-		  AND NOT konto_cfdi_settled(id, total_cents)
-		RETURNING id`
-	rows, err := tx.Query(ctx, unsettle, access.Space.ID, invoices)
-	if err != nil {
-		return fmt.Errorf("finanzas: no se pudieron reabrir las facturas: %w", err)
-	}
-	reopened, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return fmt.Errorf("finanzas: no se pudieron reabrir las facturas: %w", err)
-	}
-	for _, id := range reopened {
-		before := map[string]any{"status": CFDILinked, "settled_by_payments": true}
-		if err := record(ctx, tx, access, audit.ActionCFDIUnlinked, audit.EntityCFDI, id, before, map[string]any{"status": CFDIPending}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // CFDITransactionInput son los datos del movimiento que se crea desde un CFDI. El tipo, el importe y
@@ -338,18 +296,27 @@ type CFDITransactionInput struct {
 	PersonID    string
 	// IsBusiness nil lo marca como de negocio (sección 11).
 	IsBusiness *bool
+	// PaymentNumber es, en un complemento, el pago del que se crea el movimiento (cero, el primero
+	// sin ligar).
+	PaymentNumber int
 }
 
 // CreateCFDITransaction crea el ingreso, el gasto o la devolución de un CFDI y lo liga (sección 11):
-// con el total del CFDI (lo pagado, en un complemento), en su moneda o convertido a pesos con su tipo
-// de cambio si la cuenta es en pesos, y con la marca de negocio. Queda confirmado, como una captura.
+// de una factura, por lo que le falta; de un complemento, por el monto de uno de sus pagos. En su
+// moneda o, en una cuenta en pesos, convertido con el tipo de cambio del CFDI (o del pago), y con la
+// marca de negocio. Queda confirmado, como una captura.
 func (service *Service) CreateCFDITransaction(ctx context.Context, caller platform.Caller, spaceID string, documentID string, input CFDITransactionInput) (CFDIDetail, error) {
-	return service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
-		if err := checkLinkable(current); err != nil {
+	var notices []string
+	detail, err := service.changeCFDI(ctx, caller, spaceID, documentID, func(tx pgx.Tx, access spaces.Access, current CFDIDocument) error {
+		problems := newProblems()
+		target, err := cfdiTransactionTarget(ctx, tx, current, input.PaymentNumber, problems)
+		if err != nil {
 			return err
 		}
-		problems := newProblems()
-		transaction, err := cfdiTransactionInput(ctx, tx, access, current, input, problems)
+		if err := problems.err(); err != nil {
+			return err
+		}
+		transaction, err := cfdiTransactionInput(ctx, tx, access, current, target, input, problems)
 		if err != nil {
 			return err
 		}
@@ -364,18 +331,65 @@ func (service *Service) CreateCFDITransaction(ctx context.Context, caller platfo
 		if err != nil {
 			return openingDateError(err, "date")
 		}
-		return linkCFDI(ctx, tx, access, current, id, true)
+		if current.Kind == cfdi.KindPayment {
+			notices, err = linkPayment(ctx, tx, access, current, CFDILinkInput{TransactionID: id, PaymentNumber: target.PaymentNumber})
+			return err
+		}
+		applied, taken := target.AmountCents, row.amount
+		return linkInvoice(ctx, tx, access, current, CFDILinkInput{TransactionID: id, AppliedCents: &applied, TransactionCents: &taken})
 	})
+	detail.Notices = notices
+	return detail, err
+}
+
+// cfdiMovementTarget es el movimiento que se crea desde un CFDI: su importe, moneda y fecha, el
+// tipo de cambio a pesos (si se conoce) y, en un complemento, el número del pago.
+type cfdiMovementTarget struct {
+	AmountCents   int64
+	Currency      string
+	Date          string
+	ExchangeRate  *string
+	PaymentNumber int
+}
+
+// cfdiTransactionTarget dice qué movimiento se crea: lo que le falta a una factura, o el monto de un
+// pago de un complemento que todavía no está ligado.
+func cfdiTransactionTarget(ctx context.Context, tx pgx.Tx, current CFDIDocument, number int, problems *problems) (cfdiMovementTarget, error) {
+	if current.Kind != cfdi.KindPayment {
+		if err := checkInvoiceLinkable(current); err != nil {
+			return cfdiMovementTarget{}, err
+		}
+		if current.BalanceCents <= 0 {
+			return cfdiMovementTarget{}, &platform.ConflictError{Message: "La factura ya está cubierta: no hay importe para crear el movimiento."}
+		}
+		rate := current.ExchangeRate
+		return cfdiMovementTarget{AmountCents: current.BalanceCents, Currency: current.Currency, Date: current.IssueDate, ExchangeRate: &rate}, nil
+	}
+	if err := checkComplementLinkable(current); err != nil {
+		return cfdiMovementTarget{}, err
+	}
+	group, linked, err := pickPaymentGroup(ctx, tx, current, number, "payment_number", problems)
+	switch {
+	case err != nil || problems.err() != nil:
+		return cfdiMovementTarget{}, err
+	case linked:
+		return cfdiMovementTarget{}, &platform.ConflictError{Message: "Ese pago ya está ligado a un movimiento."}
+	case !group.Linkable:
+		return cfdiMovementTarget{}, &platform.ConflictError{Message: "Este pago se leyó antes de la versión 0.8.0 sin su equivalencia: captura el movimiento a mano y liga sus facturas."}
+	}
+	return cfdiMovementTarget{
+		AmountCents:   group.AmountCents,
+		Currency:      group.Currency,
+		Date:          group.Date,
+		ExchangeRate:  group.ExchangeRate,
+		PaymentNumber: group.Number,
+	}, nil
 }
 
 // cfdiTransactionInput arma los datos del movimiento de un CFDI: tipo, importe y moneda según la
 // cuenta elegida, fecha y descripción por omisión y la marca de negocio.
-func cfdiTransactionInput(ctx context.Context, tx pgx.Tx, access spaces.Access, current CFDIDocument, input CFDITransactionInput, problems *problems) (TransactionInput, error) {
-	amount, currency, date := current.TotalCents, current.Currency, current.IssueDate
-	if current.Kind == cfdi.KindPayment {
-		amount, currency, date = derefInt64(current.PaymentAmountCents), textOf(current.PaymentCurrency), textOf(current.PaymentDate)
-	}
-	if amount <= 0 {
+func cfdiTransactionInput(ctx context.Context, tx pgx.Tx, access spaces.Access, current CFDIDocument, target cfdiMovementTarget, input CFDITransactionInput, problems *problems) (TransactionInput, error) {
+	if target.AmountCents <= 0 {
 		problems.add("amount_cents", "El CFDI no trae un importe para crear el movimiento: captúralo a mano.")
 	}
 	isBusiness := true
@@ -388,13 +402,13 @@ func cfdiTransactionInput(ctx context.Context, tx pgx.Tx, access spaces.Access, 
 		Date:        input.Date,
 		Description: strings.TrimSpace(input.Description),
 		Notes:       input.Notes,
-		AmountCents: amount,
+		AmountCents: target.AmountCents,
 		CategoryID:  input.CategoryID,
 		PersonID:    input.PersonID,
 		IsBusiness:  &isBusiness,
 	}
 	if transaction.Date == "" {
-		transaction.Date = date
+		transaction.Date = target.Date
 	}
 	if transaction.Description == "" {
 		transaction.Description = cfdiDescription(current)
@@ -409,17 +423,21 @@ func cfdiTransactionInput(ctx context.Context, tx pgx.Tx, access spaces.Access, 
 	if err != nil {
 		return transaction, err
 	}
+	rate, known := new(big.Rat), false
+	if target.ExchangeRate != nil {
+		_, known = rate.SetString(*target.ExchangeRate)
+	}
 	switch {
-	case account.Currency == currency:
-	case current.Kind != cfdi.KindPayment && account.Currency == "MXN":
-		// En una cuenta en pesos, el importe en pesos con el tipo de cambio del CFDI y el original
-		// en su moneda.
-		transaction.Currency = currency
-		transaction.OriginalAmountCents = amount
-		transaction.AmountCents = current.TotalBaseCents
+	case account.Currency == target.Currency:
+	case account.Currency == "MXN" && known && rate.Sign() > 0:
+		// En una cuenta en pesos, el importe en pesos con el tipo de cambio del CFDI (o del pago) y
+		// el original en su moneda.
+		transaction.Currency = target.Currency
+		transaction.OriginalAmountCents = target.AmountCents
+		transaction.AmountCents = roundRat(new(big.Rat).Mul(big.NewRat(target.AmountCents, 1), rate))
 	default:
 		problems.add("account_id", fmt.Sprintf("El CFDI está en %s y la cuenta en %s: elige una cuenta en %s o en pesos, o captura el movimiento a mano.",
-			currency, account.Currency, currency))
+			target.Currency, account.Currency, target.Currency))
 	}
 	return transaction, nil
 }

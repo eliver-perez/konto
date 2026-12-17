@@ -26,6 +26,7 @@ import type {
   Currency,
   CurrencyInput,
   Dashboard,
+  DashboardQuery,
   ExchangeRate,
   IdentifyBatch,
   IdentifyInput,
@@ -435,9 +436,12 @@ export function fetchIncomeMonth(spaceId: string, month = ""): Promise<IncomeMon
 
 // --- Tablero -----------------------------------------------------------------------------
 
-/** Tablero provisional de un mes (AAAA-MM; sin mes, el actual). */
-export function fetchDashboard(spaceId: string, month = ""): Promise<Dashboard> {
-  return request("GET", `${spacePath(spaceId)}/dashboard${queryString({ month })}`);
+/**
+ * Tablero principal con sus filtros: un mes (AAAA-MM) o un rango de fechas, y opcionalmente una
+ * persona, una cuenta y negocio o personal. Sin periodo, el mes actual.
+ */
+export function fetchDashboard(spaceId: string, query: DashboardQuery = {}): Promise<Dashboard> {
+  return request("GET", `${spacePath(spaceId)}/dashboard${queryString({ ...query })}`);
 }
 
 // --- Tarjetas y meses sin intereses ------------------------------------------------------

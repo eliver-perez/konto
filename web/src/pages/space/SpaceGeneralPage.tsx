@@ -10,11 +10,12 @@ import { useSubmit } from "../../hooks/useSubmit";
 import * as endpoints from "../../lib/endpoints";
 import { timezoneOptions } from "../../lib/timezones";
 import { useCurrentSpace, useSpaces } from "../../spaces/SpaceContext";
+import { AntThresholdCard } from "./AntThresholdCard";
 
 /**
- * Datos generales del espacio abierto (sección 15.3), para su Titular. Por ahora, su zona
- * horaria: con ella se decide en qué día cae cada movimiento y se muestran las fechas de la
- * bitácora. El nombre lo cambia el titular del cliente, en la configuración del cliente.
+ * Datos generales del espacio abierto (sección 15.3), para su Titular: su zona horaria (con ella
+ * se decide en qué día cae cada movimiento y se muestran las fechas de la bitácora) y el umbral
+ * de gasto hormiga. El nombre lo cambia el titular del cliente, en la configuración del cliente.
  */
 export function SpaceGeneralPage() {
   const space = useCurrentSpace();
@@ -70,6 +71,10 @@ export function SpaceGeneralPage() {
           </div>
         </Form>
       </Card>
+      <AntThresholdCard
+        spaceId={space.id}
+        currency={space.base_currency}
+      />
     </div>
   );
 }

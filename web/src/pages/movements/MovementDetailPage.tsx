@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
 
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
@@ -30,22 +30,32 @@ import {
   signedAmount,
 } from "../../lib/movements";
 import { useCurrentSpace } from "../../spaces/SpaceContext";
+import { CfdiAllocationDialog } from "./CfdiAllocationDialog";
 import { LearnRuleNotice } from "./LearnRuleNotice";
+import { MovementCfdiCard } from "./MovementCfdiCard";
 import { PlanNotice } from "./PlanNotice";
 import { MovementDetails } from "./MovementDetails";
 import { MovementHistory } from "./MovementHistory";
 import { TransactionDialog } from "./TransactionDialog";
 import { TransferDialog } from "./TransferDialog";
 
-/** Diálogo abierto en la pantalla. */
+/**
+ * Diálogo abierto en la pantalla. El reparto entre facturas puede abrir con una factura agregada,
+ * cuando se llega desde su detalle (?repartir=id).
+ */
 type OpenDialog =
-  { kind: "edit" } | { kind: "transfer"; transfer: Transfer } | { kind: "delete" } | null;
+  | { kind: "edit" }
+  | { kind: "transfer"; transfer: Transfer }
+  | { kind: "delete" }
+  | { kind: "allocate"; include?: string }
+  | null;
 
 /**
  * Detalle de un movimiento (sección 15.3): importe, datos e historia tomada de la bitácora. Quien
  * puede cambiarlo (el Titular, o el Editor si lo capturó él) lo edita, lo borra y lo restaura;
  * las patas de una transferencia se editan y se borran juntas. Si el Titular corrige la
- * categoría de un movimiento con comercio reconocido, Konto ofrece aplicarla a los futuros.
+ * categoría de un movimiento con comercio reconocido, Konto ofrece aplicarla a los futuros. Muestra
+ * sus facturas y, a quien captura, el reparto del movimiento entre varias (etapa 8).
  */
 export function MovementDetailPage() {
   const { id = "" } = useParams();
@@ -54,7 +64,11 @@ export function MovementDetailPage() {
   const load = useCallback(() => fetchTransaction(space.id, id), [space.id, id]);
   const detail = useLoad(load);
   const options = useLedgerOptions(space.id);
-  const [dialog, setDialog] = useState<OpenDialog>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [dialog, setDialog] = useState<OpenDialog>(() => {
+    const include = searchParams.get("repartir");
+    return include === null ? null : { kind: "allocate", include };
+  });
   const [message, setMessage] = useState<string | null>(null);
   const [learnFor, setLearnFor] = useState<Transaction | null>(null);
   const submit = useSubmit();
@@ -62,6 +76,14 @@ export function MovementDetailPage() {
     () => (options.data === null ? new Map<string, string>() : ledgerNames(options.data)),
     [options.data],
   );
+
+  /** Cierra el reparto y quita ?repartir= de la dirección, para no abrirlo otra vez al recargar. */
+  const closeAllocation = () => {
+    setDialog(null);
+    if (searchParams.has("repartir")) {
+      setSearchParams({}, { replace: true });
+    }
+  };
 
   /** Cierra el diálogo, avisa y vuelve a leer el movimiento con su historia. */
   const handleDone = (text: string) => {
@@ -248,10 +270,18 @@ export function MovementDetailPage() {
             account={account}
             baseCurrency={space.base_currency}
             timeZone={space.timezone}
-            cfdi={current.cfdi ?? null}
           />
         </div>
       </Card>
+      {(isPlainMovement(current) || (current.cfdi ?? null) !== null) && (
+        <MovementCfdiCard
+          cfdi={current.cfdi ?? null}
+          currency={current.account_currency}
+          amountCents={current.amount_cents}
+          canAllocate={space.role !== "viewer" && isPlainMovement(current) && !deleted}
+          onAllocate={() => setDialog({ kind: "allocate" })}
+        />
+      )}
       <Card title="Historia">
         <MovementHistory
           history={current.history}
@@ -277,6 +307,19 @@ export function MovementDetailPage() {
           transfer={dialog.transfer}
           onClose={() => setDialog(null)}
           onSaved={() => handleDone("La transferencia quedó guardada.")}
+        />
+      )}
+      {dialog?.kind === "allocate" && isPlainMovement(current) && !deleted && (
+        <CfdiAllocationDialog
+          spaceId={space.id}
+          transaction={current}
+          includeDocument={dialog.include}
+          onClose={closeAllocation}
+          onSaved={() => {
+            closeAllocation();
+            setMessage("El reparto entre facturas quedó guardado.");
+            detail.reload();
+          }}
         />
       )}
       {dialog?.kind === "delete" && (

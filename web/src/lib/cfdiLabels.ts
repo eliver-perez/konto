@@ -24,9 +24,10 @@ export const CFDI_DIRECTION_LABELS: Record<CfdiDirection, string> = {
   received: "Recibido",
 };
 
-/** Nombre de cada estado. */
+/** Nombre de cada estado. Una factura ligada se muestra como «Pagada» (cfdiStatusLabel). */
 export const CFDI_STATUS_LABELS: Record<CfdiStatus, string> = {
   pending: "Pendiente",
+  partial: "Pagada en parte",
   linked: "Ligado",
   ignored: "Ignorado",
 };
@@ -34,9 +35,21 @@ export const CFDI_STATUS_LABELS: Record<CfdiStatus, string> = {
 /** Tono de la etiqueta de cada estado. */
 export const CFDI_STATUS_TONES: Record<CfdiStatus, BadgeTone> = {
   pending: "warning",
+  partial: "warning",
   linked: "positive",
   ignored: "neutral",
 };
+
+/**
+ * Nombre del estado de un CFDI: una factura o nota de crédito sin saldo está «Pagada»; un
+ * complemento con sus pagos ligados, «Ligado».
+ */
+export function cfdiStatusLabel(document: Pick<CfdiDocument, "kind" | "status">): string {
+  if (document.kind !== "P" && document.status === "linked") {
+    return "Pagada";
+  }
+  return CFDI_STATUS_LABELS[document.status];
+}
 
 /** Nombre de cada resultado de subida. */
 export const CFDI_UPLOAD_LABELS: Record<CfdiUploadStatus, string> = {

@@ -14,14 +14,22 @@ import (
 
 // cfdiRow es un CFDI como lo devuelve la API, con lo que revisa la prueba.
 type cfdiRow struct {
-	ID          string  `json:"id"`
-	UUID        string  `json:"uuid"`
-	Direction   *string `json:"direction"`
-	Status      string  `json:"status"`
-	Settled     bool    `json:"settled"`
-	Transaction *struct {
-		ID string `json:"id"`
-	} `json:"transaction"`
+	ID        string  `json:"id"`
+	UUID      string  `json:"uuid"`
+	Direction *string `json:"direction"`
+	Status    string  `json:"status"`
+	// BalanceCents es lo que le falta a la factura (etapa 8: una factura se liga con varios pagos).
+	BalanceCents int64 `json:"balance_cents"`
+	// Payments son los pagos que dicen los complementos (etapa 8: parcialidades y otra moneda).
+	Payments []struct {
+		PaidCents   int64   `json:"paid_cents"`
+		Equivalence *string `json:"equivalence"`
+	} `json:"payments"`
+	Links []struct {
+		Transaction struct {
+			ID string `json:"id"`
+		} `json:"transaction"`
+	} `json:"links"`
 	Candidates []struct {
 		ID string `json:"id"`
 	} `json:"candidates"`
@@ -96,11 +104,13 @@ var sectionNames = []string{
 	"capture", "income", "cfdi",
 }
 
-// TestCFDIAcceptance recorre los CFDI de la etapa 7 contra el binario real: la página de acceso
-// solo pide el paquete inicial (las secciones bajan aparte); la titular agrega su RFC, sube un ZIP
-// con facturas emitidas y recibidas, una ajena y una copia, y cada archivo sale con su resultado;
-// los totales del mes cuadran con los XML; una factura PUE se liga con su depósito y el movimiento
-// muestra su CFDI; una PPD queda pendiente hasta que llega su complemento de pago.
+// TestCFDIAcceptance recorre los CFDI de las etapas 7 y 8 contra el binario real: la página de
+// acceso solo pide el paquete inicial (las secciones bajan aparte); la titular agrega su RFC, sube
+// un ZIP con facturas emitidas y recibidas, una ajena y una copia, y cada archivo sale con su
+// resultado; los totales del mes cuadran con los XML; una factura PUE se liga con su depósito y el
+// movimiento muestra su CFDI; una PPD queda pendiente hasta que llega su complemento de pago. De la
+// etapa 8: un depósito paga tres facturas, una factura se salda en tres parcialidades y una en
+// pesos se salda con un pago en dólares.
 func TestCFDIAcceptance(t *testing.T) {
 	deployed := newDeployment(t)
 	konto, baseURL, mailDir := deployed.konto, deployed.baseURL, deployed.mailDir
@@ -220,23 +230,25 @@ func TestCFDIAcceptance(t *testing.T) {
 	}
 	owner.post(space+"/cfdi/"+pue.ID+"/link", map[string]string{"transaction_id": deposit.ID}).
 		expect(http.StatusOK).decode(&detail)
-	if detail.Status != "linked" || detail.Transaction == nil || detail.Transaction.ID != deposit.ID {
+	if detail.Status != "linked" || len(detail.Links) != 1 || detail.Links[0].Transaction.ID != deposit.ID {
 		t.Errorf("la factura debía quedar ligada al depósito: %+v", detail)
 	}
 	var movement struct {
 		CFDI *struct {
-			ID string `json:"id"`
+			Links []struct {
+				DocumentID string `json:"document_id"`
+			} `json:"links"`
 		} `json:"cfdi"`
 	}
 	owner.get(space + "/transactions/" + deposit.ID).expect(http.StatusOK).decode(&movement)
-	if movement.CFDI == nil || movement.CFDI.ID != pue.ID {
+	if movement.CFDI == nil || len(movement.CFDI.Links) != 1 || movement.CFDI.Links[0].DocumentID != pue.ID {
 		t.Errorf("el movimiento debía mostrar su CFDI: %+v", movement.CFDI)
 	}
 
 	step(t, "la PPD queda pendiente hasta que llega su complemento de pago")
 	ppd := upload.document(t, synth.UUIDIssuedPPD)
 	owner.get(space + "/cfdi/" + ppd.ID).expect(http.StatusOK).decode(&detail)
-	if detail.Status != "pending" || detail.Settled {
+	if detail.Status != "pending" || detail.BalanceCents == 0 {
 		t.Errorf("la PPD debía seguir pendiente sin su complemento: %+v", detail)
 	}
 	var payment cfdiUpload
@@ -246,7 +258,100 @@ func TestCFDIAcceptance(t *testing.T) {
 		t.Fatalf("el complemento debía subir como nuevo: %+v", payment)
 	}
 	owner.get(space + "/cfdi/" + ppd.ID).expect(http.StatusOK).decode(&detail)
-	if detail.Status != "linked" || !detail.Settled {
+	if detail.Status != "linked" || detail.BalanceCents != 0 {
 		t.Errorf("con su complemento, la PPD debía quedar saldada: %+v", detail)
+	}
+
+	step(t, "etapa 8: un depósito se reparte entre tres facturas y cada una queda saldada")
+	var three cfdiUpload
+	owner.uploadFiles(space+"/cfdi", map[string][]byte{
+		"emitida-tres-a.xml": synth.SampleCFDI("emitida-tres-a").XML(),
+		"emitida-tres-b.xml": synth.SampleCFDI("emitida-tres-b").XML(),
+		"emitida-tres-c.xml": synth.SampleCFDI("emitida-tres-c").XML(),
+	}).expect(http.StatusOK).decode(&three)
+	invoices := []cfdiRow{
+		three.document(t, synth.UUIDThreeA),
+		three.document(t, synth.UUIDThreeB),
+		three.document(t, synth.UUIDThreeC),
+	}
+	var shared struct {
+		ID string `json:"id"`
+	}
+	owner.post(space+"/transactions", map[string]any{
+		"type":         "income",
+		"account_id":   debit.ID,
+		"amount_cents": 1972000,
+		"date":         "2026-12-10",
+		"description":  "DEPOSITO TRES FACTURAS",
+	}).expect(http.StatusCreated).decode(&shared)
+	var proposal struct {
+		Invoices []struct {
+			Document struct {
+				ID string `json:"id"`
+			} `json:"document"`
+			Selected         bool  `json:"selected"`
+			AppliedCents     int64 `json:"applied_cents"`
+			TransactionCents int64 `json:"transaction_cents"`
+		} `json:"invoices"`
+		UnassignedCents int64 `json:"unassigned_cents"`
+	}
+	allocation := space + "/transactions/" + shared.ID
+	owner.get(allocation + "/cfdi-allocation?documents=" + invoices[0].ID + "," + invoices[1].ID + "," + invoices[2].ID).
+		expect(http.StatusOK).decode(&proposal)
+	var links []map[string]any
+	for _, invoice := range proposal.Invoices {
+		if invoice.Selected {
+			links = append(links, map[string]any{
+				"document_id":       invoice.Document.ID,
+				"applied_cents":     invoice.AppliedCents,
+				"transaction_cents": invoice.TransactionCents,
+			})
+		}
+	}
+	if len(links) != 3 || proposal.UnassignedCents != 0 {
+		t.Fatalf("la propuesta debía repartir todo el depósito entre las tres facturas: %+v", proposal)
+	}
+	owner.put(allocation+"/cfdi-links", map[string]any{"links": links}).expect(http.StatusOK)
+	for _, invoice := range invoices {
+		owner.get(space + "/cfdi/" + invoice.ID).expect(http.StatusOK).decode(&detail)
+		if detail.Status != "linked" || detail.BalanceCents != 0 || len(detail.Links) != 1 ||
+			detail.Links[0].Transaction.ID != shared.ID {
+			t.Errorf("la factura %s debía quedar saldada con el depósito: %+v", invoice.UUID, detail)
+		}
+	}
+	owner.get(space + "/transactions/" + shared.ID).expect(http.StatusOK).decode(&movement)
+	if movement.CFDI == nil || len(movement.CFDI.Links) != 3 {
+		t.Errorf("el depósito debía mostrar sus tres facturas: %+v", movement.CFDI)
+	}
+
+	step(t, "etapa 8: una factura en parcialidades llega a cero con tres pagos")
+	var installments cfdiUpload
+	owner.uploadFiles(space+"/cfdi", map[string][]byte{
+		"emitida-parcialidades.xml": synth.SampleCFDI("emitida-parcialidades").XML(),
+	}).expect(http.StatusOK).decode(&installments)
+	staged := installments.document(t, synth.UUIDInstallments)
+	for _, name := range []string{"pago-parcialidad-1", "pago-parcialidad-2", "pago-parcialidad-3"} {
+		owner.uploadFiles(space+"/cfdi", map[string][]byte{name + ".xml": synth.SampleCFDI(name).XML()}).
+			expect(http.StatusOK).decode(&payment)
+		if payment.New != 1 {
+			t.Fatalf("%s debía subir como nuevo: %+v", name, payment)
+		}
+	}
+	owner.get(space + "/cfdi/" + staged.ID).expect(http.StatusOK).decode(&detail)
+	if detail.Status != "linked" || detail.BalanceCents != 0 || len(detail.Payments) != 3 {
+		t.Errorf("con sus tres parcialidades la factura debía quedar saldada: %+v", detail)
+	}
+
+	step(t, "etapa 8: una factura en pesos se salda con un pago en dólares y su equivalencia")
+	var currencies cfdiUpload
+	owner.uploadFiles(space+"/cfdi", map[string][]byte{
+		"emitida-pesos.xml": synth.SampleCFDI("emitida-pesos").XML(),
+		"pago-dolares.xml":  synth.SampleCFDI("pago-dolares").XML(),
+	}).expect(http.StatusOK).decode(&currencies)
+	pesos := currencies.document(t, synth.UUIDPesosInvoice)
+	owner.get(space + "/cfdi/" + pesos.ID).expect(http.StatusOK).decode(&detail)
+	if detail.Status != "linked" || detail.BalanceCents != 0 || len(detail.Payments) != 1 ||
+		detail.Payments[0].Equivalence == nil || *detail.Payments[0].Equivalence != "17.7331" {
+		t.Errorf("la factura en pesos debía saldarse con la equivalencia del pago en dólares: %+v", detail)
 	}
 }

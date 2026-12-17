@@ -2021,3 +2021,209 @@ contra el código, y cada prueba nueva falla con su corrección quitada.
 - **Queda pendiente:** si el proceso muere entre guardar un archivo cifrado y confirmar la transacción, el archivo
   queda en disco sin registro. Pasa igual con los PDF de la etapa 6. Está cifrado y no se ve desde Konto; un
   barrido de huérfanos en `konto maintenance` queda para después.
+
+### D-079 — CFDI: una factura con varios pagos y un pago con varias facturas
+
+Etapa 8, parte A. Cambia D-076 (un movimiento con un CFDI) y D-077 (la PPD solo se salda con complementos). La
+`0011` ya está publicada, así que el cambio va en la `0012`.
+
+- **Ligas, no columna.** `cfdi_documents.transaction_id` desaparece. Cada liga es una fila de `cfdi_links`:
+  factura (`document_id`), movimiento, lo aplicado en la moneda de la factura (`applied_cents`), lo que toma del
+  movimiento en la moneda de su cuenta (`transaction_cents`), la equivalencia entre los dos y el origen: `manual`
+  (factura con movimiento) o `complement` (una línea de un complemento con el movimiento del pago). La liga de
+  complemento puede no tener factura todavía, si el complemento llegó primero; la factura la adopta al subir.
+- **Lo aplicado y el estado.** Lo aplicado a una factura es lo de sus ligas manuales más lo pagado en las líneas de
+  sus complementos que cuentan (no ignorados y sin error de pagos); la liga de un complemento no suma otra vez,
+  porque su línea ya cuenta. Estados: pendiente, pagada en parte (solo I y E con algo aplicado), ligada (saldo cero)
+  e ignorada. `konto_cfdi_refresh` los recalcula después de cada cambio y cada cambio de estado queda en la
+  bitácora como `cfdi.status_changed`. Un complemento queda ligado cuando cada línea con algo pagado tiene su liga.
+- **Topes.** Una liga manual no pasa de lo que le falta a la factura ni de lo libre del movimiento; la base lo
+  vuelve a revisar con un disparador (SQLSTATE `KT012`) para que dos sesiones no se crucen. Un complemento sí puede
+  aplicar de más (el SAT ya lo timbró): la factura muestra el exceso como aviso.
+- **Complemento con movimiento.** Se liga un pago (`Pago`) completo en un paso: una liga por documento relacionado.
+  Lo pagado se pasa a la moneda del pago con `EquivalenciaDR` y a la de la cuenta con el tipo de cambio registrado
+  en el movimiento o, en una cuenta en pesos, con `TipoCambioP`; las diferencias de redondeo se avisan. Si la suma
+  convertida pasa de lo libre del movimiento (por ejemplo, el banco cobró comisión), las partes se reparten en
+  proporción, con aviso.
+- **Reglas del SAT al leer el complemento** (Guía de llenado del complemento de pagos 2.0, págs. 31–33, 40 y
+  76–82): `EquivalenciaDR` es «1» con la misma moneda; con la misma moneda la suma de `ImpPagado` no pasa de
+  `Monto`, sin tolerancia; con monedas distintas, la suma de `ImpPagado ÷ EquivalenciaDR` truncada a los decimales
+  del pago no pasa de `Monto` o queda entre los límites inferior y superior de la guía; `ImpSaldoInsoluto =
+  ImpSaldoAnt − ImpPagado` y no es negativo. Si no cuadra, el complemento se guarda con `payment_error`, no cuenta
+  para el saldo y la pantalla dice por qué.
+- **Saldo anterior que no cuadra.** Si `ImpSaldoAnt` de una línea no es lo que Konto esperaba (el total menos lo
+  pagado en los complementos anteriores que cuentan), la factura lo avisa; no se bloquea, porque puede faltar un
+  complemento por subir.
+- **Ligas anteriores.** La `0012` copia cada liga de la `0011`: una factura, por su total; un complemento, una liga
+  por línea con algo pagado, con el movimiento repartido en proporción. Las líneas de pago anteriores reciben su
+  número de pago por fecha; si no se conoce su equivalencia queda vacía y ese pago se liga a mano.
+- **Un movimiento ligado** no cambia de tipo, no baja de lo que aplica a facturas y solo cambia a otra cuenta de la
+  misma moneda. Borrarlo suelta sus ligas y recalcula las facturas.
+- **Complemento en otra moneda en una cuenta en pesos.** Ahora sí se puede crear el movimiento: entra con el
+  `TipoCambioP` del pago como importe original (antes de la `0012` ese tipo no se guardaba; cambia D-077).
+
+### D-080 — Barrido de archivos huérfanos en `konto maintenance`
+
+Etapa 8, paso 8 (lo que D-078 dejó pendiente).
+
+- Un archivo de `uploads/` es huérfano si tiene la forma de Konto (`<32 hex>.bin`) y no hay un registro vivo en
+  `stored_files` con ese nombre (ninguno, o uno con `deleted_at`). También se borran los temporales de una
+  escritura que no terminó (`.escribiendo-*`).
+- Solo se borran los de más de 24 horas (por la fecha de modificación): una subida guarda el archivo antes de
+  confirmar su registro, así que uno reciente puede estar en curso. Los demás nombres y las carpetas no se tocan.
+- Como máximo 1,000 por corrida; lo que quede, en la siguiente. Se busca en la base en tandas de 500 nombres, con
+  la conexión del rol dueño (ve los archivos de todos los clientes), dentro de la misma transacción del resto
+  del mantenimiento.
+
+### D-081 — Recurrentes, topes y avisos de la etapa 8: modelo y permisos
+
+Etapa 8, pasos 9 a 16 (migración `0013`).
+
+- **Movimientos de una serie.** No se agrega `transactions.recurring_series_id`: los cargos de una serie detectada
+  son los gastos vivos de su comercio (`merchant_key`) y su cuenta, que es como se detectan. Así, corregir el
+  comercio o la cuenta de un movimiento lo saca o lo mete en su serie sin más pasos. Hay una sola serie detectada
+  por comercio y cuenta; la ignorada se queda para no volver a sugerirse.
+- **Serie manual** (renta, colegiaturas): nace confirmada, con nombre, y puede no tener cuenta ni comercio todavía.
+  Su importe va en la moneda de su cuenta, o en la base del espacio si no tiene.
+- **Quién configura.** Confirmar, ignorar, terminar y dar de alta series, y poner topes, es de la Titular del
+  espacio (sección 6.2 pone los topes con la configuración; las series van igual porque sus avisos son de los
+  Titulares). Cualquier miembro las ve. La detección del worker entra con el alcance de un Titular del espacio
+  (el titular del cliente si puede entrar); no va a la bitácora, que es de acciones de personas.
+- **Avisos mandados por destinatario.** `budget_alerts_sent` lleva además `user_id` (la especificación lo pone
+  por tope): cada Titular recibe su aviso con su propio alcance, igual que el de límite de pago (D-060), y uno que
+  llegue a mitad de mes también se entera. Lo mismo `recurring_alerts_sent` (por serie, tipo y fecha de
+  referencia) y `weekly_summaries_sent` (por semana, que empieza en lunes).
+- **Topes**: uno por categoría de gasto, incluye sus subcategorías, en la moneda base; no se borran, se apagan.
+- **Preferencias**: `notification_prefs` acepta `budget`, `recurring` y `weekly_summary`. Sin fila, los dos
+  primeros están activos para los Titulares; el resumen semanal está activo para los Titulares y apagado para los
+  Editores, que lo encienden si lo quieren.
+
+### D-082 — Gasto hormiga, fugas, topes y avisos del análisis: reglas finas
+
+Etapa 8, pasos 12, 13, 15 y 16.
+
+- **Gasto hormiga.** Cuenta los gastos (no devoluciones) cuyo importe en la moneda base es menor al umbral del
+  espacio; la compra a meses (MSI) no cuenta aunque sea chica. El umbral va de $1 a $10,000, lo cambia el Titular
+  en la configuración del espacio (ruta propia `/analysis-settings`, no `PATCH /spaces/{id}`, que es de la zona
+  horaria) y va a la bitácora como `space.updated`. La comparación es contra el promedio de los tres meses
+  anteriores, aunque alguno no tenga datos (divide entre tres).
+- **Fugas.** «Recurrente nuevo» es una serie sugerida o confirmada, vigente, cuyo primer cargo cae en el mes o en
+  los dos anteriores: con la regla de tres cargos, una suscripción mensual no se detecta antes. «Por identificar»
+  es todo lo pendiente del espacio, de cualquier mes (es una bandeja, no un gasto del mes). Las categorías de
+  sistema no se comparan con su promedio: intereses y lo no registrado tienen su renglón, y «Sin categoría» se ve
+  en lo que falta identificar. Una categoría sin gasto en los tres meses anteriores no se marca por promedio.
+- **Topes.** El porcentaje se redondea hacia abajo (79.9 % es 79 %) para no avisar antes de tiempo. El aviso sale
+  del worker cada 5 minutos, no en la misma petición que guarda el movimiento: así la captura, la importación y la
+  edición no cargan con el correo, y el aviso llega a más tardar unos minutos después. Si en una revisión se
+  cruzan los dos umbrales, sale un solo correo con el mayor, y los dos quedan anotados. Cambiar el porcentaje a
+  mitad de mes puede dar un aviso más (es otro umbral).
+- **Avisos de recurrentes.** Un correo por espacio y revisión con todas las series que tocan. «Nuevo»: series
+  sugeridas detectadas en los últimos 7 días (si el worker estuvo parado, el aviso sale al volver; las series
+  viejas no se anuncian). «Subió de precio» y «no llegó»: solo series confirmadas y detectadas (de una manual no
+  hay cargos que comparar); el de precio, una vez por último cargo; el de cargo faltante, una vez por fecha
+  esperada.
+- **Resumen semanal.** Sale los lunes desde las 7:00 en la zona del espacio (el worker revisa cada hora) y resume
+  la semana de lunes a domingo que terminó: gastos (con su número), ingresos, las tres categorías con más gasto,
+  lo que falta identificar y los pagos de tarjeta de los próximos 14 días. Si el worker no corre en todo el lunes,
+  ese resumen no sale.
+- **Mis avisos.** La lista trae los cuatro tipos por espacio; un aviso que no aplica al rol va apagado aunque haya
+  quedado guardado de un rol anterior. Solo el de pago lleva días de anticipación.
+
+### D-083 — Tablero principal: gráficas en SVG propio y reglas de los filtros
+
+Etapa 8, paso 14.
+
+- **Sin biblioteca de gráficas.** El prompt sugiere Recharts «u otra, con su motivo». Las gráficas del tablero son
+  barras horizontales y líneas de seis meses, todas de un solo tono, y se dibujan con SVG propio
+  (`web/src/pages/home/LineChart.tsx`, `SpendBars.tsx`, `chartScale.ts`). Motivos: Recharts y sus dependencias de
+  d3 suman decenas de kB comprimidos y otra cadena de paquetes que vigilar; el control de colores, del modo oscuro
+  y de la accesibilidad es completo; el proyecto ya dibuja a mano sus iconos. Todo va en la sección del tablero
+  (código en `dashboard-*.js`, estilos en `dashboard-*.css`, importados desde `Dashboard.tsx`): el paquete
+  inicial no lleva nada de las gráficas.
+- **Forma y color.** Un solo tono (`--color-chart-bar`, validado contra la superficie clara y la oscura) en todas
+  las marcas: las categorías, personas y cuentas se comparan por largo, no por color, y su color propio va como
+  punto junto al nombre. La evolución por categoría son gráficas pequeñas, una por categoría, con el mismo eje para
+  compararlas, en vez de cinco líneas de colores encimadas (los colores de categoría los elige el usuario y pueden
+  repetirse). Negocio contra personal son cifras con su porcentaje, no un pastel de dos rebanadas. Las líneas
+  tienen cruz y globo con el puntero y con las flechas del teclado, y las mismas cifras están en una tabla
+  plegada: el globo nunca es la única forma de leer un dato.
+- **Filtros.** Mes por mes (el de entrada) o entre dos fechas de hasta 366 días; persona, cuenta y negocio o
+  personal. El espacio es el de la barra superior. Aplican a todo lo que está debajo de la franja de filtros, salvo
+  las facturas, que no tienen persona ni cuenta (lo dice la tarjeta cuando hay filtros). Los pagos de tarjeta y los
+  compromisos fijos van arriba de los filtros porque son de hoy y no cambian con ellos. El periodo anterior es el
+  mes anterior; con fechas que son meses completos (del día 1 al último día de un mes), los mismos meses completos
+  de antes; con otras fechas, el mismo número de días justo antes. Un rango incompleto o al revés no se pide al
+  servidor; mientras tanto se sigue viendo lo anterior.
+- **Facturas.** «Facturado» es lo emitido en el periodo; «Por cobrar» es el saldo de todas las facturas emitidas
+  pendientes, de cualquier fecha. Un espacio sin facturas emitidas no muestra la tarjeta.
+- **Accesos rápidos.** Capturar gasto, subir estado de cuenta y «Por identificar», en el saludo de Inicio; quien
+  solo consulta no los ve.
+
+### D-084 — Rendimiento del análisis: sin índices nuevos ni vistas materializadas
+
+Etapa 8, paso 17.
+
+`internal/httpapi/performance_test.go` siembra 15,928 movimientos sintéticos en 36 meses (`synth.History` con 400
+compras de relleno por mes) y mide cada consulta por la API, con sesión y JSON, quedándose con la más rápida de
+tres. En la Mac (17 de diciembre de 2026): tablero del mes 14 ms, de otro mes 16 ms, de un año 64 ms, por persona
+3 ms, por cuenta 10 ms, de negocio 4 ms; fugas 15 ms, hormiga 5 ms, topes 2 ms, gastos fijos 2 ms, recurrentes
+1 ms, lista de movimientos 124 ms; la detección de recurrentes del worker, 14 ms. Todo queda muy debajo de los
+500 ms con los índices que ya había (espacio y fecha de los movimientos), así que no se agregan índices ni vistas
+materializadas: serían más escrituras y más cosas que refrescar sin ganancia visible. La prueba corre con la suite
+de integración y falla si una consulta pasa de 500 ms; con `-short` se omite.
+
+### D-085 — Revisión independiente de permisos y seguridad por fila antes del VPS
+
+Etapa 8, paso 20. Dos agentes revisaron sin ver mis conclusiones toda la aplicación, no solo esta etapa: uno la
+base (las 14 migraciones, la seguridad por fila, las funciones `SECURITY DEFINER`, los permisos y el contexto de
+sesión) y otro las ~230 rutas de la API y el worker. Ninguno encontró un camino para leer o escribir datos de otro
+cliente, ni de un espacio sin rol. Cada hallazgo se comprobó aquí, contra el código.
+
+**Se corrigieron** (migración `0014`, `internal/ledger/recurring.go`, `internal/spaces/notifications.go` y
+`deploy/nginx/`). Lo de la base solo se alcanzaba corriendo SQL propio con el alcance de un usuario, que es el
+caso que cubre la seguridad por fila (D-029); la aplicación nunca escribe esos valores. Cada prueba nueva falla
+sin su corrección.
+
+- **Una importación con el XML de un CFDI** (media): un Editor podía crear una importación apuntando a un XML de
+  CFDI. Al fallar su lectura, la función de error chocaba con la regla de que un XML no se borra, y la revisión de
+  la cola del worker se detenía para todos los clientes. Ahora la llave foránea exige el tipo de archivo
+  (`file_kind`, como `account_kind`), en las importaciones y en los CFDI. Prueba: `TestFilesKeepTheirKind`.
+- **Periodos de tarjeta sin fin:** un Lector podía generar periodos cada vez más lejanos con
+  `konto_ensure_card_periods`. Ningún periodo corta a más de diez años de hoy (`TestCardPeriodsHaveAHorizon`).
+- **Historia falsa de un movimiento:** un Lector podía dejar registros de movimientos en la bitácora, que todos los
+  miembros ven en el detalle. Ahora solo el Titular y el Editor (`TestLedgerHistoryNeedsACapturer`).
+- **Aviso de pago con el periodo de otro espacio:** la llave del periodo incluye el espacio
+  (`TestCardAlertsStayInTheirSpace`).
+- **«Confirmada por» a nombre de otro:** lo fija la base al confirmar, como `created_by`. Las líneas de una
+  importación confirmada ya no se borran: con ellas se reconocen los estados de cuenta encimados
+  (`TestImportConfirmerAndLines`).
+- **Titular del cliente suspendido o sin sus dos pasos:** `konto_is_client_owner` y la vista `client_directory`
+  piden lo mismo que `konto_space_role` (`TestClientOwnerMustBeAbleToEnter`).
+- **Intentos de acceso y cola de correo:** con alcance de usuario, un intento fallido lleva el correo propio (con
+  el de otra persona la podía bloquear) y un correo solo va a usuarios del cliente: la cola no sirve para mandar
+  correo a cualquiera. La dirección IP del intento no se puede comprobar en la base
+  (`TestUserScopeWritesOnlyForItsOwnPeople`).
+- **Fecha de una serie manual:** va de un año atrás a dos adelante; con una del año 1, la detección daba cientos de
+  miles de vueltas. La base no acepta nada antes de 1990 (`TestRecurringDetection`, `TestRecurringSeriesDateFloor`).
+- **Avisos de un espacio archivado:** ya no se cambian, como el último espacio recordado
+  (`TestNotificationPrefsOfArchivedSpace`).
+- **Sin límite general de peticiones** (media): un Lector podía pedir en un ciclo el tablero de un año o las fugas
+  y cargar la base de todos. Nginx limita ahora toda la API a 20 peticiones por segundo por IP, con ráfagas de 80;
+  las rutas de acceso siguen con su límite propio. Se probó con el Nginx de la Mac: la ráfaga pasa hasta 80 y
+  luego responde 429 con el formato de error de Konto.
+
+**Se quedan como están, con su motivo:**
+
+- **Un Editor actúa sobre lo que subió otro:** revisa, confirma o descarta cualquier importación en revisión
+  (D-071) y liga, suelta, reparte o ignora CFDI de movimientos ajenos (D-076, D-077, D-079), porque ligar no
+  edita el movimiento. La sección 6.2 limita al Editor en los movimientos de otros, no en las importaciones ni en
+  los CFDI. Si prefieres que el Editor solo toque lo que él subió, es un cambio chico en la aplicación y en la base.
+- **La versión en `/api/v1/health`:** la guía de instalación la usa para comprobar qué quedó instalado, y el
+  repositorio es público. Ahora la ruta tiene el límite general de Nginx.
+- **«Buscar recurrentes ahora» sin pausa:** solo lo usa el Titular, tarda 14 ms con 16,000 movimientos (D-084) y
+  queda bajo el límite general.
+- **La lista de candidatos para agregar miembros** muestra nombre y correo de los usuarios del cliente al Titular
+  de un espacio: es lo que necesita para darles un rol (sección 6.2).
+- **`GET /cards` escribe periodos:** es idempotente, pasa por la función con su tope y las cookies van con
+  SameSite=Lax.
+- **El alcance de plataforma puede reescribir credenciales:** límite ya documentado en D-029 y D-035.

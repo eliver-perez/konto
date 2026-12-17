@@ -71,14 +71,20 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 	logger := run.newLogger(loaded)
 	logger.Info("worker de correo iniciado", "version", version.String(), "entorno", loaded.Env, "entrega", delivery)
 
-	// Los avisos de pago y las importaciones corren aparte de la entrega, cada uno a su ritmo.
+	// Los avisos de pago, el análisis (recurrentes, topes y resumen semanal) y las importaciones
+	// corren aparte de la entrega, cada uno a su ritmo.
 	ledgerService := ledger.NewService(spaces.NewService(database, nil), nil)
 	job := alerts.NewJob(database, ledgerService, queue, loaded.PublicURL, logger)
+	analysis := alerts.NewAnalysisJob(database, ledgerService, queue, loaded.PublicURL, logger)
 	var background sync.WaitGroup
-	background.Add(1)
+	background.Add(2)
 	go func() {
 		defer background.Done()
 		job.Run(ctx)
+	}()
+	go func() {
+		defer background.Done()
+		analysis.Run(ctx)
 	}()
 	defer background.Wait()
 	imports, err := newImportJob(loaded, database, ledgerService, queue, logger)

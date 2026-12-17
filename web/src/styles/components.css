@@ -979,44 +979,66 @@
   }
 }
 
-/* Barras de gasto por categoría: un solo tono, delgadas, con el extremo redondeado. */
-.category-bars {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-}
-
-.category-bars__item {
+/* Avance de un tope: la barra se llena con lo gastado y cambia de color al pasar el primer aviso
+   y al llegar al tope. El estado también va escrito, así que el color no es la única señal. */
+.budget-progress {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
 
-.category-bars__head {
+/* Renglón con un nombre a la izquierda y su importe a la derecha. Si no caben, el nombre se parte
+   en dos renglones y el importe se queda completo a la derecha. */
+.amount-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
-  font-size: var(--text-sm);
 }
 
-.category-bars__track {
+.amount-row > :last-child {
+  flex-shrink: 0;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.budget-progress__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.budget-progress__track {
   display: block;
   height: 0.625rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-border);
 }
 
-.category-bars__bar {
+.budget-progress__bar {
   display: block;
   height: 100%;
-  border-radius: 0 4px 4px 0;
+  border-radius: 999px;
   background: var(--color-chart-bar);
 }
 
-/* En alto contraste las barras se dibujan con el color del texto. */
+.budget-progress__bar--warning {
+  background: var(--color-warning);
+}
+
+.budget-progress__bar--over {
+  background: var(--color-negative);
+}
+
 @media (forced-colors: active) {
-  .category-bars__bar {
+  .budget-progress__track {
+    border: 1px solid CanvasText;
+  }
+
+  .budget-progress__bar {
     background: CanvasText;
   }
 }

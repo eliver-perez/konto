@@ -1,11 +1,11 @@
-// Pruebas de la pantalla de ingresos (esperado contra recibido y fuentes) y del tablero
-// provisional del inicio, con la API simulada y datos sintéticos.
+// Pruebas de la pantalla de ingresos (esperado contra recibido y fuentes), con la API simulada y
+// datos sintéticos.
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { monthOf, shiftMonth, todayInZone } from "../../lib/dates";
-import type { Dashboard, IncomeMonth } from "../../lib/ledgerTypes";
+import type { IncomeMonth } from "../../lib/ledgerTypes";
 import { fakeApi, type FakeRoute } from "../../test/fakeApi";
 import { personOf, sessionOf, spaceOf } from "../../test/fixtures";
 import {
@@ -17,7 +17,6 @@ import {
   incomeSourceOf,
 } from "../../test/ledgerFixtures";
 import { renderWithSession } from "../../test/render";
-import { MonthDashboard } from "../home/MonthDashboard";
 import { IncomePage } from "./IncomePage";
 
 /** Mes en curso en la zona del espacio de ejemplo. */
@@ -182,75 +181,5 @@ describe("ingresos", () => {
     expect(screen.getByRole("link", { name: "Capturar ingreso" }).getAttribute("href")).toBe(
       "/capturar?modo=ingreso",
     );
-  });
-});
-
-/** Tablero de ejemplo de un mes. */
-function dashboardOf(changes: Partial<Dashboard> = {}): Dashboard {
-  return {
-    month: CURRENT,
-    currency: "MXN",
-    income_cents: 1_500_000,
-    expense_cents: 420_000,
-    difference_cents: 1_080_000,
-    unrecorded_cents: 5_000,
-    by_category: [
-      {
-        category_id: "c-comida",
-        name: "Comida",
-        color: "orange",
-        icon: "",
-        amount_cents: 300_000,
-        count: 12,
-      },
-      {
-        category_id: "c-transporte",
-        name: "Transporte",
-        color: "blue",
-        icon: "",
-        amount_cents: 120_000,
-        count: 4,
-      },
-    ],
-    unconverted: 1,
-    ...changes,
-  };
-}
-
-describe("tablero provisional", () => {
-  it("muestra ingresos, gastos, diferencia, lo no registrado y el gasto por categoría", async () => {
-    fakeApi({ "GET /spaces/e-casa/dashboard": { body: dashboardOf() } });
-    renderInSpace(<MonthDashboard space={spaceOf()} />);
-
-    expect(await screen.findByText("$15,000.00")).toBeTruthy();
-    expect(screen.getByText("$4,200.00")).toBeTruthy();
-    expect(screen.getByText("$10,800.00")).toBeTruthy();
-    expect(screen.getByText("Sin registrar")).toBeTruthy();
-    expect(
-      screen.getByText("Un movimiento en otra moneda no se sumó", { exact: false }),
-    ).toBeTruthy();
-    const bars = within(screen.getByRole("list", { name: "Gasto por categoría" }));
-    const items = bars.getAllByRole("listitem");
-    expect(items.map((item) => item.textContent)).toEqual([
-      "Comida$3,000.00 · 71%",
-      "Transporte$1,200.00 · 29%",
-    ]);
-    expect(items[0]?.getAttribute("title")).toBe(
-      "Comida: $3,000.00 · 71% del gasto · 12 movimientos",
-    );
-  });
-
-  it("sin gastos ni ajustes lo dice y no muestra «Sin registrar»", async () => {
-    fakeApi({
-      "GET /spaces/e-casa/dashboard": {
-        body: dashboardOf({ by_category: [], unrecorded_cents: 0, unconverted: 0 }),
-      },
-    });
-    renderInSpace(<MonthDashboard space={spaceOf()} />);
-
-    expect(await screen.findByText("No hay gastos en este mes.")).toBeTruthy();
-    expect(screen.queryByText("Sin registrar")).toBeNull();
-    // No se puede avanzar más allá del mes en curso.
-    expect(screen.getByRole("button", { name: "Mes siguiente" })).toHaveProperty("disabled", true);
   });
 });

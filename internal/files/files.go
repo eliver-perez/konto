@@ -189,10 +189,14 @@ func randomName() (string, error) {
 	return hex.EncodeToString(random) + ".bin", nil
 }
 
+// temporaryPrefix es el principio del nombre de un temporal de writeAtomically. Si el proceso se
+// cae a media escritura, el temporal se queda; el barrido de huérfanos lo borra (orphans.go).
+const temporaryPrefix = ".escribiendo-"
+
 // writeAtomically escribe data en path con permisos 0600: primero en un temporal de la misma
 // carpeta, lo pasa a disco y luego lo renombra.
 func writeAtomically(path string, data []byte) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".escribiendo-*")
+	temporary, err := os.CreateTemp(filepath.Dir(path), temporaryPrefix+"*")
 	if err != nil {
 		return fmt.Errorf("archivos: no se pudo crear el temporal: %w", err)
 	}

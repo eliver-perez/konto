@@ -8,6 +8,7 @@ package cfdi
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -90,27 +91,45 @@ type Document struct {
 	PaymentForm string
 	// Payments son los pagos del complemento, solo en un comprobante de pago.
 	Payments []Payment
+	// PaymentError, en un comprobante de pago, dice por qué sus importes no cuadran (la
+	// equivalencia, un saldo insoluto o el monto contra lo pagado, con la tolerancia de la guía del
+	// SAT). Vacío si cuadran. Un complemento con error se guarda, pero no aplica sus importes.
+	PaymentError string
 }
 
 // Payment es un pago del complemento de pagos.
 type Payment struct {
+	// Number es el lugar del pago dentro del complemento, desde 1.
+	Number int
 	// Date es la fecha del pago, AAAA-MM-DD.
-	Date         string
-	Currency     string
+	Date     string
+	Currency string
+	// ExchangeRate es el tipo de cambio del pago a pesos (TipoCambioP): «1» en pesos y vacío si el
+	// pago es en otra moneda y el XML no lo trae.
 	ExchangeRate string
 	AmountCents  int64
 	Related      []RelatedDocument
+	// amountText es el monto como viene en el XML, para validar con sus decimales.
+	amountText string
 }
 
 // RelatedDocument es una factura que un pago salda en todo o en parte. Los importes van en la
 // moneda de la factura; los que el XML no trae son nil.
 type RelatedDocument struct {
-	UUID                 string
-	Currency             string
+	UUID     string
+	Currency string
+	// Equivalence es cuántas unidades de la moneda de la factura vale una unidad de la moneda del
+	// pago (EquivalenciaDR, o TipoCambioDR en pagos 1.0), sin ceros de más: «1» si son la misma
+	// moneda y vacío si son distintas y el XML no la trae (entonces el complemento tiene error).
+	Equivalence          string
 	Installment          *int
 	PreviousBalanceCents *int64
 	PaidCents            int64
 	BalanceCents         *int64
+	// paidText y equivalenceText son ImpPagado y la equivalencia como vienen en el XML: la
+	// tolerancia de la guía depende de cuántos decimales trae cada uno.
+	paidText        string
+	equivalenceText string
 }
 
 // PaymentSummary devuelve, de un comprobante de pago, la fecha del primer pago, la moneda y la
@@ -266,6 +285,7 @@ func (raw rawVoucher) document() (Document, error) {
 		if document.Payments, err = raw.payments(); err != nil {
 			return Document{}, err
 		}
+		document.PaymentError = paymentsError(document.Payments)
 		return document, nil
 	}
 	switch method := strings.TrimSpace(raw.PaymentMethod); method {
@@ -390,8 +410,10 @@ func (item rawPayment) payment(number int) (Payment, error) {
 	if !currencyPattern.MatchString(payment.Currency) || payment.Currency == "XXX" {
 		return Payment{}, fail("La moneda del pago %d no es válida.", number)
 	}
-	payment.ExchangeRate = "1"
-	if rate := strings.TrimSpace(item.ExchangeRate); rate != "" && payment.Currency != "MXN" {
+	payment.Number = number
+	if payment.Currency == "MXN" {
+		payment.ExchangeRate = "1"
+	} else if rate := strings.TrimSpace(item.ExchangeRate); rate != "" {
 		if payment.ExchangeRate, ok = parseRate(rate); !ok {
 			return Payment{}, fail("El tipo de cambio del pago %d no es válido.", number)
 		}
@@ -399,7 +421,9 @@ func (item rawPayment) payment(number int) (Payment, error) {
 	if payment.AmountCents, ok = parseCents(item.Amount); !ok {
 		return Payment{}, fail("El monto del pago %d no es un importe válido.", number)
 	}
-	if !withinLimit(payment.AmountCents, payment.ExchangeRate) {
+	payment.amountText = strings.TrimSpace(item.Amount)
+	// Sin tipo de cambio, el tope se revisa como si fuera en pesos.
+	if !withinLimit(payment.AmountCents, cmp.Or(payment.ExchangeRate, "1")) {
 		return Payment{}, fail(messageAmountTooLarge)
 	}
 	for index, docto := range item.Related {
@@ -430,6 +454,17 @@ func (docto rawRelated) related(paymentNumber int, number int, count int, paymen
 	if !currencyPattern.MatchString(related.Currency) {
 		return RelatedDocument{}, fail("La moneda del documento %d del pago %d no es válida.", number, paymentNumber)
 	}
+	related.equivalenceText = strings.TrimSpace(cmp.Or(docto.Equivalence, docto.ExchangeRateDR))
+	switch {
+	case related.equivalenceText != "":
+		value, ok := parseEquivalence(related.equivalenceText)
+		if !ok {
+			return RelatedDocument{}, fail("La equivalencia del documento %d del pago %d no es válida.", number, paymentNumber)
+		}
+		related.Equivalence = value
+	case related.Currency == payment.Currency:
+		related.Equivalence = "1"
+	}
 	if text := strings.TrimSpace(docto.Installment); text != "" {
 		installment, err := strconv.Atoi(text)
 		if err != nil || installment <= 0 || installment > 999 {
@@ -442,8 +477,10 @@ func (docto rawRelated) related(paymentNumber int, number int, count int, paymen
 		if related.PaidCents, ok = parseCents(paid); !ok {
 			return RelatedDocument{}, fail("El importe pagado del documento %d del pago %d no es válido.", number, paymentNumber)
 		}
+		related.paidText = paid
 	case count == 1 && related.Currency == payment.Currency:
 		related.PaidCents = payment.AmountCents
+		related.paidText = payment.amountText
 	default:
 		return RelatedDocument{}, fail("El documento %d del pago %d no dice cuánto se pagó.", number, paymentNumber)
 	}

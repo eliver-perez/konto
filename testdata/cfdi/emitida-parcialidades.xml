@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" Version="4.0" Serie="A" Folio="210" Fecha="2026-10-15T09:00:00" Sello="U0lOVEVUSUNPLVNJTi1TRUxMTw==" FormaPago="99" NoCertificado="00000000000000000000" Certificado="U0lOVEVUSUNPLVNJTi1DRVJUSUZJQ0FETw==" SubTotal="30000.00" Moneda="MXN" Total="34800.00" TipoDeComprobante="I" Exportacion="01" MetodoPago="PPD" LugarExpedicion="64000">
+  <cfdi:Emisor Rfc="ROPR800101ZZ9" Nombre="ROSA ROBLES PEREZ" RegimenFiscal="612"/>
+  <cfdi:Receptor Rfc="CLI900101ZZ8" Nombre="COMERCIALIZADORA LINCE" DomicilioFiscalReceptor="64000" RegimenFiscalReceptor="601" UsoCFDI="G03"/>
+  <cfdi:Conceptos>
+    <cfdi:Concepto ClaveProdServ="80111600" Cantidad="1" ClaveUnidad="E48" Descripcion="Implementación en tres pagos" ValorUnitario="30000.00" Importe="30000.00" ObjetoImp="02">
+      <cfdi:Impuestos>
+        <cfdi:Traslados>
+          <cfdi:Traslado Base="30000.00" Impuesto="002" TipoFactor="Tasa" TasaOCuota="0.160000" Importe="4800.00"/>
+        </cfdi:Traslados>
+      </cfdi:Impuestos>
+    </cfdi:Concepto>
+  </cfdi:Conceptos>
+  <cfdi:Impuestos TotalImpuestosTrasladados="4800.00"/>
+  <cfdi:Complemento>
+    <tfd:TimbreFiscalDigital xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="1.1" UUID="CFD10000-7000-4000-8000-00000000000D" FechaTimbrado="2026-10-15T09:00:00" RfcProvCertif="PAC010101ZZ1" SelloCFD="U0lOVEVUSUNPLVNJTi1TRUxMTw==" NoCertificadoSAT="00000000000000000000" SelloSAT="U0lOVEVUSUNPLVNJTi1TRUxMTy1TQVQ="/>
+  </cfdi:Complemento>
+</cfdi:Comprobante>

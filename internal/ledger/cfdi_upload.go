@@ -54,9 +54,10 @@ type CFDIUploadSummary struct {
 
 // UploadCFDI recibe uno o varios XML de CFDI, sueltos o en ZIP, y guarda los nuevos: cada XML
 // cifrado (no se borra nunca), lo leído, los pagos de un complemento y su sentido según los RFC del
-// espacio. Lo hacen el Titular y el Editor. Un archivo con error no detiene a los demás. Las PPD que
-// quedan saldadas con los complementos de esta subida pasan a ligadas. Las subidas de un espacio
-// se atienden una tras otra (lockSpaceCFDI).
+// espacio. Lo hacen el Titular y el Editor. Un archivo con error no detiene a los demás. Un
+// complemento cuyos importes no cuadran se guarda con el motivo y no aplica nada. Las facturas que
+// tocan los complementos de esta subida (y los complementos que pagan una factura que llega)
+// recalculan su estado. Las subidas de un espacio se atienden una tras otra (lockSpaceCFDI).
 func (service *Service) UploadCFDI(ctx context.Context, caller platform.Caller, spaceID string, store *files.Store, uploads []cfdi.File) (CFDIUploadSummary, error) {
 	summary := CFDIUploadSummary{Results: []CFDIUploadResult{}}
 	need := spaces.Need{Action: spaces.ActionCapture, Write: true}
@@ -119,7 +120,7 @@ func (service *Service) UploadCFDI(ctx context.Context, caller platform.Caller, 
 		if err != nil {
 			return err
 		}
-		var invoices []string
+		var touched []string
 		for index, document := range parsed {
 			if document == nil {
 				continue
@@ -132,6 +133,8 @@ func (service *Service) UploadCFDI(ctx context.Context, caller platform.Caller, 
 			result.Status = UploadNew
 			if duplicate {
 				result.Status = UploadDuplicate
+			} else if document.PaymentError != "" {
+				result.Message = "Los importes del complemento no cuadran: se guardó, pero no aplica nada. " + document.PaymentError
 			}
 			item, err := findCFDI(ctx, tx, access.Space.ID, id, false)
 			if err != nil {
@@ -139,21 +142,25 @@ func (service *Service) UploadCFDI(ctx context.Context, caller platform.Caller, 
 			}
 			result.Document = &item
 			if !duplicate {
-				touched, err := relateCFDIPayments(ctx, tx, access, id, *document)
+				related, err := relateCFDIPayments(ctx, tx, access, id, *document)
 				if err != nil {
 					return err
 				}
-				invoices = append(invoices, touched...)
+				touched = append(touched, related...)
 			}
 		}
-		settled, err := settleCFDIInvoices(ctx, tx, access, invoices)
+		changes, err := refreshCFDI(ctx, tx, touched)
 		if err != nil {
 			return err
 		}
-		// Lo que dice la respuesta debe ser lo que quedó: las PPD saldadas aquí ya están ligadas.
+		if err := recordStatusChanges(ctx, tx, access, changes); err != nil {
+			return err
+		}
+		// Lo que dice la respuesta debe ser lo que quedó: los CFDI de esta subida que cambiaron de
+		// estado se vuelven a leer.
 		for index := range summary.Results {
 			result := &summary.Results[index]
-			if result.Document != nil && slices.Contains(settled, result.Document.ID) {
+			if result.Document != nil && slices.ContainsFunc(changes, func(change cfdiStatusChange) bool { return change.ID == result.Document.ID }) {
 				item, err := findCFDI(ctx, tx, access.Space.ID, result.Document.ID, false)
 				if err != nil {
 					return err
@@ -335,6 +342,7 @@ func insertCFDI(ctx context.Context, tx pgx.Tx, access spaces.Access, stored fil
 			payment_date,
 			payment_currency,
 			payment_amount_cents,
+			payment_error,
 			file_id,
 			file_name,
 			direction
@@ -342,7 +350,7 @@ func insertCFDI(ctx context.Context, tx pgx.Tx, access spaces.Access, stored fil
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
 			$11, $12, $13, $14, $15::numeric, $16, $17, $18, $19, $20,
-			$21, $22, $23, $24, $25, $26, $27, $28
+			$21, $22, $23, $24, $25, $26, $27, $28, $29
 		)`
 	_, err = tx.Exec(ctx, insert,
 		id,
@@ -370,6 +378,7 @@ func insertCFDI(ctx context.Context, tx pgx.Tx, access spaces.Access, stored fil
 		paymentDate,
 		paymentCurrency,
 		paymentAmount,
+		nullable(document.PaymentError),
 		fileID,
 		fileName,
 		direction,
@@ -392,8 +401,9 @@ func insertCFDI(ctx context.Context, tx pgx.Tx, access spaces.Access, stored fil
 }
 
 // relateCFDIPayments liga los pagos con sus facturas en el espacio. De un complemento nuevo, guarda
-// cada documento relacionado con su factura, si ya está; de una factura nueva, se la asigna a los
-// pagos que llegaron antes que ella. Devuelve las facturas tocadas, para saldarlas.
+// cada documento relacionado (con su pago y su equivalencia) y su factura, si ya está; de una
+// factura nueva, se la asigna a los pagos que llegaron antes que ella y a las ligas de esos pagos
+// con sus movimientos. Devuelve los CFDI tocados, para recalcular su estado.
 func relateCFDIPayments(ctx context.Context, tx pgx.Tx, access spaces.Access, documentID string, document cfdi.Document) ([]string, error) {
 	if document.Kind != cfdi.KindPayment {
 		const adopt = `
@@ -401,17 +411,45 @@ func relateCFDIPayments(ctx context.Context, tx pgx.Tx, access spaces.Access, do
 			SET related_document_id = $3
 			WHERE space_id = $1
 			  AND related_uuid = $2
-			  AND related_document_id IS NULL`
-		tag, err := tx.Exec(ctx, adopt, access.Space.ID, document.UUID, documentID)
+			  AND related_document_id IS NULL
+			RETURNING
+				id,
+				payment_document_id::text`
+		rows, err := tx.Query(ctx, adopt, access.Space.ID, document.UUID, documentID)
 		if err != nil {
 			return nil, fmt.Errorf("finanzas: no se pudieron ligar los pagos de la factura: %w", err)
 		}
-		if tag.RowsAffected() == 0 {
+		type adopted struct {
+			line    string
+			payment string
+		}
+		lines, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (adopted, error) {
+			var item adopted
+			err := row.Scan(&item.line, &item.payment)
+			return item, err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("finanzas: no se pudieron ligar los pagos de la factura: %w", err)
+		}
+		if len(lines) == 0 {
 			return nil, nil
 		}
-		return []string{documentID}, nil
+		touched := []string{documentID}
+		ids := []string{}
+		for _, item := range lines {
+			ids = append(ids, item.line)
+			touched = append(touched, item.payment)
+		}
+		const assign = `
+			UPDATE cfdi_links
+			SET document_id = $2
+			WHERE payment_line_id = ANY ($1::uuid[])`
+		if _, err := tx.Exec(ctx, assign, ids, documentID); err != nil {
+			return nil, fmt.Errorf("finanzas: no se pudieron asignar las ligas de la factura: %w", err)
+		}
+		return touched, nil
 	}
-	var touched []string
+	touched := []string{documentID}
 	position := 0
 	for _, payment := range document.Payments {
 		for _, related := range payment.Related {
@@ -433,9 +471,14 @@ func relateCFDIPayments(ctx context.Context, tx pgx.Tx, access spaces.Access, do
 					installment,
 					previous_balance_cents,
 					paid_cents,
-					balance_cents
+					balance_cents,
+					payment_number,
+					payment_currency,
+					payment_amount_cents,
+					payment_exchange_rate,
+					equivalence
 				)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::numeric, $17::numeric)`
 			_, err = tx.Exec(ctx, insert,
 				access.Caller.Identity.ClientID,
 				access.Space.ID,
@@ -449,6 +492,11 @@ func relateCFDIPayments(ctx context.Context, tx pgx.Tx, access spaces.Access, do
 				related.PreviousBalanceCents,
 				related.PaidCents,
 				related.BalanceCents,
+				payment.Number,
+				payment.Currency,
+				payment.AmountCents,
+				nullable(payment.ExchangeRate),
+				nullable(related.Equivalence),
 			)
 			if err != nil {
 				return nil, fmt.Errorf("finanzas: no se pudo guardar un pago del complemento: %w", err)
@@ -459,37 +507,4 @@ func relateCFDIPayments(ctx context.Context, tx pgx.Tx, access spaces.Access, do
 		}
 	}
 	return touched, nil
-}
-
-// settleCFDIInvoices pasa a ligadas las facturas PPD pendientes que ya quedaron saldadas por sus
-// complementos de pago, y lo anota en la bitácora. Devuelve las que cambiaron.
-func settleCFDIInvoices(ctx context.Context, tx pgx.Tx, access spaces.Access, invoices []string) ([]string, error) {
-	if len(invoices) == 0 {
-		return nil, nil
-	}
-	const settle = `
-		UPDATE cfdi_documents
-		SET status = 'linked'
-		WHERE space_id = $1
-		  AND id = ANY ($2::uuid[])
-		  AND status = 'pending'
-		  AND kind IN ('I', 'E')
-		  AND payment_method = 'PPD'
-		  AND konto_cfdi_settled(id, total_cents)
-		RETURNING id`
-	rows, err := tx.Query(ctx, settle, access.Space.ID, invoices)
-	if err != nil {
-		return nil, fmt.Errorf("finanzas: no se pudieron saldar las facturas: %w", err)
-	}
-	settled, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("finanzas: no se pudieron saldar las facturas: %w", err)
-	}
-	for _, id := range settled {
-		after := map[string]any{"status": CFDILinked, "settled_by_payments": true}
-		if err := record(ctx, tx, access, audit.ActionCFDILinked, audit.EntityCFDI, id, map[string]any{"status": CFDIPending}, after); err != nil {
-			return nil, err
-		}
-	}
-	return settled, nil
 }

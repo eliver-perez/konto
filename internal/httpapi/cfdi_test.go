@@ -26,34 +26,75 @@ type cfdiView struct {
 	TotalBaseCents     int64   `json:"total_base_cents"`
 	PaymentMethod      *string `json:"payment_method"`
 	PaymentAmountCents *int64  `json:"payment_amount_cents"`
+	PaymentError       *string `json:"payment_error"`
 	Direction          *string `json:"direction"`
 	Status             string  `json:"status"`
+	AppliedCents       int64   `json:"applied_cents"`
+	BalanceCents       int64   `json:"balance_cents"`
+	OverAppliedCents   int64   `json:"over_applied_cents"`
 	PaidCents          int64   `json:"paid_cents"`
-	Settled            bool    `json:"settled"`
-	Transaction        *struct {
-		ID          string `json:"id"`
-		AmountCents int64  `json:"amount_cents"`
-	} `json:"transaction"`
-	Proposal *struct {
+	LinkedTransactions int     `json:"linked_transactions"`
+	Proposal           *struct {
 		ID        string `json:"id"`
 		DaysApart int    `json:"days_apart"`
+		FreeCents int64  `json:"free_cents"`
 	} `json:"proposal"`
 }
 
-// cfdiDetailView es el detalle de un CFDI: sus pagos y los movimientos que podrían ser suyos.
+// cfdiLinkView es una liga de un CFDI con un movimiento.
+type cfdiLinkView struct {
+	ID          string  `json:"id"`
+	Source      string  `json:"source"`
+	DocumentID  *string `json:"document_id"`
+	Transaction struct {
+		ID          string `json:"id"`
+		AmountCents int64  `json:"amount_cents"`
+	} `json:"transaction"`
+	AppliedCents     int64  `json:"applied_cents"`
+	TransactionCents int64  `json:"transaction_cents"`
+	Equivalence      string `json:"equivalence"`
+	PaymentNumber    *int   `json:"payment_number"`
+}
+
+// cfdiDetailView es el detalle de un CFDI: sus ligas, sus pagos y los movimientos que podrían ser
+// suyos.
 type cfdiDetailView struct {
 	cfdiView
+	Links    []cfdiLinkView `json:"links"`
 	Payments []struct {
-		PaymentUUID       string  `json:"payment_uuid"`
-		PaymentStatus     string  `json:"payment_status"`
-		RelatedUUID       string  `json:"related_uuid"`
-		RelatedDocumentID *string `json:"related_document_id"`
-		PaidCents         int64   `json:"paid_cents"`
+		PaymentUUID           string  `json:"payment_uuid"`
+		PaymentStatus         string  `json:"payment_status"`
+		PaymentNumber         int     `json:"payment_number"`
+		RelatedUUID           string  `json:"related_uuid"`
+		RelatedDocumentID     *string `json:"related_document_id"`
+		Currency              string  `json:"currency"`
+		Equivalence           *string `json:"equivalence"`
+		Installment           *int    `json:"installment"`
+		PreviousBalanceCents  *int64  `json:"previous_balance_cents"`
+		PaidCents             int64   `json:"paid_cents"`
+		BalanceCents          *int64  `json:"balance_cents"`
+		ExpectedPreviousCents *int64  `json:"expected_previous_cents"`
+		TransactionID         *string `json:"transaction_id"`
 	} `json:"payments"`
+	PaymentGroups []struct {
+		Number      int    `json:"number"`
+		Currency    string `json:"currency"`
+		AmountCents int64  `json:"amount_cents"`
+		Linkable    bool   `json:"linkable"`
+		Transaction *struct {
+			ID string `json:"id"`
+		} `json:"transaction"`
+		Candidates []struct {
+			ID string `json:"id"`
+		} `json:"candidates"`
+	} `json:"payment_groups"`
 	Candidates []struct {
-		ID string `json:"id"`
+		ID        string `json:"id"`
+		FreeCents int64  `json:"free_cents"`
 	} `json:"candidates"`
-	ExpectedType string `json:"expected_type"`
+	ExpectedType string   `json:"expected_type"`
+	Warnings     []string `json:"warnings"`
+	Notices      []string `json:"notices"`
 }
 
 // cfdiTotalsView son las sumas de un sentido en un mes.
@@ -360,9 +401,10 @@ func TestCFDIUploadBatch(t *testing.T) {
 	s.rosa.get("/api/v1/spaces/"+s.negocio.ID+"/cfdi/"+usd.ID).expectError(http.StatusNotFound, "not_found")
 }
 
-// TestCFDILinkPUE comprueba la liga de una factura PUE con su depósito (paso 8 del prompt): la
-// propuesta por importe y fecha, la liga en los dos sentidos, que un movimiento no lleve dos CFDI,
-// soltarla y que borrar el movimiento deje el CFDI pendiente.
+// TestCFDILinkPUE comprueba la liga de una factura PUE con su depósito (paso 8 de la etapa 7, con
+// las ligas de la etapa 8): la propuesta por importe y fecha, la liga en los dos sentidos, que un
+// movimiento sin importe libre no lleve otra factura, soltarla y que borrar el movimiento deje el
+// CFDI pendiente.
 func TestCFDILinkPUE(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -406,39 +448,51 @@ func TestCFDILinkPUE(t *testing.T) {
 	var linked cfdiDetailView
 	s.luis.post(s.base+"/cfdi/"+issued.ID+"/link", map[string]any{"transaction_id": deposit.ID}).
 		expect(http.StatusOK).decode(&linked)
-	if linked.Status != "linked" || linked.Transaction == nil || linked.Transaction.ID != deposit.ID {
-		t.Errorf("la factura debía quedar ligada al depósito: %+v", linked.cfdiView)
+	if linked.Status != "linked" || linked.BalanceCents != 0 || linked.LinkedTransactions != 1 ||
+		len(linked.Links) != 1 || linked.Links[0].Transaction.ID != deposit.ID || linked.Links[0].AppliedCents != 1160000 {
+		t.Errorf("la factura debía quedar ligada al depósito: %+v", linked)
 	}
 	var movement struct {
 		ID   string `json:"id"`
 		CFDI *struct {
-			ID    string `json:"id"`
-			UUID  string `json:"uuid"`
-			Label string `json:"label"`
+			Links []struct {
+				DocumentID    *string `json:"document_id"`
+				DocumentLabel string  `json:"document_label"`
+			} `json:"links"`
+			AssignedCents   int64 `json:"assigned_cents"`
+			UnassignedCents int64 `json:"unassigned_cents"`
 		} `json:"cfdi"`
 	}
 	s.carla.get(s.base + "/transactions/" + deposit.ID).expect(http.StatusOK).decode(&movement)
-	if movement.CFDI == nil || movement.CFDI.ID != issued.ID || movement.CFDI.Label != "A-101" {
+	if movement.CFDI == nil || len(movement.CFDI.Links) != 1 || movement.CFDI.Links[0].DocumentID == nil ||
+		*movement.CFDI.Links[0].DocumentID != issued.ID || movement.CFDI.Links[0].DocumentLabel != "A-101" ||
+		movement.CFDI.AssignedCents != 1160000 || movement.CFDI.UnassignedCents != 0 {
 		t.Errorf("el movimiento debía mostrar su CFDI: %+v", movement.CFDI)
 	}
 
 	// Ligado a la factura emitida, el depósito no se vuelve gasto (el CFDI quedaría ligado al
-	// revés); el importe sí cambia.
+	// revés) ni baja de lo que aplica a facturas; subir el importe sí se puede.
 	retyped := s.rosa.put(s.base+"/transactions/"+deposit.ID, map[string]any{
 		"type": "expense", "account_id": s.debit.ID, "amount_cents": 1160000, "date": "2026-11-07",
 	}).expectError(http.StatusBadRequest, "validation_failed")
 	if !strings.Contains(retyped.Fields["type"], "ligado a un CFDI") {
 		t.Errorf("el error debía decir que está ligado a un CFDI: %+v", retyped.Fields)
 	}
-	s.rosa.put(s.base+"/transactions/"+deposit.ID, map[string]any{
+	lowered := s.rosa.put(s.base+"/transactions/"+deposit.ID, map[string]any{
 		"type": "income", "account_id": s.debit.ID, "amount_cents": 1150000, "date": "2026-11-07",
+	}).expectError(http.StatusBadRequest, "validation_failed")
+	if !strings.Contains(lowered.Fields["amount_cents"], "suelta o corrige sus ligas") {
+		t.Errorf("el error debía pedir soltar las ligas antes de bajar el importe: %+v", lowered.Fields)
+	}
+	s.rosa.put(s.base+"/transactions/"+deposit.ID, map[string]any{
+		"type": "income", "account_id": s.debit.ID, "amount_cents": 1160000, "date": "2026-11-08",
 	}).expect(http.StatusOK)
 	s.rosa.post(s.base+"/cfdi/"+issued.ID+"/link", map[string]any{"transaction_id": far.ID}).
 		expectError(http.StatusConflict, "conflict")
 	s.rosa.post(s.base+"/cfdi/"+issued.ID+"/ignore", nil).expectError(http.StatusConflict, "conflict")
 
-	// Otro CFDI no se liga al mismo movimiento (la recibida va con un gasto; se usa la emitida 3.3
-	// para que el tipo cuadre).
+	// Otro CFDI no se liga al mismo movimiento, que ya no tiene importe libre (la recibida va con
+	// un gasto; se usa la emitida 3.3 para que el tipo cuadre).
 	var other cfdiUploadView
 	s.rosa.uploadCFDI(s.casa.ID, sample("emitida-3.3")).expect(http.StatusOK).decode(&other)
 	s.rosa.post(s.base+"/cfdi/"+other.Results[0].Document.ID+"/link", map[string]any{"transaction_id": deposit.ID}).
@@ -447,12 +501,12 @@ func TestCFDILinkPUE(t *testing.T) {
 	// Soltar y volver a ligar; al borrar el movimiento, el CFDI vuelve a pendiente.
 	var unlinked cfdiDetailView
 	s.rosa.post(s.base+"/cfdi/"+issued.ID+"/unlink", nil).expect(http.StatusOK).decode(&unlinked)
-	if unlinked.Status != "pending" || unlinked.Transaction != nil {
+	if unlinked.Status != "pending" || len(unlinked.Links) != 0 || unlinked.BalanceCents != 1160000 {
 		t.Errorf("la factura debía quedar pendiente: %+v", unlinked.cfdiView)
 	}
 	s.rosa.post(s.base+"/cfdi/"+issued.ID+"/link", map[string]any{"transaction_id": deposit.ID}).expect(http.StatusOK)
 	s.rosa.do("DELETE", s.base+"/transactions/"+deposit.ID, nil).expect(http.StatusOK)
-	if got := s.rosa.cfdiDetail(s, issued.ID); got.Status != "pending" || got.Transaction != nil {
+	if got := s.rosa.cfdiDetail(s, issued.ID); got.Status != "pending" || len(got.Links) != 0 {
 		t.Errorf("al borrar el movimiento, la factura debía quedar pendiente: %+v", got.cfdiView)
 	}
 	if f.auditCount("cfdi.linked") != 2 || f.auditCount("cfdi.unlinked") != 1 {
@@ -479,7 +533,7 @@ func TestCFDILinkPUE(t *testing.T) {
 	}
 }
 
-// TestCFDIPaymentComplement comprueba una factura PPD (paso 8 del prompt): queda pendiente hasta
+// TestCFDIPaymentComplement comprueba una factura PPD (paso 8 de la etapa 7): queda pendiente hasta
 // que llega su complemento de pago, que la salda; el complemento se liga con el depósito del pago.
 func TestCFDIPaymentComplement(t *testing.T) {
 	t.Parallel()
@@ -490,7 +544,7 @@ func TestCFDIPaymentComplement(t *testing.T) {
 	var first cfdiUploadView
 	s.rosa.uploadCFDI(s.casa.ID, sample("emitida-ppd")).expect(http.StatusOK).decode(&first)
 	invoice := first.Results[0].Document
-	if invoice.Status != "pending" || invoice.Settled || invoice.PaymentMethod == nil || *invoice.PaymentMethod != "PPD" {
+	if invoice.Status != "pending" || invoice.BalanceCents != 1906667 || invoice.PaymentMethod == nil || *invoice.PaymentMethod != "PPD" {
 		t.Fatalf("la PPD debía quedar pendiente sin saldar: %+v", invoice)
 	}
 
@@ -501,7 +555,7 @@ func TestCFDIPaymentComplement(t *testing.T) {
 		t.Fatalf("el complemento debía quedar pendiente con lo pagado: %+v", payment)
 	}
 	settled := s.rosa.cfdiDetail(s, invoice.ID)
-	if settled.Status != "linked" || !settled.Settled || settled.PaidCents != 1906667 || settled.Transaction != nil {
+	if settled.Status != "linked" || settled.BalanceCents != 0 || settled.PaidCents != 1906667 || len(settled.Links) != 0 {
 		t.Errorf("con su complemento, la PPD debía quedar saldada: %+v", settled.cfdiView)
 	}
 	if len(settled.Payments) != 1 || settled.Payments[0].PaymentUUID != synth.UUIDPaymentPPD {
@@ -521,14 +575,14 @@ func TestCFDIPaymentComplement(t *testing.T) {
 	}
 	s.luis.post(s.base+"/cfdi/"+payment.ID+"/ignore", nil).expect(http.StatusOK)
 	reopened := s.rosa.cfdiDetail(s, invoice.ID)
-	if reopened.Status != "pending" || reopened.Settled || reopened.PaidCents != 0 {
+	if reopened.Status != "pending" || reopened.BalanceCents != 1906667 || reopened.PaidCents != 0 {
 		t.Errorf("sin su complemento, la PPD debía volver a pendiente sin pagos: %+v", reopened.cfdiView)
 	}
 	if len(reopened.Payments) != 1 || reopened.Payments[0].PaymentStatus != "ignored" {
 		t.Errorf("la PPD debía mostrar su pago como ignorado: %+v", reopened.Payments)
 	}
 	s.luis.post(s.base+"/cfdi/"+payment.ID+"/restore", nil).expect(http.StatusOK)
-	if again := s.rosa.cfdiDetail(s, invoice.ID); again.Status != "linked" || !again.Settled || again.PaidCents != 1906667 {
+	if again := s.rosa.cfdiDetail(s, invoice.ID); again.Status != "linked" || again.BalanceCents != 0 || again.PaidCents != 1906667 {
 		t.Errorf("con el complemento de vuelta, la PPD debía quedar saldada: %+v", again.cfdiView)
 	}
 
@@ -537,10 +591,21 @@ func TestCFDIPaymentComplement(t *testing.T) {
 		"type": "income", "account_id": s.debit.ID, "amount_cents": 1906667, "date": "2026-12-02",
 	})
 	paymentDetail = s.rosa.cfdiDetail(s, payment.ID)
-	if len(paymentDetail.Candidates) != 1 || paymentDetail.Candidates[0].ID != deposit.ID {
-		t.Errorf("el complemento debía proponer el depósito del día del pago: %+v", paymentDetail.Candidates)
+	if len(paymentDetail.PaymentGroups) != 1 || !paymentDetail.PaymentGroups[0].Linkable ||
+		len(paymentDetail.PaymentGroups[0].Candidates) != 1 || paymentDetail.PaymentGroups[0].Candidates[0].ID != deposit.ID {
+		t.Errorf("el complemento debía proponer el depósito del día del pago: %+v", paymentDetail.PaymentGroups)
 	}
-	s.rosa.post(s.base+"/cfdi/"+payment.ID+"/link", map[string]any{"transaction_id": deposit.ID}).expect(http.StatusOK)
+	var paid cfdiDetailView
+	s.rosa.post(s.base+"/cfdi/"+payment.ID+"/link", map[string]any{"transaction_id": deposit.ID}).
+		expect(http.StatusOK).decode(&paid)
+	if paid.Status != "linked" || len(paid.Links) != 1 || paid.Links[0].Source != "complement" ||
+		paid.Links[0].DocumentID == nil || *paid.Links[0].DocumentID != invoice.ID || paid.Links[0].TransactionCents != 1906667 {
+		t.Errorf("el complemento debía quedar ligado al depósito por su factura: %+v", paid)
+	}
+	// La liga del complemento no suma otra vez a la factura: su pago ya cuenta.
+	if again := s.rosa.cfdiDetail(s, invoice.ID); again.AppliedCents != 1906667 || again.OverAppliedCents != 0 || len(again.Links) != 1 {
+		t.Errorf("la factura debía mostrar la liga del complemento sin aplicar de más: %+v", again)
+	}
 
 	// Los complementos no cuentan en los totales: su factura ya cuenta.
 	var december cfdiPageView
@@ -573,7 +638,7 @@ func TestCFDICreateTransaction(t *testing.T) {
 	var created cfdiDetailView
 	s.luis.post(s.base+"/cfdi/"+received.ID+"/transaction", map[string]any{"account_id": s.platinum.ID}).
 		expect(http.StatusCreated).decode(&created)
-	if created.Status != "linked" || created.Transaction == nil {
+	if created.Status != "linked" || len(created.Links) != 1 {
 		t.Fatalf("la factura debía quedar ligada a su gasto: %+v", created.cfdiView)
 	}
 	var expense struct {
@@ -584,7 +649,7 @@ func TestCFDICreateTransaction(t *testing.T) {
 		Source      string `json:"source"`
 		IsBusiness  bool   `json:"is_business"`
 	}
-	s.rosa.get(s.base + "/transactions/" + created.Transaction.ID).expect(http.StatusOK).decode(&expense)
+	s.rosa.get(s.base + "/transactions/" + created.Links[0].Transaction.ID).expect(http.StatusOK).decode(&expense)
 	if expense.Type != "expense" || expense.Date != "2026-11-08" || expense.AmountCents != 145000 ||
 		expense.Source != "cfdi" || !expense.IsBusiness || !strings.HasPrefix(expense.Description, "Factura F-5521 ") {
 		t.Errorf("el gasto no salió del CFDI: %+v", expense)
@@ -602,7 +667,7 @@ func TestCFDICreateTransaction(t *testing.T) {
 		OriginalAmountCents *int64  `json:"original_amount_cents"`
 		IsBusiness          bool    `json:"is_business"`
 	}
-	s.rosa.get(s.base + "/transactions/" + converted.Transaction.ID).expect(http.StatusOK).decode(&foreign)
+	s.rosa.get(s.base + "/transactions/" + converted.Links[0].Transaction.ID).expect(http.StatusOK).decode(&foreign)
 	if foreign.AmountCents != 200100 || foreign.OriginalCurrency == nil || *foreign.OriginalCurrency != "USD" ||
 		foreign.OriginalAmountCents == nil || *foreign.OriginalAmountCents != 11600 || foreign.IsBusiness {
 		t.Errorf("el gasto en dólares debía convertirse con el tipo del CFDI: %+v", foreign)

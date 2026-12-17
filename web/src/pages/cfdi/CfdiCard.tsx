@@ -2,11 +2,11 @@ import { Badge } from "../../components/Badge";
 import { Money } from "../../components/Money";
 import {
   CFDI_DIRECTION_LABELS,
-  CFDI_STATUS_LABELS,
   CFDI_STATUS_TONES,
   cfdiAmount,
   cfdiCounterpart,
   cfdiDate,
+  cfdiStatusLabel,
   cfdiTitle,
 } from "../../lib/cfdiLabels";
 import type { CfdiDocument } from "../../lib/cfdiTypes";
@@ -37,9 +37,7 @@ export function CfdiCard({ document, baseCurrency }: CfdiCardProps) {
         </span>
       </div>
       <div className="card-list__meta">
-        <Badge tone={CFDI_STATUS_TONES[document.status]}>
-          {CFDI_STATUS_LABELS[document.status]}
-        </Badge>
+        <Badge tone={CFDI_STATUS_TONES[document.status]}>{cfdiStatusLabel(document)}</Badge>
         {document.direction === null ? (
           <Badge tone="warning">Sin sentido</Badge>
         ) : (

@@ -238,6 +238,34 @@ func (server *Server) routes() []route {
 		app("POST", "/api/v1/spaces/{space_id}/accounts/{account_id}/balance-checks", server.handleCheckBalance),
 		app("GET", "/api/v1/spaces/{space_id}/dashboard", server.handleDashboard),
 
+		// Gastos recurrentes (sección 12.2, etapa 8, D-081): los ve cualquier miembro; los
+		// confirma, ignora, termina, vuelve a abrir y da de alta el Titular.
+		app("GET", "/api/v1/spaces/{space_id}/fixed-expenses", server.handleFixedExpenses),
+		app("GET", "/api/v1/spaces/{space_id}/recurring", server.handleListRecurring),
+		app("POST", "/api/v1/spaces/{space_id}/recurring", server.handleCreateRecurring),
+		app("POST", "/api/v1/spaces/{space_id}/recurring/detect", server.handleDetectRecurring),
+		app("GET", "/api/v1/spaces/{space_id}/recurring/{series_id}", server.handleGetRecurring),
+		app("PUT", "/api/v1/spaces/{space_id}/recurring/{series_id}", server.handleRecurringChange(server.ledger.UpdateRecurring)),
+		app("POST", "/api/v1/spaces/{space_id}/recurring/{series_id}/confirm", server.handleRecurringChange(server.ledger.ConfirmRecurring)),
+		app("POST", "/api/v1/spaces/{space_id}/recurring/{series_id}/ignore", server.handleRecurringAction(server.ledger.IgnoreRecurring)),
+		app("POST", "/api/v1/spaces/{space_id}/recurring/{series_id}/end", server.handleRecurringAction(server.ledger.EndRecurring)),
+		app("POST", "/api/v1/spaces/{space_id}/recurring/{series_id}/restore", server.handleRecurringAction(server.ledger.RestoreRecurring)),
+
+		// Gasto hormiga y fugas del mes (secciones 12.3 y 12.4, etapa 8): los ve cualquier
+		// miembro; el umbral hormiga lo cambia el Titular.
+		app("GET", "/api/v1/spaces/{space_id}/analysis-settings", server.handleGetAnalysisSettings),
+		app("PUT", "/api/v1/spaces/{space_id}/analysis-settings", server.handleUpdateAnalysisSettings),
+		app("GET", "/api/v1/spaces/{space_id}/ant-expenses", server.handleAntExpenses),
+		app("GET", "/api/v1/spaces/{space_id}/leaks", server.handleLeaks),
+
+		// Topes por categoría (sección 13.1, etapa 8): los ve cualquier miembro; los pone, cambia,
+		// apaga y vuelve a prender el Titular.
+		app("GET", "/api/v1/spaces/{space_id}/budgets", server.handleListBudgets),
+		app("POST", "/api/v1/spaces/{space_id}/budgets", server.handleCreateBudget),
+		app("PUT", "/api/v1/spaces/{space_id}/budgets/{budget_id}", server.handleUpdateBudget),
+		app("POST", "/api/v1/spaces/{space_id}/budgets/{budget_id}/deactivate", server.handleBudgetAction(server.ledger.DeactivateBudget)),
+		app("POST", "/api/v1/spaces/{space_id}/budgets/{budget_id}/activate", server.handleBudgetAction(server.ledger.ActivateBudget)),
+
 		// Tarjetas de crédito (sección 9): periodos con su estado, datos del estado de cuenta,
 		// abonos sin cuenta de origen y meses sin intereses.
 		app("GET", "/api/v1/spaces/{space_id}/cards", server.handleListCards),
@@ -276,10 +304,13 @@ func (server *Server) routes() []route {
 		app("GET", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/xml", server.handleDownloadCFDI),
 		app("PUT", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/direction", server.handleSetCFDIDirection),
 		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/link", server.handleLinkCFDI),
-		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/unlink", server.handleCFDIAction(server.ledger.UnlinkCFDI)),
+		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/unlink", server.handleUnlinkCFDI),
 		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/transaction", server.handleCreateCFDITransaction),
 		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/ignore", server.handleCFDIAction(server.ledger.IgnoreCFDI)),
 		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/restore", server.handleCFDIAction(server.ledger.RestoreCFDI)),
+		// Reparto de un movimiento entre varias facturas (etapa 8, D-079): la propuesta y el guardado.
+		app("GET", "/api/v1/spaces/{space_id}/transactions/{transaction_id}/cfdi-allocation", server.handleCFDIAllocation),
+		app("PUT", "/api/v1/spaces/{space_id}/transactions/{transaction_id}/cfdi-links", server.handleSetCFDIAllocation),
 
 		// «Mis avisos» (sección 13.2): cada usuario activa o desactiva los avisos de cada uno de
 		// sus espacios. Son rutas de la aplicación, no de Mi cuenta: tocan los espacios, así que

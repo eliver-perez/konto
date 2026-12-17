@@ -547,6 +547,83 @@ func TestMaintenanceRemovesExpiredFiles(t *testing.T) {
 	}
 }
 
+// TestMaintenanceRemovesOrphanFiles comprueba el barrido de archivos huérfanos (paso 8 del prompt
+// de la etapa 8, D-078): borra los cifrados sin registro vivo y los temporales de más de 24 horas, y
+// respeta los registrados, los recientes (una subida en curso) y los nombres que no son de Konto.
+func TestMaintenanceRemovesOrphanFiles(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	ctx := context.Background()
+	environment := testEnvironment(t, database)
+	store, err := files.NewStore(environment["KONTO_DATA_DIR"], bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(content string) string {
+		saved, err := store.Save([]byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.Name
+	}
+	registered, purged, orphan, recent := save("registrado"), save("ya borrado"), save("huérfano"), save("reciente")
+	folder := filepath.Join(environment["KONTO_DATA_DIR"], "uploads")
+	temporary := filepath.Join(folder, ".escribiendo-123456")
+	foreign := filepath.Join(folder, "notas.txt")
+	for _, path := range []string{temporary, foreign} {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	for _, path := range []string{registered, purged, orphan, ".escribiendo-123456", "notas.txt"} {
+		if err := os.Chtimes(filepath.Join(folder, path), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const seed = `
+		WITH client AS (
+			INSERT INTO clients (name)
+			VALUES ('Cliente con huérfanos')
+			RETURNING id
+		),
+		space AS (
+			INSERT INTO spaces (client_id, name)
+			SELECT id, 'Casa' FROM client
+			RETURNING id, client_id
+		)
+		INSERT INTO stored_files (client_id, space_id, kind, path, sha256, size, mime, deleted_at)
+		SELECT client_id, id, 'statement_pdf', $1, repeat('a', 64), 10, 'application/pdf', NULL FROM space
+		UNION ALL
+		SELECT client_id, id, 'statement_pdf', $2, repeat('b', 64), 10, 'application/pdf', now() FROM space`
+	if _, err := database.Owner.Pool().Exec(ctx, seed, registered, purged); err != nil {
+		t.Fatalf("no se pudieron preparar los registros: %v", err)
+	}
+
+	outcome := runCLI(t, ctx, environment, "maintenance")
+	if outcome.code != exitOK ||
+		!strings.Contains(outcome.stdout, "archivos sin registro (huérfanos): 2") ||
+		!strings.Contains(outcome.stdout, "temporales de escrituras truncas:  1") {
+		t.Fatalf("el mantenimiento debía borrar dos huérfanos y un temporal: %+v", outcome)
+	}
+	for name, kept := range map[string]bool{
+		registered: true, recent: true, "notas.txt": true,
+		purged: false, orphan: false, ".escribiendo-123456": false,
+	} {
+		_, err := os.Stat(filepath.Join(folder, name))
+		if kept && err != nil {
+			t.Errorf("%s debía quedarse: %v", name, err)
+		}
+		if !kept && !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s debía borrarse: %v", name, err)
+		}
+	}
+	again := runCLI(t, ctx, environment, "maintenance")
+	if again.code != exitOK || !strings.Contains(again.stdout, "archivos sin registro (huérfanos): 0") {
+		t.Errorf("la segunda corrida no debía borrar nada: %+v", again)
+	}
+}
+
 // enqueueInvitation deja en la cola una invitación para rosa@example.test, cifrada con la
 // misma llave maestra que recibe el worker en testEnvironment.
 func enqueueInvitation(t *testing.T, database *testdb.Database) {

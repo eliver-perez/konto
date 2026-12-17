@@ -11,8 +11,8 @@ import { SelectField } from "../../components/SelectField";
 import type { LedgerOptions } from "../../hooks/useLedgerOptions";
 import { useSubmit } from "../../hooks/useSubmit";
 import { createCfdiTransaction } from "../../lib/cfdiEndpoints";
-import { CFDI_TRANSACTION_LABELS, cfdiAmount, cfdiDate } from "../../lib/cfdiLabels";
-import type { CfdiDetail, CfdiTransactionType } from "../../lib/cfdiTypes";
+import { CFDI_TRANSACTION_LABELS, cfdiDate } from "../../lib/cfdiLabels";
+import type { CfdiDetail, CfdiPaymentGroup, CfdiTransactionType } from "../../lib/cfdiTypes";
 import { accountOptions, categoryOptions, personOptions } from "../../lib/ledgerOptions";
 
 /** Propiedades de CfdiTransactionDialog. */
@@ -22,27 +22,34 @@ interface CfdiTransactionDialogProps {
   /** Tipo de movimiento que le toca al CFDI (no vacío: el CFDI tiene sentido). */
   type: CfdiTransactionType;
   options: LedgerOptions;
+  /** En un complemento: el pago cuyo movimiento se crea. */
+  payment?: CfdiPaymentGroup;
   onClose: () => void;
   onSaved: (detail: CfdiDetail) => void;
 }
 
 /**
- * Crear el movimiento de un CFDI (paso 8 del prompt): el tipo, el importe y la moneda salen del
- * CFDI; aquí se elige la cuenta y, si se quiere, la fecha, la descripción, la categoría, la persona
- * y si es de negocio (marcado por omisión). En una cuenta en pesos, un CFDI en otra moneda entra con
- * su tipo de cambio. Al guardar, el CFDI queda ligado al movimiento nuevo.
+ * Crear el movimiento de un CFDI (paso 8 del prompt de la etapa 7): el tipo, el importe y la moneda
+ * salen del CFDI (en una factura, lo que le falta; en un complemento, el monto de uno de sus
+ * pagos); aquí se elige la cuenta y, si se quiere, la fecha, la descripción, la categoría, la
+ * persona y si es de negocio (marcado por omisión). En una cuenta en pesos, un CFDI en otra moneda
+ * entra con su tipo de cambio. Al guardar, el CFDI queda ligado al movimiento nuevo.
  */
 export function CfdiTransactionDialog({
   spaceId,
   document,
   type,
   options,
+  payment,
   onClose,
   onSaved,
 }: CfdiTransactionDialogProps) {
-  const amount = cfdiAmount(document);
+  const amount =
+    payment !== undefined
+      ? { cents: payment.amount_cents, currency: payment.currency }
+      : { cents: document.balance_cents, currency: document.currency };
   const [accountId, setAccountId] = useState("");
-  const [date, setDate] = useState(cfdiDate(document));
+  const [date, setDate] = useState(payment?.date ?? cfdiDate(document));
   const [description, setDescription] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [personId, setPersonId] = useState("");
@@ -65,6 +72,7 @@ export function CfdiTransactionDialog({
           category_id: categoryId,
           person_id: personId,
           is_business: isBusiness,
+          ...(payment !== undefined && { payment_number: payment.number }),
         }),
       );
     });
@@ -83,7 +91,11 @@ export function CfdiTransactionDialog({
         <DialogBody>
           <FormError error={submit.error} />
           <p>
-            Importe del CFDI:{" "}
+            {payment !== undefined
+              ? "Monto del pago: "
+              : document.applied_cents > 0
+                ? "Lo que le falta a la factura: "
+                : "Importe del CFDI: "}
             <Money
               cents={amount.cents}
               currency={amount.currency}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cfdi:Comprobante xmlns:cfdi="http://www.sat.gob.mx/cfd/4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" Version="4.0" Serie="P" Folio="22" Fecha="2026-12-01T10:00:00" Sello="U0lOVEVUSUNPLVNJTi1TRUxMTw==" NoCertificado="00000000000000000000" Certificado="U0lOVEVUSUNPLVNJTi1DRVJUSUZJQ0FETw==" SubTotal="0" Moneda="XXX" Total="0" TipoDeComprobante="P" Exportacion="01" LugarExpedicion="64000">
+  <cfdi:Emisor Rfc="ROPR800101ZZ9" Nombre="ROSA ROBLES PEREZ" RegimenFiscal="612"/>
+  <cfdi:Receptor Rfc="CLI900101ZZ8" Nombre="COMERCIALIZADORA LINCE" DomicilioFiscalReceptor="64000" RegimenFiscalReceptor="601" UsoCFDI="CP01"/>
+  <cfdi:Conceptos>
+    <cfdi:Concepto ClaveProdServ="84111506" Cantidad="1" ClaveUnidad="ACT" Descripcion="Pago" ValorUnitario="0" Importe="0" ObjetoImp="01"/>
+  </cfdi:Conceptos>
+  <cfdi:Complemento>
+    <pago20:Pagos xmlns:pago20="http://www.sat.gob.mx/Pagos20" Version="2.0">
+      <pago20:Pago FechaPago="2026-11-30T12:00:00" FormaDePagoP="03" MonedaP="MXN" TipoCambioP="1" Monto="11600.00">
+        <pago20:DoctoRelacionado IdDocumento="CFD10000-7000-4000-8000-00000000000D" MonedaDR="MXN" EquivalenciaDR="1" NumParcialidad="2" ImpSaldoAnt="23200.00" ImpPagado="11600.00" ImpSaldoInsoluto="11600.00"/>
+      </pago20:Pago>
+    </pago20:Pagos>
+    <tfd:TimbreFiscalDigital xmlns:tfd="http://www.sat.gob.mx/TimbreFiscalDigital" Version="1.1" UUID="CFD10000-7000-4000-8000-00000000000F" FechaTimbrado="2026-12-01T10:00:00" RfcProvCertif="PAC010101ZZ1" SelloCFD="U0lOVEVUSUNPLVNJTi1TRUxMTw==" NoCertificadoSAT="00000000000000000000" SelloSAT="U0lOVEVUSUNPLVNJTi1TRUxMTy1TQVQ="/>
+  </cfdi:Complemento>
+</cfdi:Comprobante>

@@ -279,8 +279,11 @@ export interface Space {
   archived_at: string | null;
 }
 
-/** Tipo de aviso que cada usuario configura por espacio (sección 13.2). */
-export type NoticeKind = "payment_due";
+/**
+ * Tipo de aviso que cada usuario configura por espacio (sección 13.2): límite de pago de tarjeta,
+ * topes, cargos recurrentes y resumen semanal.
+ */
+export type NoticeKind = "payment_due" | "budget" | "recurring" | "weekly_summary";
 
 /** Configuración de un aviso del usuario en uno de sus espacios («Mis avisos»). */
 export interface NotificationPref {
@@ -291,7 +294,7 @@ export interface NotificationPref {
   /** El aviso aplica al rol del usuario en ese espacio; si no, no se puede cambiar. */
   available: boolean;
   enabled: boolean;
-  /** Días de anticipación, de mayor a menor. */
+  /** Días de anticipación, de mayor a menor (solo el aviso de pago; los demás, vacío). */
   days_before: number[];
 }
 

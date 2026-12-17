@@ -142,8 +142,9 @@ type HistoryEntry struct {
 type TransactionDetail struct {
 	Transaction
 	History []HistoryEntry `json:"history"`
-	// CFDI es el CFDI ligado al movimiento, si lo hay (sección 11).
-	CFDI *CFDILink `json:"cfdi"`
+	// CFDI son las facturas ligadas al movimiento y lo que le queda sin factura, si tiene ligas
+	// (sección 11, D-079).
+	CFDI *TransactionCFDI `json:"cfdi"`
 }
 
 // TransactionInput son los datos de un movimiento en la captura completa y en la edición (que
@@ -618,7 +619,7 @@ func (service *Service) Transaction(ctx context.Context, caller platform.Caller,
 		if err != nil {
 			return err
 		}
-		link, err := transactionCFDI(ctx, tx, access.Space.ID, item.ID)
+		link, err := transactionCFDI(ctx, tx, access.Space.ID, item)
 		if err != nil {
 			return err
 		}
@@ -813,16 +814,10 @@ func (service *Service) UpdateTransaction(ctx context.Context, caller platform.C
 		if current.InstallmentPlanID != nil {
 			checkPlanPurchase(current, row, problems)
 		}
-		// Un movimiento ligado a un CFDI no cambia de tipo: el CFDI quedaría ligado a un ingreso
-		// siendo un gasto, o al revés. El importe y lo demás sí cambian (D-077).
-		if row.kind != current.Type {
-			link, err := transactionCFDI(ctx, tx, access.Space.ID, current.ID)
-			if err != nil {
-				return err
-			}
-			if link != nil {
-				problems.add("type", "Este movimiento está ligado a un CFDI: suéltalo desde el CFDI antes de cambiar el tipo.")
-			}
+		// Un movimiento ligado a facturas no cambia de tipo, no baja de lo que les aplica ni pasa
+		// a una cuenta en otra moneda (D-077, D-079).
+		if err := checkLinkedEdit(ctx, tx, access, current, row, problems); err != nil {
+			return err
 		}
 		if err := problems.err(); err != nil {
 			return err
