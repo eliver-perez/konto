@@ -1,6 +1,8 @@
 import { Link } from "react-router";
 
 import { Money } from "../../components/Money";
+import { CFDI_KIND_LABELS } from "../../lib/cfdiLabels";
+import type { CfdiLink } from "../../lib/cfdiTypes";
 import { formatDate, formatDateTime } from "../../lib/dates";
 import { formatRate, NO_VALUE } from "../../lib/format";
 import { TRANSACTION_SOURCE_LABELS } from "../../lib/ledgerLabels";
@@ -13,6 +15,8 @@ interface MovementDetailsProps {
   account: Account | undefined;
   baseCurrency: string;
   timeZone: string;
+  /** CFDI ligado al movimiento, si lo tiene. */
+  cfdi?: CfdiLink | null;
 }
 
 /** Un renglón de la lista de datos: etiqueta y valor. */
@@ -27,8 +31,8 @@ function Item({ label, children }: { label: string; children: React.ReactNode })
 
 /**
  * Datos de un movimiento en su detalle: fecha, cuenta, categoría, persona, plástico, fuente,
- * negocio o personal, moneda original y tipo de cambio, comercio, origen, notas y quién lo
- * capturó. En una transferencia se omiten la categoría, la persona, el negocio y el comercio,
+ * negocio o personal, moneda original y tipo de cambio, comercio, su CFDI (con enlace), origen,
+ * notas y quién lo capturó. En una transferencia se omiten la categoría, la persona, el negocio y el comercio,
  * porque no aplican: solo mueve dinero entre cuentas propias.
  */
 export function MovementDetails({
@@ -36,6 +40,7 @@ export function MovementDetails({
   account,
   baseCurrency,
   timeZone,
+  cfdi = null,
 }: MovementDetailsProps) {
   const plastic = account?.plastics?.find((item) => item.id === transaction.plastic_id);
   const isTransfer = transaction.transfer_id !== null;
@@ -88,6 +93,15 @@ export function MovementDetails({
       )}
       {!isTransfer && transaction.merchant_key !== "" && (
         <Item label="Comercio reconocido">{transaction.merchant_key}</Item>
+      )}
+      {cfdi !== null && (
+        <Item label="CFDI">
+          <Link to={`/cfdi/${cfdi.id}`}>
+            {CFDI_KIND_LABELS[cfdi.kind]}
+            {cfdi.label !== "" && ` ${cfdi.label}`}
+          </Link>
+          {cfdi.counterpart !== "" && ` · ${cfdi.counterpart}`}
+        </Item>
       )}
       <Item label="Origen">
         {TRANSACTION_SOURCE_LABELS[transaction.source] ?? transaction.source}

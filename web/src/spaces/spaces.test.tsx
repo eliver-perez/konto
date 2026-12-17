@@ -3,11 +3,16 @@
 // reacción a lo que el servidor avisa (espacio que ya no está, dos pasos obligatorios).
 
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { preloadSections } from "../lazyPages";
 import { apiError, fakeApi } from "../test/fakeApi";
 import { memberOf, overviewOf, sessionOf, spaceOf } from "../test/fixtures";
 import { currentLocation, renderApp } from "../test/render";
+
+// Las secciones se descargan aparte (D-075): se preparan antes para que ese tiempo no cuente en
+// las esperas de cada prueba.
+beforeAll(preloadSections);
 
 /** Sesión de Luis: un usuario adicional del cliente, que no es su titular. */
 const LUIS_SESSION = sessionOf({

@@ -144,6 +144,28 @@ const (
 	ActionInstallmentPlanCreated   = "installment_plan.created"
 	ActionInstallmentPlanCancelled = "installment_plan.cancelled"
 	ActionInstallmentPlanDeleted   = "installment_plan.deleted"
+	// Importación de estados de cuenta (sección 10, etapa 6): subida, confirmación y descarte.
+	ActionStatementImportUploaded  = "statement_import.uploaded"
+	ActionStatementImportConfirmed = "statement_import.confirmed"
+	ActionStatementImportDiscarded = "statement_import.discarded"
+	// RFC del espacio (sección 15.3): los agrega y los quita el Titular.
+	ActionTaxIDAdded   = "space_tax_id.added"
+	ActionTaxIDRemoved = "space_tax_id.removed"
+	// CFDI (sección 11, etapa 7): la subida de cada XML nuevo, la respuesta a «¿lo emitiste o lo
+	// recibiste?», la liga con un movimiento (también al crearlo desde el CFDI), soltarla, ignorar
+	// el CFDI y volverlo a pendiente.
+	ActionCFDIUploaded     = "cfdi.uploaded"
+	ActionCFDIDirectionSet = "cfdi.direction_set"
+	ActionCFDILinked       = "cfdi.linked"
+	ActionCFDIUnlinked     = "cfdi.unlinked"
+	ActionCFDIIgnored      = "cfdi.ignored"
+	ActionCFDIRestored     = "cfdi.restored"
+	// Perfiles de lectura (secciones 10.3 y 16): los cambia el superadministrador desde el panel.
+	// El borrador no se anota (se guarda muchas veces mientras se ajusta); su publicación sí.
+	ActionStatementProfileCreated   = "statement_profile.created"
+	ActionStatementProfileUpdated   = "statement_profile.updated"
+	ActionStatementProfilePublished = "statement_profile.published"
+	ActionStatementProfileImported  = "statement_profile.imported"
 )
 
 // Entidades sobre las que recae una acción. En un registro de miembro, el identificador de la
@@ -168,6 +190,13 @@ const (
 	// Periodos de tarjeta y planes de meses sin intereses.
 	EntityCardPeriod      = "card_period"
 	EntityInstallmentPlan = "installment_plan"
+	// EntityStatementImport es la importación de un estado de cuenta.
+	EntityStatementImport = "statement_import"
+	// EntityTaxID es un RFC del espacio y EntityCFDI, un CFDI.
+	EntityTaxID = "space_tax_id"
+	EntityCFDI  = "cfdi_document"
+	// EntityStatementProfile es un perfil de lectura de estados de cuenta (catálogo global).
+	EntityStatementProfile = "statement_profile"
 	// EntityBank y EntityCurrency son las filas del catálogo global.
 	EntityBank     = "bank"
 	EntityCurrency = "currency"
@@ -192,6 +221,9 @@ var SpaceEntities = []string{
 	EntityBalanceCheck,
 	EntityCardPeriod,
 	EntityInstallmentPlan,
+	EntityStatementImport,
+	EntityTaxID,
+	EntityCFDI,
 }
 
 // SpaceActions son las acciones que pueden aparecer en la bitácora de un espacio, para el
@@ -242,6 +274,17 @@ var SpaceActions = []string{
 	ActionInstallmentPlanCreated,
 	ActionInstallmentPlanCancelled,
 	ActionInstallmentPlanDeleted,
+	ActionStatementImportUploaded,
+	ActionStatementImportConfirmed,
+	ActionStatementImportDiscarded,
+	ActionTaxIDAdded,
+	ActionTaxIDRemoved,
+	ActionCFDIUploaded,
+	ActionCFDIDirectionSet,
+	ActionCFDILinked,
+	ActionCFDIUnlinked,
+	ActionCFDIIgnored,
+	ActionCFDIRestored,
 }
 
 // Entry es un registro de bitácora por escribir. Los campos de texto vacíos se guardan como NULL.

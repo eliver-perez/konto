@@ -1,12 +1,14 @@
 # Konto, entorno de pruebas: mantenimiento diario (konto maintenance).
 #
 # Lo arranca konto-test-maintenance.timer una vez al día. Borra sesiones, enlaces, intentos de
-# acceso, envíos de invitación y correos que ya vencieron, y da por fallidos los correos
-# pendientes que pasaron su vigencia. La bitácora no se toca.
+# acceso, envíos de invitación, correos y archivos subidos (PDF) que ya vencieron, y da por
+# fallidos los correos pendientes que pasaron su vigencia. La bitácora no se toca.
 #
-# Necesita la conexión del rol dueño (owner.env). Corre como root, pero sin ninguna capacidad
-# y con el sistema de solo lectura: así la conexión del dueño nunca está en un proceso del
-# usuario konto-test, el de la API, que podría leer su entorno.
+# Necesita la conexión del rol dueño (owner.env). Corre como root con el sistema de solo
+# lectura: así la conexión del dueño nunca está en un proceso del usuario konto-test, el de la
+# API, que podría leer su entorno. Su única capacidad es CAP_DAC_OVERRIDE, para borrar los
+# archivos vencidos de la carpeta uploads, que es de konto-test (D-067); solo esa carpeta es
+# de escritura.
 #
 # A mano: sudo systemctl start konto-test-maintenance.service
 # Resultado: journalctl -u konto-test-maintenance.service -n 20
@@ -26,8 +28,10 @@ ExecStart=/srv/konto/test/bin/konto maintenance
 UMask=0077
 Nice=10
 
-# Archivos: todo de solo lectura (el mantenimiento solo trabaja en la base).
+# Archivos: todo de solo lectura salvo los archivos subidos, donde borra los vencidos. El «-»
+# deja arrancar el servicio aunque todavía no se haya subido ningún archivo.
 ProtectSystem=strict
+ReadWritePaths=-/srv/konto/test/data/uploads
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -37,9 +41,10 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 IPAddressDeny=any
 IPAddressAllow=localhost
 
-# root sin capacidades: no puede saltarse permisos de archivos ni nada parecido.
+# root solo con CAP_DAC_OVERRIDE: entra a la carpeta de konto-test para borrar; lo demás sigue
+# de solo lectura por ProtectSystem.
 NoNewPrivileges=yes
-CapabilityBoundingSet=
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
 AmbientCapabilities=
 RestrictSUIDSGID=yes
 

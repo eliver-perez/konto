@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eliver-perez/konto/internal/files"
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/testdb"
@@ -483,6 +486,63 @@ func TestMaintenanceCommand(t *testing.T) {
 	// Una segunda corrida ya no encuentra nada que borrar.
 	again := runCLI(t, ctx, testEnvironment(t, database), "maintenance")
 	if again.code != exitOK || !strings.Contains(again.stdout, "sesiones cerradas o vencidas:      0") {
+		t.Errorf("la segunda corrida no debía borrar nada: %+v", again)
+	}
+}
+
+// TestMaintenanceRemovesExpiredFiles comprueba que «konto maintenance» borra del disco los
+// archivos subidos cuyo delete_after ya pasó, anota deleted_at y deja los vigentes (D-067).
+func TestMaintenanceRemovesExpiredFiles(t *testing.T) {
+	t.Parallel()
+	database := testdb.New(t)
+	ctx := context.Background()
+	environment := testEnvironment(t, database)
+	store, err := files.NewStore(environment["KONTO_DATA_DIR"], bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, err := store.Save([]byte("%PDF-1.4 vencido"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.Save([]byte("%PDF-1.4 vigente"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const seed = `
+		WITH client AS (
+			INSERT INTO clients (name)
+			VALUES ('Cliente con archivos')
+			RETURNING id
+		),
+		space AS (
+			INSERT INTO spaces (client_id, name)
+			SELECT id, 'Casa' FROM client
+			RETURNING id, client_id
+		)
+		INSERT INTO stored_files (client_id, space_id, kind, path, sha256, size, mime, delete_after)
+		SELECT client_id, id, 'statement_pdf', $1, $2, 16, 'application/pdf', now() - interval '1 day' FROM space
+		UNION ALL
+		SELECT client_id, id, 'statement_pdf', $3, $4, 16, 'application/pdf', now() + interval '29 days' FROM space`
+	if _, err := database.Owner.Pool().Exec(ctx, seed, expired.Name, expired.SHA256, current.Name, current.SHA256); err != nil {
+		t.Fatalf("no se pudieron preparar los archivos: %v", err)
+	}
+
+	outcome := runCLI(t, ctx, environment, "maintenance")
+	if outcome.code != exitOK || !strings.Contains(outcome.stdout, "archivos subidos vencidos:         1") {
+		t.Fatalf("el mantenimiento debía borrar un archivo: %+v", outcome)
+	}
+	if _, err := store.Open(expired.Name); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("el archivo vencido debía borrarse del disco: %v", err)
+	}
+	if _, err := store.Open(current.Name); err != nil {
+		t.Errorf("el archivo vigente debía quedarse: %v", err)
+	}
+	if count(t, database, "SELECT count(*) FROM stored_files WHERE deleted_at IS NOT NULL AND path = $1", expired.Name) != 1 {
+		t.Error("el archivo vencido debía quedar anotado como borrado")
+	}
+	again := runCLI(t, ctx, environment, "maintenance")
+	if again.code != exitOK || !strings.Contains(again.stdout, "archivos subidos vencidos:         0") {
 		t.Errorf("la segunda corrida no debía borrar nada: %+v", again)
 	}
 }

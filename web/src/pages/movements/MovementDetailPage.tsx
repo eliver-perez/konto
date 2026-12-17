@@ -248,6 +248,7 @@ export function MovementDetailPage() {
             account={account}
             baseCurrency={space.base_currency}
             timeZone={space.timezone}
+            cfdi={current.cfdi ?? null}
           />
         </div>
       </Card>

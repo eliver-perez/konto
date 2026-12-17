@@ -185,12 +185,13 @@ var testPaymentDue = PaymentDueNotice{
 	TargetCents:    1234567,
 	PaidCents:      100000,
 	RemainingCents: 1134567,
+	MinimumCents:   45600,
 	Link:           "https://konto.example.test/tarjetas/abc?espacio=def",
 }
 
 // TestPaymentDue comprueba el aviso de límite de pago: la tarjeta con sus últimos cuatro
-// dígitos, la fecha, los montos, el enlace y el texto según los días que faltan o si la meta
-// es estimada.
+// dígitos, la fecha, los montos, el enlace y el texto según los días que faltan o si la meta o
+// el mínimo son estimados (D-062).
 func TestPaymentDue(t *testing.T) {
 	message := PaymentDue(testRecipient, testPaymentDue)
 	if message.Subject != "Pago de tu tarjeta Oro: vence el 25 dic 2026" {
@@ -201,6 +202,7 @@ func TestPaymentDue(t *testing.T) {
 		"$12,345.67 MXN",
 		"$1,000.00 MXN",
 		"$11,345.67 MXN",
+		"$456.00 MXN",
 		"https://konto.example.test/tarjetas/abc?espacio=def",
 		"Mis avisos",
 	} {
@@ -208,15 +210,37 @@ func TestPaymentDue(t *testing.T) {
 			t.Errorf("el texto debía decir %q:\n%s", want, message.Text)
 		}
 	}
+	if strings.Contains(message.Text, "estimado") {
+		t.Errorf("con montos confirmados el aviso no debe hablar de estimados:\n%s", message.Text)
+	}
 	notice := testPaymentDue
 	notice.DaysLeft = 0
 	notice.Estimated = true
 	notice.Last4 = ""
 	message = PaymentDue(testRecipient, notice)
-	for _, want := range []string{"tarjeta «Oro» del espacio «Casa» es hoy", "Pago estimado", "revisa tu estado de cuenta"} {
+	for _, want := range []string{
+		"tarjeta «Oro» del espacio «Casa» es hoy",
+		"Pago para no generar intereses (estimado)",
+		"Confírmalo con tu estado de cuenta",
+	} {
 		if !strings.Contains(message.Text, want) {
 			t.Errorf("el aviso del día límite con meta estimada debía decir %q:\n%s", want, message.Text)
 		}
+	}
+	if strings.Contains(message.Text, "Pago mínimo (estimado)") {
+		t.Errorf("el mínimo confirmado no debe decir estimado:\n%s", message.Text)
+	}
+	notice.MinimumEstimated = true
+	message = PaymentDue(testRecipient, notice)
+	for _, want := range []string{"Pago mínimo (estimado)", "Confírmalos con tu estado de cuenta"} {
+		if !strings.Contains(message.Text, want) {
+			t.Errorf("el aviso con los dos montos estimados debía decir %q:\n%s", want, message.Text)
+		}
+	}
+	notice.Estimated = false
+	message = PaymentDue(testRecipient, notice)
+	if !strings.Contains(message.Text, "El pago mínimo es estimado") || !strings.Contains(message.HTML, "Pago mínimo (estimado)") {
+		t.Errorf("el aviso con solo el mínimo estimado debía decirlo:\n%s", message.Text)
 	}
 }
 

@@ -2,11 +2,16 @@
 // simulada.
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
+import { preloadSections } from "./lazyPages";
 import { apiError, fakeApi } from "./test/fakeApi";
 import { NO_SESSION, PENDING_SESSION, sessionOf, SUPERADMIN_SESSION } from "./test/fixtures";
 import { currentLocation, renderApp } from "./test/render";
+
+// Las secciones se descargan aparte (D-075): se preparan antes para que ese tiempo no cuente en
+// las esperas de cada prueba.
+beforeAll(preloadSections);
 
 /** Escribe el correo y la contraseña y envía el formulario de inicio de sesión. */
 function submitLogin(email: string, password: string): void {
@@ -282,6 +287,66 @@ describe("guardias", () => {
     expect(await screen.findByRole("heading", { name: "Panel de administración" })).toBeTruthy();
     await waitFor(() => expect(currentLocation(container)).toBe("/admin/clientes"));
     expect(await screen.findByText("No hay clientes que coincidan con la búsqueda.")).toBeTruthy();
+  });
+
+  it("el superadministrador sin cliente ve solo el panel", async () => {
+    const panelOnly = { ...SUPERADMIN_SESSION, client: null };
+    fakeApi({
+      "GET /auth/session": { body: panelOnly },
+      "GET /admin/clients": { body: { items: [], next_cursor: "" } },
+    });
+    const { container } = renderApp("/");
+
+    expect(await screen.findByRole("heading", { name: "Panel de administración" })).toBeTruthy();
+    await waitFor(() => expect(currentLocation(container)).toBe("/admin/clientes"));
+    // La navegación no ofrece Inicio, finanzas ni selector de espacio: solo el panel y su cuenta.
+    for (const name of ["Inicio", "Movimientos", "Capturar", "Tarjetas", "Cuentas", "Ingresos"]) {
+      expect(screen.queryByRole("link", { name })).toBeNull();
+    }
+    expect(screen.getAllByRole("link", { name: "Panel" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Mi cuenta" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("combobox", { name: /espacio/i })).toBeNull();
+  });
+
+  it("las rutas de espacio y finanzas llevan al panel al superadministrador sin cliente", async () => {
+    for (const path of [
+      "/movimientos",
+      "/tarjetas/a-oro",
+      "/capturar",
+      "/espacio/miembros",
+      "/cliente",
+    ]) {
+      fakeApi({
+        "GET /auth/session": { body: { ...SUPERADMIN_SESSION, client: null } },
+        "GET /admin/clients": { body: { items: [], next_cursor: "" } },
+      });
+      const { container, unmount } = renderApp(path);
+
+      await waitFor(() => expect(currentLocation(container)).toBe("/admin/clientes"));
+      unmount();
+    }
+  });
+
+  it("el superadministrador sin cliente conserva Mi cuenta", async () => {
+    fakeApi({ "GET /auth/session": { body: { ...SUPERADMIN_SESSION, client: null } } });
+    const { container } = renderApp("/cuenta");
+
+    expect(await screen.findByRole("heading", { name: "Mi cuenta" })).toBeTruthy();
+    expect(currentLocation(container)).toBe("/cuenta");
+  });
+
+  it("el superadministrador titular de un cliente sigue viendo todo", async () => {
+    fakeApi({
+      "GET /auth/session": {
+        body: sessionOf({ ...SUPERADMIN_SESSION.user, is_client_owner: true }),
+      },
+    });
+    const { container } = renderApp("/");
+
+    expect(await screen.findByRole("heading", { name: "Hola, Admin" })).toBeTruthy();
+    expect(currentLocation(container)).toBe("/");
+    expect(screen.getAllByRole("link", { name: "Movimientos" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Panel" }).length).toBeGreaterThan(0);
   });
 
   it("las pantallas de finanzas piden un espacio abierto", async () => {

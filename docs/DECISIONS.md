@@ -1585,3 +1585,439 @@ llaves de prueba que genera en una carpeta temporal.
   `/usr/bin`.
 - `.gitignore` excluye `*.key` y `*.age`: ninguna llave ni respaldo de age entra al repositorio por descuido. Las
   llaves de la prueba viven en `t.TempDir()`.
+
+## Etapa 6
+
+### D-062 — Origen y estimación del pago mínimo y del pago para no generar intereses
+
+Paso 1 del prompt de la etapa 6. Migración `0009`, `internal/ledger/estimates.go` y `completePeriod` en
+`internal/ledger/cards.go`.
+
+- **Origen por monto.** `card_periods` guarda `minimum_payment_source` y `no_interest_payment_source`:
+  `estimated`, `manual` o `statement`. Un monto estimado no se guarda (queda nulo) porque cambia con cada
+  movimiento: Konto lo calcula al leer el periodo y la API siempre devuelve un valor con su origen. La base exige
+  que el monto sea nulo si y solo si el origen es `estimated`. Los montos capturados en la etapa 5 tomaron el
+  origen del periodo (`manual`).
+- **Un monto confirmado nunca vuelve a estimado.** Lo impide un disparador (`KT010`) además de la aplicación.
+  Borrarlo desde el formulario se rechaza con «Ya está confirmado: escribe el monto correcto». Al corregirlo pasa a
+  `manual`; si llega el mismo monto (por ejemplo, al cambiar solo las notas), conserva su origen. La importación
+  lo pasa a `statement` (paso L).
+- **Pago para no generar intereses estimado:** el saldo al corte capturado, si lo hay; si no, la deuda al corte
+  calculada con Konto menos las mensualidades de MSI que todavía no se cargan (como en D-060). Se redondea hacia
+  arriba al peso; un saldo a favor da cero.
+- **Pago mínimo estimado:** la regla de Banco de México para tarjetas: el mayor entre (a) el 1.5 % del saldo
+  revolvente (el pago para no generar intereses menos intereses, comisiones y mensualidades de MSI del corte) más
+  los intereses, comisiones y mensualidades, y (b) el 1.25 % del límite de crédito, si se capturó. El 1.5 % se
+  redondea hacia arriba al centavo y el resultado, al peso. Nunca pasa del pago para no generar intereses. Los
+  intereses y comisiones no capturados cuentan como cero. Cada banco puede cobrar algo más; por eso es una
+  estimación y se pide confirmarla.
+- **El estado del periodo usa el mínimo estimado.** Después del límite, un pago menor al mínimo estimado es
+  «Vencido». Como la estimación se redondea hacia arriba, ante la duda el periodo se ve peor, no mejor.
+- **Pantallas.** El componente `PaymentAmount` dibuja el monto estimado en cursiva, con subrayado punteado y la
+  etiqueta «Estimado» (tono de advertencia), en la tarjeta (pago del corte), el historial de periodos, la lista
+  de tarjetas y el tablero de Inicio («Pagos de tarjeta»). El formulario del periodo no copia la estimación en
+  el campo: la ofrece como ayuda («Konto lo estima en …»).
+- **Aviso de límite de pago.** Lleva los dos montos y marca cada uno con «(estimado)» si lo es; un párrafo pide
+  confirmarlos con el estado de cuenta.
+
+### D-063 — El superadministrador sin cliente ve solo el panel
+
+Paso 2 del prompt de la etapa 6. Responde la duda «qué ve el superadministrador sin cliente» de la etapa 5.
+
+- `isPanelOnly` (`web/src/navigation.ts`): es superadministrador y la sesión no trae cliente. Un
+  superadministrador que pertenece a un cliente (por ejemplo, porque es su titular) ve todo, como antes.
+- La guardia `ClientRequired` envuelve Inicio, las pantallas de finanzas y la configuración del espacio y del
+  cliente: a quien solo tiene el panel lo manda a `/admin`. Mi cuenta y «Más» quedan para todos (contraseña,
+  2FA, sesiones y cerrar sesión).
+- La barra lateral y la barra superior no muestran el selector de espacio ni las secciones de finanzas, y el
+  logotipo lleva al panel. La navegación inferior del celular queda en Panel, Mi cuenta y Más.
+- Es una comodidad de la interfaz: el servidor ya no da datos de ningún espacio a quien no pertenece a un cliente.
+
+### D-064 — El mantenimiento y el respaldo corren como root con restricciones (aceptado)
+
+Paso 3 del prompt de la etapa 6. Decisión del propietario, para no volver a preguntarla: se acepta lo que
+describe D-053 desde la etapa 4. `konto-maintenance` y `konto-backup` corren como root endurecido por systemd
+porque necesitan `owner.env` (la contraseña del dueño de la base) y escribir en carpetas que la API no puede
+leer. La API y el worker siguen como `konto-test` sin `owner.env`.
+
+### D-065 — Una sola llave de age para los respaldos, por ahora
+
+Paso 3 del prompt de la etapa 6. Decisión del propietario: por ahora no se usa una segunda llave (de reserva)
+para los respaldos. `deploy/konto-backup.sh` sigue aceptando varias en `KONTO_BACKUP_AGE_RECIPIENT` (D-061), así
+que agregar una después solo cambia `owner.env`. Mientras tanto, perder la única llave privada deja sin abrir
+todos los respaldos: la guía pide guardarla en el gestor de contraseñas (paso 7.2), fuera del VPS.
+
+### D-066 — Importación de estados de cuenta: modelo de datos
+
+Paso 4 del prompt de la etapa 6. Migración `0010`; pruebas en `internal/db/imports_test.go`.
+
+- **Perfiles con versiones en dos tablas.** `statement_profiles` es el perfil (banco, tipo, activo, notas, el
+  borrador `draft_rules` y `published_version`, la vigente; 0 si nunca se publicó) y
+  `statement_profile_versions` guarda cada versión publicada, que no se cambia ni se borra (el rol de la
+  aplicación solo tiene `SELECT` e `INSERT`). Una importación guarda `profile_id` y `profile_version`. Así se
+  cumple «editar un perfil publicado crea una versión nueva» sin copiar el banco y el nombre en cada versión. Un
+  disparador diferido revisa que la versión vigente exista.
+- **El perfil genérico** es la única fila con `is_generic` (índice único), sin banco ni tipo, y viene publicado en
+  la migración. Los demás perfiles exigen banco y tipo (`credit_card` o `debit`).
+- **Archivos y espacio.** `stored_files` lleva `space_id` además de `client_id` (la especificación solo pide el
+  cliente) para que la seguridad por fila sea la de los movimientos: lo ven los miembros del espacio y lo
+  capturan el Titular y el Editor. El nombre en disco es al azar (`[0-9a-f]{32}.bin`), sin nada del usuario;
+  `deleted_at` anota cuándo lo borró el mantenimiento.
+- **Un PDF una vez por espacio.** Índice único parcial `(space_id, file_sha256)` para las importaciones en cola, en
+  proceso, en revisión o confirmadas. Una descartada o fallida no cuenta: el archivo se puede volver a subir.
+- **Línea ligada al movimiento.** `transactions` agrega `statement_import_id` y `statement_line_hash` (los dos o
+  ninguno) con un índice único por cuenta entre los movimientos vivos: una importación con periodos encimados
+  reconoce las líneas que ya entraron y dos confirmaciones al mismo tiempo no duplican. Unir una línea a un
+  movimiento capturado antes (decisión «unir») lo hace `konto_link_statement_line` como dueño, porque el Editor
+  solo cambia sus propios movimientos (D-034) y aquí no se edita el movimiento, solo se anota de dónde viene
+  (`KT011` si ya no se puede). `card_periods.statement_import_id` dice de qué importación tomó sus datos.
+- **Líneas.** `statement_import_lines` guarda lo leído y la propuesta: `kind` (`movement`, `payment`,
+  `installment`), mensualidad `n/m`, plástico, confianza, categoría y persona propuestas, el movimiento que podría
+  ser (`match_transaction_id` con `match_reason`: `duplicate`, `captured`, `payment`, `installment`), la decisión
+  y, al confirmar, `transaction_id`.
+- **Cola.** El worker la atiende con alcance de plataforma y solo ve identificadores:
+  `konto_claim_statement_import()` aparta la siguiente (`SKIP LOCKED`) y devuelve quién la subió, para procesarla
+  con su alcance; `konto_fail_statement_import()` la termina con un mensaje fijo, sin datos del estado de cuenta,
+  aunque quien la subió haya perdido su rol; `konto_requeue_stale_statement_imports()` regresa a la cola las que
+  se quedaron en proceso y da por fallidas las que ya agotaron sus intentos. El panel lee
+  `konto_statement_import_queue()` y `konto_statement_import_counts()`: cliente, estado, intentos, fechas y error.
+- **Borrado de PDF.** `delete_after`: 30 días después de confirmar o de fallar; al descartar, de inmediato (lo
+  borra el siguiente mantenimiento).
+
+### D-067 — Archivos cifrados y su borrado
+
+Paso 5 del prompt de la etapa 6. `internal/files` y `konto maintenance`.
+
+- **Formato.** Cada archivo se cifra completo con `seal` (propósito `files`, AES-256-GCM) y se liga a su nombre en
+  disco: un archivo copiado encima de otro no descifra. El nombre es al azar (`<32 hex>.bin`) y la ruta nunca
+  lleva nada del usuario. La escritura es atómica (temporal en la misma carpeta, `fsync` y `rename`), con
+  permisos 0600 y la carpeta `uploads` con 0700. Un PDF de 15 MB se cifra en memoria: cabe de sobra.
+- **Tipo real.** `CheckPDF` busca `%PDF-` en el primer kilobyte, como los lectores de PDF; el nombre y el tipo que
+  manda el navegador no cuentan. Las 30 páginas las revisa la extracción (`pdfinfo`).
+- **Borrado por `konto maintenance`**, como pide el prompt: borra del disco lo que pasó su `delete_after` (hasta
+  1000 por corrida) y anota `deleted_at`; si el archivo ya no estaba, lo anota igual. Usa `files.NewCleaner`, que
+  no necesita la llave maestra. Sin `KONTO_DATA_DIR` lo dice en la salida y no revisa archivos.
+- **Permiso en el VPS.** El mantenimiento corría como root sin ninguna capacidad, y así no puede borrar en
+  `uploads`, que es de `konto-test` con 0700. Su unidad ahora tiene solo `CAP_DAC_OVERRIDE` (como el respaldo,
+  D-061) y `ReadWritePaths=-/srv/konto/test/data/uploads`; el resto del sistema sigue de solo lectura. Se
+  descartó que el worker borrara los archivos: el prompt lo pide en el mantenimiento y así el worker no necesita
+  la conexión del dueño para anotar `deleted_at`.
+
+### D-068 — Extracción, PDF sintéticos y motor de perfiles
+
+Pasos 6 a 9 del prompt de la etapa 6. `internal/extract`, `internal/synth`, `scripts/gen-statements`,
+`internal/statements` y `testdata/profiles/`.
+
+- **OCR.** La imagen va a Tesseract en PGM (en PNG, `pdftoppm` tardaba 15 s por página) con `--dpi 300` y
+  umbral local Sauvola (`thresholding_method=2`): con el Otsu global, el ruido del escaneo cambiaba cifras («8.15»
+  salía «8= 15», «4,627.75» salía «462/0715»). No hay más preprocesado propio: el umbral y el seguimiento de
+  renglones inclinados los hace Tesseract. La salida TSV se acomoda en columnas por posición para que el texto
+  del OCR se parezca al de `pdftotext -layout` y el mismo perfil lea las dos versiones. Se descartan manchas
+  (signos sueltos con poca confianza, o lejos del texto al principio o al final del renglón).
+- **PDF sintéticos.** `internal/synth` escribe el PDF a mano (Courier y Helvetica, sin dependencias) y lo
+  «escanea» con `pdftoppm`, inclinación de ±0.4°, ruido y JPEG. Tres bancos inventados: tarjeta con adicional,
+  MSI y dos páginas; tarjeta con dólares y abonos con +; débito con saldo corrido y fechas sin año. Cada página
+  dice «DOCUMENTO SINTETICO DE PRUEBA». Las pruebas los generan en memoria; `scripts/gen-statements` los escribe
+  en `.local/estados-sinteticos/` para probar a mano. `*.pdf` está en `.gitignore`: ningún PDF entra al
+  repositorio.
+- **Reglas: lo que se agregó a la sección 10.4.** Grupos del renglón `amount_in`/`amount_out` (cargos y abonos en
+  columnas), `balance` (saldo corrido: la dirección sale de su cambio, partiendo del saldo anterior) y `last4`
+  (plástico en el renglón); regla `movements.payment` (qué abonos de una tarjeta son pago); datos del resumen
+  `period_start` y `opening_balance`. Prioridad de la dirección: columnas, luego saldo, luego `credit_when`
+  (signo o descripción); si no, cargo. La sección de movimientos puede volver a abrirse en otra página.
+- **Importes y fechas tolerantes.** El decimal es el último punto o coma seguido de dos cifras, así que
+  `decimal_separator` solo se valida (1,234.56 y 1.234,56 se leen igual, y también los errores del OCR
+  1.234.56). En los meses, un cero dentro de la palabra se lee como O («0CT»). El año que falta se deduce de la
+  fecha de corte: el que deja la fecha más cerca (un 28 de diciembre en un corte de enero es del año anterior; una
+  fecha límite de enero en un corte de diciembre, del siguiente).
+- **Lector genérico.** Renglones que empiezan con fecha (y quizá una segunda, la de cargo) y terminan con uno o dos
+  importes (importe y saldo); un importe precedido de USD/EUR es parte de la descripción. Continuaciones con
+  sangría que no pasa mucho de la columna de la descripción (así no se pega un pie de página). Abonos por saldo,
+  luego por signo (CR siempre; en tarjeta, si hay renglones con -, el - marca abonos; si solo hay +, el +; en
+  débito, + abono y - cargo) y al final por palabras (en débito «pago» no cuenta: es pago de un servicio). Lee
+  completos los tres sintéticos, también escaneados.
+
+### D-069 — Cola de importaciones en el worker
+
+Paso 10 del prompt de la etapa 6. `internal/ledger/imports.go`, `internal/importer`, `internal/httpapi/handlers_imports.go`
+y la cola en «Sistema».
+
+- **Dónde vive cada cosa.** Las reglas de la importación (subir, preparar el trabajo, guardar la lectura) están en
+  `ledger`, detrás de `spaces.InSpace`, como el resto de los datos del espacio. `internal/importer` es solo el
+  trabajo del worker: aparta, extrae, elige el perfil, lee y guarda. Con el alcance de plataforma solo aparta,
+  devuelve a la cola y termina con error; todo lo demás corre con el alcance de quien subió el archivo (como los
+  avisos de pago, D-060). Si esa persona ya no puede capturar en el espacio, la importación falla con ese motivo.
+- **Avisos por correo siempre.** «Estado de cuenta listo» y «No se pudo leer» se mandan siempre a quien subió el
+  archivo, sin interruptor por espacio: responden a algo que esa persona acaba de hacer. Los correos no llevan
+  importes ni el nombre del archivo, solo el espacio, la cuenta, cuántos movimientos y el enlace. Las
+  preferencias de avisos completas quedan para la etapa 8.
+- **Mensajes de error fijos.** El motivo de una importación fallida es uno de una lista fija (sin contraseña, sin
+  texto, sin perfil, sin archivo…). Es lo único que ve el superadministrador en «Sistema», junto con el cliente, el
+  estado y los intentos; nunca datos del estado de cuenta.
+- **El worker arranca aunque falten herramientas.** Si no encuentra Poppler o Tesseract, lo anota en el registro
+  y sigue con el correo y los avisos; las importaciones se quedan en cola y «Sistema» lo avisa. El worker ahora
+  exige `KONTO_DATA_DIR` (ahí están los archivos cifrados).
+- **Subida en memoria.** El formulario multipart se lee completo en memoria con un tope de 15 MB más 64 KB: es un
+  solo archivo pequeño y así no quedan temporales sin cifrar en el disco. Campos desconocidos se rechazan.
+- **Interrumpidas.** Al arrancar y cada minuto (D-074), el worker devuelve a la cola las que llevan más de 10
+  minutos en proceso; a la tercera vez, falla. Con el contexto cancelado (el worker se detiene) no se marca como fallida.
+
+### D-070 — Conciliación de las líneas leídas
+
+Paso 11 del prompt de la etapa 6. `internal/ledger/reconcile.go` e `import_lines.go`; corre al guardar la lectura,
+en la misma transacción.
+
+- **Orden.** Por cada línea: (1) huella ya usada por un movimiento vivo de la cuenta → `skip` + `duplicate`;
+  (2) mensualidad de MSI → `merge` + `installment` con la mensualidad del plan de la tarjeta con el mismo número
+  de meses, número de mensualidad e importe (a no más de 45 días: la mensualidad lleva la fecha del corte, no la
+  de la línea); (3) movimiento manual o rápido de la cuenta, mismo importe y sentido, ±3 días y sin importación
+  → `merge`, con motivo `payment` si es un pago a la tarjeta (en una línea de pago se prefiere ese) y `captured`
+  si no; (4) si nada, `import`. Un movimiento se propone a una sola línea de la lectura (el más cercano en fecha).
+- **Mensualidad sin plan.** Se queda en `import` con su tipo `installment`; al confirmar (paso L) se propone
+  crear el plan en vez de importarla como gasto suelto.
+- **Lo propuesto para importar.** Categoría: la de las reglas del espacio (sección 8.5, la misma función que la
+  captura), con el tipo con que entraría (cargo de tarjeta = gasto, abono = devolución; en débito, ingreso);
+  los pagos y las mensualidades no llevan. Persona: la del plástico de la línea; si no trae, la de la regla; si
+  no, la del único plástico titular vigente o la dueña de la cuenta. Lo que quede sin categoría o sin persona
+  entra como «Por identificar» al confirmar.
+- **Líneas en la API.** `GET …/imports/{id}/lines` devuelve cada línea con lo propuesto y, si se parece a un
+  movimiento, su fecha, descripción, importe, tipo y categoría, para que la vista previa lo muestre.
+
+### D-071 — Vista previa y confirmación de una importación
+
+Paso 12 del prompt de la etapa 6. `internal/ledger/import_review.go` y sus rutas en `handlers_imports.go`.
+
+- **Edición.** `PUT …/summary` (todo el resumen), `PUT …/lines/{línea}` (fecha, descripción, importe, sentido,
+  clase, categoría, persona, decisión) y `POST …/lines/batch` (categoría, persona o decisión: se aplica solo a las
+  líneas en que tiene sentido y responde cuántas cambió y cuántas omitió). Solo en revisión y solo Titular y
+  Editor. Cada cambio se guarda al momento, así que «Guardar para después» es salir de la vista previa: la
+  importación sigue en revisión. No se audita cada edición, solo la confirmación y el descarte. La huella de la
+  línea no cambia al editarla: es la de la línea leída, para reconocerla en un estado de cuenta encimado.
+- **Confirmar, en una transacción.** `skip` no hace nada; `merge` liga el movimiento con
+  `konto_link_statement_line` (conserva su categoría, persona y origen); `import` crea el movimiento con origen
+  `statement`: pago → `card_payment` sin transferencia (como el abono sin cuenta de origen), cargo → gasto,
+  abono a tarjeta → devolución, entrada a débito → ingreso. Queda «Por identificar» si le falta categoría
+  (o es «Sin categoría») o persona; un pago entra confirmado, sin categoría (D-074). El plástico sale de la terminación de la línea. Una línea anterior al
+  inicio de la cuenta, o que entró con otra importación mientras esta estaba en revisión, detiene la
+  confirmación con un mensaje que dice qué línea es.
+- **Mensualidad sin plan.** Se importa como gasto del mes (lo que cobra el banco en ese corte), con aviso en la
+  vista previa para crear el plan; después de crearlo, `POST …/rematch` vuelve a conciliar las líneas por
+  importar sin parecido y la une a la mensualidad del plan. Se descartó crear el plan desde la línea: la compra
+  original suele ser anterior al inicio de la cuenta en Konto y el plan necesita la compra completa.
+- **Periodo de la tarjeta.** El del corte más cercano (±10 días) toma saldo al corte, pago mínimo y pago para no
+  generar intereses con origen `statement`, intereses y comisiones (los movimientos de la importación con
+  categoría «Intereses y comisiones»; intereses si el comercio dice INTERES, comisiones si no), la fecha límite
+  del estado de cuenta y `statement_import_id`; se audita como cambio del periodo. Las fechas de corte no
+  cambian: encadenan los periodos y deciden a qué periodo va cada movimiento. Para la fecha límite se agregó
+  `due_date` al permiso de actualización de `card_periods` en la 0010 (aún no publicada).
+- **Archivo y texto.** Al confirmar, el PDF queda para borrarse en 30 días (sección 5.6) y se borra el texto
+  extraído. Al descartar (en cola, en revisión o fallida) se borran las líneas y el texto, y el PDF queda para
+  borrarse ya; el mismo archivo se puede volver a subir.
+
+### D-072 — Bandeja «Por identificar»
+
+Paso 13 del prompt de la etapa 6. `internal/ledger/identify.go`, `handlers_identify.go` y
+`web/src/pages/identify/`.
+
+- **Qué es identificado.** Un movimiento `to_identify` pasa a `confirmed` cuando tiene persona y categoría, y
+  «Sin categoría» no cuenta (es justo no saberla). Los pagos a la tarjeta no entran a la bandeja (D-074). Se aplica igual
+  en la edición rápida, en el lote y en la edición completa (`UpdateTransaction` ahora recalcula el estado). El
+  cambio es de un solo sentido: uno confirmado no regresa a la bandeja aunque se le quite la persona.
+- **API.** `POST …/transactions/{id}/identify` (categoría y persona; lo que no se manda se queda) y
+  `POST …/transactions/identify` (hasta 500, la misma categoría o persona). La lista es la de movimientos con
+  `status=to_identify`; no hizo falta otra. El lote se aplica solo a los gastos, ingresos y devoluciones que
+  quien llama puede editar y cuya clase coincide con la categoría; los demás se cuentan como omitidos, como en
+  el lote de la vista previa (D-071).
+- **Quién.** El Titular identifica cualquiera y el Editor solo los que él capturó o importó (D-034); quien
+  consulta solo ve la bandeja. La oferta de regla aprendida («¿Aplicar a futuros movimientos de…?») es solo para
+  el Titular, como en el detalle del movimiento, porque crear reglas es configuración del espacio.
+- **Pantalla.** `/por-identificar`, en las secciones de finanzas, con el componente de lista de la etapa 3
+  (tarjetas en el celular). `?cuenta=` filtra por cuenta: la vista previa de una importación confirmada enlaza
+  ahí. Cada movimiento dice qué le falta y de dónde vino.
+
+### D-073 — Perfiles de lectura y probador en el panel
+
+Paso 14 del prompt de la etapa 6. `internal/profiles`, `handlers_profiles.go` y `web/src/pages/admin/profiles/`.
+
+- **Paquete propio.** Los perfiles son catálogo global del panel (como los bancos), pero dependen del motor de
+  lectura y del extractor; `internal/profiles` los junta sin que `platform` dependa de `statements`. Escribe con el
+  alcance de plataforma y anota en la bitácora de plataforma el alta, el cambio de datos, la publicación y la
+  importación (`statement_profile.*`). El borrador no se anota: se guarda muchas veces mientras se ajusta.
+- **Borrador y versiones.** Un perfil nuevo nace con un borrador inicial que ya compila y sin publicar (ninguna
+  importación lo usa). El borrador solo tiene que ser un objeto JSON de hasta 64 KB; sus problemas vienen en el
+  detalle. Publicar exige que compile, crea la versión siguiente (inmutable) y borra el borrador. Descartar el
+  borrador deja el editor en la versión publicada; una versión vieja se lleva al editor y se publica como nueva.
+  El genérico solo cambia sus notas y sus reglas, y no se desactiva.
+- **Exportar e importar.** Archivo `konto-statement-profile` versión 1 con nombre, banco (nombre corto, porque los
+  identificadores cambian entre bases), clase, notas, versión y reglas. Al importar, si el banco ya tiene un perfil
+  con ese nombre sus reglas pasan a ser el borrador; si no, se crea. Nunca se publica solo.
+- **Probador.** Corre en la API: el PDF se lee en memoria y se extrae en un temporal que `extract` borra; el texto
+  queda solo en la memoria de la API, con un token del superadministrador que lo subió, una hora como máximo y
+  diez textos a la vez. Cada cambio de las reglas manda el token y las reglas (no el texto) y se vuelve a leer sin
+  guardar nada; al salir o al leer otro PDF se olvida. Una sola extracción a la vez (el OCR ocupa el procesador).
+  El extractor se arma al usarlo, así la API arranca aunque falten Poppler o Tesseract. Las peticiones con reglas
+  admiten hasta 256 KB (las demás siguen en 64 KB).
+- **Arreglo.** Una lectura sin avisos guardaba `null` en `statement_imports.warnings` y la base lo rechazaba; ahora
+  `statements` devuelve la lista vacía. Lo descubrió la prueba de un perfil que lee todo sin avisos.
+
+### D-074 — Correcciones de la revisión independiente del cierre de la etapa 6
+
+Paso 16 del prompt de la etapa 6. Un agente revisó, sin ver mis conclusiones, la importación, la conciliación, la
+bandeja, los perfiles, las rutas y la migración `0010`. No encontró accesos entre espacios ni entre clientes, ni
+formas de saltarse el rol. Cada hallazgo se comprobó contra el código. Se corrigió:
+
+- **Importación atorada en proceso.** Las interrumpidas solo volvían a la cola al arrancar el worker, y solo si
+  llevaban más de 10 minutos. Con un reinicio rápido la importación se quedaba en proceso hasta el siguiente
+  arranque, y no se podía descartar ni volver a subir. Ahora el worker revisa la cola al arrancar y cada minuto.
+  Cada importación tiene 8 minutos como máximo (`ProcessTimeout`, menos que los 10 de `StaleAfter`), así que la
+  revisión nunca devuelve una que un lector sigue procesando. Al vencer ese tiempo, la importación falla con
+  «Se acabó el tiempo».
+- **`konto_fail_statement_import`** programaba el borrado del PDF aunque la importación ya no estuviera en cola ni
+  en proceso. Ahora no toca el archivo si no cambió el estado. Se corrigió en la `0010`, que aún no se publica.
+- **Intereses y comisiones del periodo.** Al confirmar, se sobrescribían con la suma de la importación. Con el mismo
+  corte importado otra vez (otro archivo, mismas líneas), todo se omitía como duplicado y la suma daba cero. Ahora
+  se quedan los del periodo si la importación no trae ninguno.
+- **Mover o restaurar un movimiento ligado a una línea.** Cambiar de cuenta un movimiento importado o unido daba
+  un error 500 por la llave foránea de la importación. Ahora es un error en `account_id`: «viene del estado de
+  cuenta de su cuenta». Restaurar uno cuya línea volvió a entrar con otra importación también daba 500, por el
+  índice único. Ahora es un conflicto que explica que se duplicaría.
+- **Estado al importar.** Una línea con «Sin categoría» y persona entraba confirmada; ahora entra «Por
+  identificar», con la misma regla de la bandeja. Un pago a la tarjeta entra confirmado aunque no tenga persona:
+  no lleva categoría, no se edita y no se puede identificar, así que en la bandeja se quedaría para siempre. Se
+  quitó de la regla de identificación la rama de pagos, que nunca se usaba. D-071 y D-072 se ajustaron.
+- **Moneda fuera del catálogo.** El lector acepta cualquier código de tres letras. Una moneda que Konto no tiene,
+  o un código mal leído por el OCR («U5D»), tumbaba la importación por la llave foránea. Ahora esa línea entra con
+  su importe en pesos y el original en la descripción («GBP 100.05»).
+- **Fecha de corte futura.** Un año mal leído (2062) generaba cientos de periodos futuros al confirmar. Ahora la
+  fecha de corte no puede pasar de hoy más 7 días, ni al corregir el resumen ni al confirmar.
+- **Motivo del fallo.** Si quien subió el archivo perdía el permiso mientras se leía, el fallo decía «error de
+  Konto». Ahora dice que ya no puede capturar en el espacio.
+
+Pruebas: `TestStatementReimportSamePeriod` (httpapi), `TestWithKnownCurrencies` (ledger) y un caso nuevo en
+`TestStatementImportQueue` (db). Las cinco correcciones de `import_review.go` se quitaron una por una y la prueba
+falló en cada caso. La revisión periódica de la cola y el motivo del fallo por permiso no tienen prueba propia:
+dependen del reloj real y de quitar el rol a la mitad de una lectura. La función de la base ya estaba probada. Las dos
+tienen prueba propia desde D-075.
+
+## Etapa 7
+
+### D-075 — Pruebas de D-074 y frontend partido por secciones
+
+Pasos 1 y 2 del prompt de la etapa 7.
+
+- **Pruebas de las dos correcciones sin prueba.** `importer.Options.RequeueEvery` (cero usa un minuto) deja que
+  `TestStatementQueueRevisitedWhileRunning` revise la cola cada 20 ms: la importación interrumpida no pasa de
+  `StaleAfter` al arrancar y vuelve a la cola en una revisión posterior. `importer.Ledger` ahora es una interfaz
+  (`StatementWork` y `SaveStatementReading`, que cumple `*ledger.Service`): `TestStatementReadAccessLost` envuelve el
+  servicio real y baja a Consulta a quien subió el archivo entre las dos llamadas. Con cada corrección quitada a mano,
+  su prueba falla («processing» para siempre; «error de Konto»).
+- **Una carga por sección.** Cada sección es un módulo en `web/src/sections/` que reexporta sus pantallas;
+  `web/src/lazyPages.ts` las carga con `React.lazy`. Las pantallas de una sección comparten archivo. El paquete inicial
+  lleva el acceso, las guardias (con «Activa los dos pasos» y «No encontrado»), el marco, «Más» y lo común. Las
+  secciones: tablero, panel `/admin` (con perfiles), movimientos, cuentas, tarjetas, importación con «Por
+  identificar», configuración (espacio y cliente), Mi cuenta, captura rápida, ingresos y CFDI.
+- **Carga y error.** `LazySection` (en `AppShell`, alrededor de la pantalla) muestra «Cargando la sección…» y, si la
+  descarga falla, `SectionErrorBoundary` dice por qué y ofrece «Reintentar», que recarga la página: los navegadores
+  recuerdan que un módulo no se pudo bajar y no lo vuelven a pedir sin recargar, y al recargar llega el `index.html`
+  de la versión instalada. El error se olvida al navegar a otra dirección; la navegación nunca se pierde. Un error de
+  dibujo que no es de descarga se dice aparte.
+- **Partición automática.** Se dejan los trozos compartidos que arma Vite (algunos de menos de 1 kB): Vite los
+  precarga en paralelo con su sección, sin cascada. Juntarlos pedía opciones experimentales de rolldown o
+  arriesgaba meterlos en el paquete inicial.
+- **Service worker.** Sin cambios: ya guardaba todo `.js` de la compilación, así que guarda cada sección y abre sin
+  conexión. Nunca guarda `/api/`.
+- **Gráficas de la etapa 8.** Se importan solo desde `sections/dashboard.ts` o desde otra carga perezosa dentro del
+  tablero.
+
+### D-076 — CFDI: modelo de datos
+
+Paso 3 del prompt de la etapa 7. Migración `0011`; pruebas en `internal/db/cfdi_test.go`.
+
+- **La liga vive en el CFDI.** `cfdi_documents.transaction_id` (único entre los CFDI) es la única liga; no se agregó
+  `transactions.cfdi_document_id` de la sección 7.5. Con una sola columna no hay dos verdades, y un Editor puede
+  ligar un movimiento que capturó otra persona sin editarlo (D-034 no lo deja cambiar movimientos ajenos). El
+  detalle del movimiento busca su CFDI por esa columna. Un movimiento se liga con un solo CFDI: un depósito que paga
+  dos facturas PUE no se puede ligar con las dos (limitación aceptada).
+- **Columnas de más.** Además de las de la 7.8: `version`, `series`, `folio`, `discount_cents` y `withheld_cents`
+  (impuestos retenidos; `taxes_cents` son los trasladados, y total = subtotal − descuento + trasladados −
+  retenidos), `payment_form` y, en un complemento de pago (P), `payment_date`, `payment_currency` y
+  `payment_amount_cents` (el comprobante P va en ceros). `file_name` es el nombre del XML o de su entrada en el ZIP.
+- **Pagos del complemento.** `cfdi_payments` guarda cada documento relacionado de un complemento: UUID de la factura,
+  parcialidad, saldo anterior, pagado y saldo insoluto, en la moneda de la factura. `related_document_id` se llena
+  cuando la factura está en el espacio (el complemento puede llegar antes). `konto_cfdi_settled` dice si una PPD ya
+  está saldada: algún pago dejó el saldo en cero o lo pagado cubre el total.
+- **Estados.** `pending`, `linked` e `ignored`. «Ligado» es tener movimiento o, solo una factura PPD, estar saldada
+  por sus complementos. `direction` nula es «no se sabe» (ningún RFC del espacio coincide, o coinciden los dos): se
+  pregunta, y sin sentido no se liga.
+- **Los XML no se borran.** `stored_files_cfdi_kept` impide que un archivo `cfdi_xml` tenga `delete_after` o
+  `deleted_at`.
+- **Borrar un movimiento suelta su CFDI.** Un disparador lo regresa a pendiente (o deja ligada la PPD saldada). Corre
+  con los permisos de quien borra, que siempre puede cambiar los CFDI del espacio. Restaurar el movimiento no lo
+  vuelve a ligar.
+- **RFC del espacio.** `space_tax_ids` con formato del SAT, sin los genéricos (`XAXX010101000`, `XEXX010101000`) y
+  sin repetir en el espacio; el mismo RFC puede estar en varios espacios. Los ven los miembros y los administra el
+  Titular.
+- **Solo se liga un movimiento vivo del mismo espacio.** El disparador `cfdi_documents_check_transaction`
+  (SECURITY DEFINER, código propio `KT012`) revisa el movimiento al guardar la liga y lo aparta con `FOR SHARE`: un
+  borrado que llega a la vez espera y suelta el CFDI. Desde Go no se puede bloquear el movimiento porque la
+  seguridad por fila no deja al Editor bloquear uno ajeno.
+
+### D-077 — CFDI: subida, clasificación y liga
+
+Pasos 6 a 8 del prompt de la etapa 7. Código en `internal/cfdi` y `internal/ledger/cfdi*.go`; pruebas en
+`internal/httpapi/cfdi_test.go`.
+
+- **Cuarto resultado: «omitido».** Además de nuevo, repetido y error, un archivo que no es XML dentro de un ZIP
+  (un PDF de la factura, por ejemplo) se reporta como omitido, no como error: es normal que el ZIP lo traiga. Un
+  archivo suelto que no es XML ni ZIP sí es error.
+- **Una subida, una transacción.** Los XML se leen antes de abrir la transacción; los nuevos se guardan todos o
+  ninguno (si falla la base, se borran los archivos cifrados ya escritos). Un archivo con error no detiene a los
+  demás. Un UUID repetido, en la misma subida o en otra, regresa el CFDI que ya estaba.
+- **Sentido por RFC.** Emitido si el emisor es un RFC del espacio, recibido si lo es el receptor; si no coincide
+  ninguno, o coinciden los dos, queda sin sentido y se pregunta. Al agregar un RFC se clasifican los CFDI sin sentido
+  que lo traen; quitarlo no cambia lo ya clasificado. El RFC repetido es un error del campo, no un conflicto.
+- **Tipo del movimiento.** Factura emitida → ingreso; recibida → gasto. Nota de crédito (E) emitida → gasto;
+  recibida → devolución. Complemento de pago (P): como su factura, por lo pagado y en la fecha del pago.
+- **Propuesta y liga.** Se proponen movimientos vivos de la dirección que toca, sin otro CFDI, a ±10 días y con el
+  mismo importe en la moneda del CFDI: el de la cuenta si es de esa moneda, o el importe original del movimiento; la
+  lista muestra el más cercano. Ligar no exige el mismo importe (un depósito con comisión): decide quien liga. El Editor liga
+  movimientos de otros porque la liga no edita el movimiento.
+- **Crear el movimiento.** Toma tipo, importe, fecha y moneda del CFDI y la marca de negocio (cambiable); en una
+  cuenta en pesos, un CFDI en otra moneda entra con su tipo de cambio como importe original. Un complemento de pago
+  en otra moneda solo entra en una cuenta de esa moneda (no se guarda su tipo de cambio). Origen `cfdi`.
+- **PPD.** Queda pendiente hasta que sus complementos la saldan; entonces pasa a ligada sin movimiento. El dinero se
+  liga en el complemento, no en la factura.
+- **Totales del mes.** Por fecha del comprobante, en pesos con el tipo de cambio de cada CFDI: emitido y recibido;
+  las notas de crédito restan, los complementos no suman (su factura ya cuenta), los ignorados no cuentan y los sin
+  sentido solo se cuentan aparte.
+- **Ignorar.** Para un CFDI cancelado o ajeno: no se liga ni cuenta; se puede volver a pendiente. No se ignora uno
+  ligado, tampoco una PPD saldada por sus complementos. Un complemento ignorado no cuenta para saldar su factura
+  (D-078).
+- **Un movimiento ligado no cambia de tipo.** Al editarlo, el tipo queda fijo mientras tenga CFDI (error del campo);
+  el importe y lo demás sí cambian (D-078).
+
+### D-078 — CFDI: correcciones de la revisión independiente
+
+Paso 12 del prompt de la etapa 7. Un agente revisó la etapa sin ver mis conclusiones; cada hallazgo se comprobó
+contra el código, y cada prueba nueva falla con su corrección quitada.
+
+- **Un complemento ignorado ya no salda su factura.** `konto_cfdi_settled` (en la `0011`, aún no publicada) y lo
+  pagado del detalle no cuentan los complementos ignorados. Ignorar un complemento regresa a pendiente las PPD que
+  saldaba (si no tienen movimiento); restaurarlo las vuelve a saldar. La línea de pago dice el estado de su
+  complemento y la pantalla lo marca «ignorado». Ignorar una PPD saldada es un conflicto: se ignora el complemento
+  cancelado, no la factura.
+- **Las subidas y acciones de CFDI de un espacio van una tras otra.** Candado consultivo de la clase 8725 con el
+  espacio, al empezar la transacción de la subida, de cada acción sobre un CFDI y al agregar un RFC. Sin él, dos
+  subidas a la vez (una con la factura y otra con su complemento) no se veían y la relación del pago con su
+  factura se perdía para siempre. Un candado de fila no sirve: el Editor no puede bloquear filas ajenas (D-076).
+- **El permiso se revisa antes de descomprimir.** Quien no puede capturar en el espacio recibe 403 antes de que se
+  infle el ZIP o se lea un XML; al guardar se vuelve a revisar. El máximo de 200 XML se cuenta dentro del ZIP,
+  antes de descomprimir cada entrada.
+- **Tope de importes al leer el XML.** Ningún importe del comprobante, de un pago o de un documento relacionado pasa
+  de 10,000,000,000.00, el tope de los movimientos; tampoco el comprobante ni el pago convertidos a pesos. Antes, un
+  XML manipulado desbordaba el cálculo en pesos y la base tumbaba toda la subida con un 500; ahora es un error de
+  ese archivo.
+- **Un movimiento ligado no cambia de tipo** (pasaba de ingreso a gasto y el CFDI quedaba ligado al revés).
+- **Queda pendiente:** si el proceso muere entre guardar un archivo cifrado y confirmar la transacción, el archivo
+  queda en disco sin registro. Pasa igual con los PDF de la etapa 6. Está cifrado y no se ve desde Konto; un
+  barrido de huérfanos en `konto maintenance` queda para después.

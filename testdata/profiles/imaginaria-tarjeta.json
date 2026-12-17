@@ -1,0 +1,27 @@
+{
+  "detect": ["BANCA IMAGINARIA"],
+  "date_formats": ["02/01/2006", "02/01/06"],
+  "month_names": "es",
+  "decimal_separator": ".",
+  "summary": {
+    "period_start": "(?i)periodo del:\\s*(?P<value>\\d{2}/\\d{2}/\\d{4})",
+    "statement_date": "(?i)fecha de corte:\\s*(?P<value>\\d{2}/\\d{2}/\\d{4})",
+    "due_date": "(?i)fecha l[ií]mite de pago:\\s*(?P<value>\\d{2}/\\d{2}/\\d{4})",
+    "opening_balance": "(?i)saldo anterior:\\s*(?P<value>[\\d,]+\\.\\d{2})",
+    "statement_balance": "(?i)saldo total al corte:\\s*(?P<value>[\\d,]+\\.\\d{2})",
+    "minimum_payment": "(?i)pago m[ií]nimo:\\s*(?P<value>[\\d,]+\\.\\d{2})",
+    "no_interest_payment": "(?i)pago para no generar intereses:\\s*(?P<value>[\\d,]+\\.\\d{2})",
+    "total_charges": "(?i)compras y cargos:\\s*(?P<value>[\\d,]+\\.\\d{2})",
+    "total_credits": "(?i)pagos y abonos:\\s*(?P<value>[\\d,]+\\.\\d{2})"
+  },
+  "movements": {
+    "start": "(?i)^\\s*movimientos del periodo",
+    "end": "(?i)^\\s*total cargos",
+    "line": "^\\s*(?P<date>\\d{2}/\\d{2}/\\d{2})\\s+\\d{2}/\\d{2}/\\d{2}\\s+(?P<description>.+?)\\s+(?P<sign>\\+)?(?P<amount>[\\d,]+\\.\\d{2})\\s*$",
+    "continuation": "^\\s{12,30}(?P<description>\\S.*)$",
+    "credit_when": { "sign": "+" },
+    "payment": "(?i)pago recibido",
+    "ignore": ["(?i)f\\.\\s*oper"],
+    "foreign_currency": "(?i)(?P<original_currency>USD|EUR)\\s+(?P<original_amount>[\\d,]+\\.\\d{2})\\s+TC\\s+[\\d.]+"
+  }
+}

@@ -1,7 +1,7 @@
-import { Money } from "../../components/Money";
 import { formatDate } from "../../lib/dates";
 import type { CardPeriod } from "../../lib/ledgerTypes";
 import { dueText } from "./cardText";
+import { PaymentAmount } from "./PaymentAmount";
 import { PeriodStatusBadge } from "./PeriodStatusBadge";
 
 /** Propiedades de PaymentStatus. */
@@ -14,7 +14,8 @@ interface PaymentStatusProps {
 
 /**
  * Estado del pago de una tarjeta en la lista: la marca del último periodo cortado, lo que falta
- * para no generar intereses y cuándo vence. Si ya está pagado, solo la marca y el límite.
+ * para no generar intereses (marcado «Estimado» si lo calculó Konto) y cuándo vence. Si ya está
+ * pagado, solo la marca y el límite.
  */
 export function PaymentStatus({ period, currency, baseCurrency }: PaymentStatusProps) {
   if (period === null) {
@@ -26,8 +27,9 @@ export function PaymentStatus({ period, currency, baseCurrency }: PaymentStatusP
       <span className="cluster cluster--tight">
         <PeriodStatusBadge status={period.status} />
         {owes && (
-          <Money
+          <PaymentAmount
             cents={period.remaining_cents}
+            source={period.no_interest_payment_source}
             currency={currency}
             baseCurrency={baseCurrency}
           />

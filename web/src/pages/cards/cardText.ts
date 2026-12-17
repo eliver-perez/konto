@@ -1,4 +1,5 @@
-// Textos de las pantallas de tarjetas: cuánto falta para el corte y para el límite de pago.
+// Textos de las pantallas de tarjetas: cuánto falta para el corte y para el límite de pago, y
+// qué pagos estimó Konto.
 
 import type { CardPeriod } from "../../lib/ledgerTypes";
 
@@ -32,4 +33,20 @@ export function statementText(period: CardPeriod): string {
     return `Corta en ${daysText(days)}`;
   }
   return days === 1 ? "Corta mañana" : "Corta hoy";
+}
+
+/**
+ * Nombra los pagos de un periodo que estimó Konto (D-062): «el pago para no generar intereses y
+ * el pago mínimo», solo uno de ellos, o vacío si los dos están confirmados.
+ */
+export function estimatedText(period: CardPeriod): string {
+  const target = period.no_interest_payment_source === "estimated";
+  const minimum = period.minimum_payment_source === "estimated";
+  if (target && minimum) {
+    return "el pago para no generar intereses y el pago mínimo";
+  }
+  if (target) {
+    return "el pago para no generar intereses";
+  }
+  return minimum ? "el pago mínimo" : "";
 }

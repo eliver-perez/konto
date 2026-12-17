@@ -4,19 +4,30 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/eliver-perez/konto/internal/alerts"
+	"github.com/eliver-perez/konto/internal/config"
+	"github.com/eliver-perez/konto/internal/db"
+	"github.com/eliver-perez/konto/internal/extract"
+	"github.com/eliver-perez/konto/internal/files"
+	"github.com/eliver-perez/konto/internal/importer"
 	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/version"
 )
 
-// commandWorker implementa «konto worker»: entrega los correos de la cola y revisa cada hora
-// los avisos de límite de pago de tarjeta (etapa 5), hasta que recibe SIGINT o SIGTERM. Usa la
-// conexión del rol de la aplicación y la llave maestra, con la que cifra los avisos al encolarlos
-// y descifra cada correo en el momento de enviarlo.
+// commandWorker implementa «konto worker»: entrega los correos de la cola, revisa cada hora
+// los avisos de límite de pago de tarjeta (etapa 5) y procesa la cola de importaciones de estados
+// de cuenta (etapa 6, dos a la vez), hasta que recibe SIGINT o SIGTERM. Usa la conexión del rol de
+// la aplicación y la llave maestra, con la que cifra los avisos al encolarlos, descifra cada
+// correo en el momento de enviarlo y descifra los PDF subidos.
+//
+// Si faltan los programas para leer PDF (Poppler y Tesseract), el worker arranca igual, lo dice
+// en el registro y no procesa importaciones: se quedan en cola hasta que se instalen y se
+// reinicie el worker. El estado del sistema del panel dice qué programa falta.
 //
 // Sin servidor de correo (KONTO_SMTP_HOST vacío, y fuera de desarrollo sin KONTO_MAIL_DIR) el
 // worker arranca igual, comprueba la base, lo dice una vez en el registro y no entrega la cola:
@@ -60,7 +71,7 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 	logger := run.newLogger(loaded)
 	logger.Info("worker de correo iniciado", "version", version.String(), "entorno", loaded.Env, "entrega", delivery)
 
-	// Los avisos de pago corren aparte de la entrega, cada uno a su ritmo.
+	// Los avisos de pago y las importaciones corren aparte de la entrega, cada uno a su ritmo.
 	ledgerService := ledger.NewService(spaces.NewService(database, nil), nil)
 	job := alerts.NewJob(database, ledgerService, queue, loaded.PublicURL, logger)
 	var background sync.WaitGroup
@@ -70,6 +81,17 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 		job.Run(ctx)
 	}()
 	defer background.Wait()
+	imports, err := newImportJob(loaded, database, ledgerService, queue, logger)
+	switch {
+	case err != nil:
+		logger.Error("no se procesarán importaciones de estados de cuenta: quedan en cola", "error", err)
+	default:
+		background.Add(1)
+		go func() {
+			defer background.Done()
+			imports.Run(ctx)
+		}()
+	}
 
 	if sender == nil {
 		logger.Warn("no hay servidor de correo configurado: los correos quedan pendientes en la cola " +
@@ -81,4 +103,31 @@ func (run *runner) commandWorker(ctx context.Context, arguments []string) error 
 	err = notify.NewWorker(database, queue, sender, logger).Run(ctx)
 	logger.Info("worker de correo detenido")
 	return err
+}
+
+// newImportJob arma la cola de importaciones: el almacén de archivos cifrados y el extractor de
+// texto, con las rutas configuradas de los programas.
+func newImportJob(loaded *config.Config, database *db.DB, ledgerService *ledger.Service, queue *notify.Queue, logger *slog.Logger) (*importer.Job, error) {
+	store, err := files.NewStore(loaded.DataDir, loaded.DataKey)
+	if err != nil {
+		return nil, err
+	}
+	extractor, err := extract.New(extract.Options{
+		Pdftotext: loaded.Pdftotext,
+		Pdftoppm:  loaded.Pdftoppm,
+		Tesseract: loaded.Tesseract,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return importer.New(importer.Options{
+		Database:  database,
+		Ledger:    ledgerService,
+		Store:     store,
+		Extractor: extractor,
+		DataKey:   loaded.DataKey,
+		Queue:     queue,
+		PublicURL: loaded.PublicURL,
+		Logger:    logger,
+	})
 }

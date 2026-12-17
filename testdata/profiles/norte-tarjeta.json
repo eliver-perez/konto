@@ -1,0 +1,34 @@
+{
+  "detect": ["BANCO DEL NORTE FICTICIO", "TARJETA DE CREDITO ORO NORTE"],
+  "date_formats": ["02-Jan-2006"],
+  "month_names": "es",
+  "decimal_separator": ".",
+  "summary": {
+    "period_start": "(?i)periodo:\\s*(?P<value>\\d{2}-\\w{3}-\\d{4})",
+    "statement_date": "(?i)fecha de corte:\\s*(?P<value>\\d{2}-\\w{3}-\\d{4})",
+    "due_date": "(?i)fecha l[ií]mite de pago:\\s*(?P<value>\\d{2}-\\w{3}-\\d{4})",
+    "opening_balance": "(?i)^\\s*saldo anterior:\\D*(?P<value>[\\d,]+\\.\\d{2})",
+    "statement_balance": "(?i)saldo al corte:\\D*(?P<value>[\\d,]+\\.\\d{2})",
+    "minimum_payment": "(?i)pago m[ií]nimo:\\D*(?P<value>[\\d,]+\\.\\d{2})",
+    "no_interest_payment": "(?i)pago para no generar intereses:\\D*(?P<value>[\\d,]+\\.\\d{2})",
+    "total_charges": "(?i)cargos del periodo:\\D*(?P<value>[\\d,]+\\.\\d{2})",
+    "total_credits": "(?i)abonos del periodo:\\D*(?P<value>[\\d,]+\\.\\d{2})"
+  },
+  "movements": {
+    "start": "(?i)^\\s*detalle de movimientos",
+    "end": "(?i)^\\s*total de movimientos",
+    "line": "^\\s*(?P<date>\\d{2}-\\w{3}-\\d{4})\\s+(?P<description>.+?)\\s+(?P<sign>-)?(?P<amount>[\\d,]+\\.\\d{2})\\s*$",
+    "continuation": "^\\s{8,20}(?P<description>[A-Z0-9].*)$",
+    "credit_when": { "sign": "-" },
+    "payment": "(?i)su pago",
+    "ignore": [
+      "(?i)saldo anterior",
+      "(?i)^\\s*fecha\\s+descripcion",
+      "(?i)pagina \\d+ de \\d+",
+      "(?i)banco del norte ficticio",
+      "(?i)documento sintetico"
+    ],
+    "installment": "(?i)\\bMSI\\s+(?P<number>\\d{1,2})/(?P<months>\\d{1,2})",
+    "plastic_section": "(?i)tarjeta (?:titular|adicional) terminacion (?P<last4>\\d{4})"
+  }
+}

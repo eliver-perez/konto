@@ -12,10 +12,13 @@ import (
 
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/config"
+	"github.com/eliver-perez/konto/internal/extract"
+	"github.com/eliver-perez/konto/internal/files"
 	"github.com/eliver-perez/konto/internal/httpapi"
 	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/platform"
+	"github.com/eliver-perez/konto/internal/profiles"
 	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/system"
 	"github.com/eliver-perez/konto/internal/version"
@@ -92,11 +95,24 @@ func (run *runner) commandAPI(ctx context.Context, arguments []string) error {
 		// Sin servidor de correo, el panel entrega a mano los enlaces de invitación (D-049).
 		platformService.WithoutMailServer()
 	}
+	store, err := files.NewStore(loaded.DataDir, loaded.DataKey)
+	if err != nil {
+		return fmt.Errorf("archivos: %w", err)
+	}
 	handler, err := httpapi.New(httpapi.Options{
-		Access:         access,
-		Platform:       platformService,
-		Spaces:         spacesService,
-		Ledger:         ledger.NewService(spacesService, nil),
+		Access:   access,
+		Platform: platformService,
+		Spaces:   spacesService,
+		Ledger:   ledger.NewService(spacesService, nil),
+		Files:    store,
+		Profiles: profiles.NewService(profiles.Options{
+			Database: database,
+			Extract: extract.Options{
+				Pdftotext: loaded.Pdftotext,
+				Pdftoppm:  loaded.Pdftoppm,
+				Tesseract: loaded.Tesseract,
+			},
+		}),
 		System:         system.New(systemSettings(loaded), database, nil),
 		Database:       database,
 		Logger:         logger,

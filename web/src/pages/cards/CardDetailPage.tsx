@@ -109,6 +109,14 @@ export function CardDetailPage() {
             >
               Datos y plásticos
             </ButtonLink>
+            {canCapture && current.archived_at === null && (
+              <ButtonLink
+                to={`/importaciones?cuenta=${current.id}`}
+                variant="secondary"
+              >
+                Importar estado de cuenta
+              </ButtonLink>
+            )}
           </span>
         }
       />
@@ -155,6 +163,8 @@ export function CardDetailPage() {
           spaceId={space.id}
           accountId={current.id}
           period={dialog.period}
+          currency={current.currency}
+          baseCurrency={space.base_currency}
           onClose={() => setDialog(null)}
           onSaved={(period) =>
             handleDone(`Datos del corte del ${formatDate(period.statement_date)} guardados.`)

@@ -77,6 +77,7 @@ function systemStatusOf(changes: Partial<SystemStatus> = {}): SystemStatus {
         problem: "No se encontró en el PATH.",
       },
     ],
+    imports: { queued: 0, processing: 0, failed_recently: 0, items: [] },
     disk: {
       path: "/srv/konto/test/data",
       free_bytes: 20 * 1024 ** 3,
@@ -170,6 +171,50 @@ describe("estado del sistema", () => {
     expect(screen.getByText("Cifrado con age")).toBeTruthy();
     expect(screen.queryByText(/más de 26 horas/)).toBeNull();
     expect(screen.queryByText(/no está cifrado/)).toBeNull();
+  });
+
+  it("muestra la cola de importaciones sin datos del estado de cuenta", async () => {
+    fakeApi({
+      "GET /admin/system": {
+        body: systemStatusOf({
+          imports: {
+            queued: 1,
+            processing: 0,
+            failed_recently: 1,
+            items: [
+              {
+                id: "i-robles",
+                client_name: "Familia Robles",
+                status: "queued",
+                attempts: 0,
+                queued_at: "2026-12-15T17:00:00Z",
+                started_at: null,
+                finished_at: null,
+                error: "",
+              },
+              {
+                id: "i-lopez",
+                client_name: "Familia López",
+                status: "failed",
+                attempts: 1,
+                queued_at: "2026-12-15T16:00:00Z",
+                started_at: "2026-12-15T16:00:05Z",
+                finished_at: "2026-12-15T16:00:09Z",
+                error: "El PDF está protegido con contraseña: quítasela y vuelve a subirlo.",
+              },
+            ],
+          },
+        }),
+      },
+    });
+    renderWithSession(<SystemPage />, SUPERADMIN_SESSION, "/admin/sistema");
+
+    const queue = within(await screen.findByRole("region", { name: "Cola de importaciones" }));
+    expect(queue.getByText("Familia Robles")).toBeTruthy();
+    expect(queue.getByText("En cola")).toBeTruthy();
+    expect(queue.getByText("Fallida")).toBeTruthy();
+    expect(queue.getByText(/protegido con contraseña/)).toBeTruthy();
+    expect(screen.getByText(/faltan herramientas para leer PDF/)).toBeTruthy();
   });
 
   it("avisa sin servidor de correo, con poco disco y sin respaldo", async () => {

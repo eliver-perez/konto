@@ -236,3 +236,42 @@ export function IncomeIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** Hoja con una flecha que sube: importar estados de cuenta. */
+export function UploadIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+      <path d="M12 18v-6" />
+      <path d="M9 15l3-3 3 3" />
+    </Icon>
+  );
+}
+
+/** Bandeja con una marca: los movimientos «Por identificar». */
+export function InboxIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 13l2.5-8h11L20 13" />
+      <path d="M4 13v6h16v-6h-5a3 3 0 0 1-6 0z" />
+    </Icon>
+  );
+}
+
+/** Hoja con renglones y un sello: los CFDI (facturas electrónicas). */
+export function FileIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5" />
+      <path d="M9 12h6" />
+      <path d="M9 16h3" />
+      <circle
+        cx="15.5"
+        cy="16.5"
+        r="1.5"
+      />
+    </Icon>
+  );
+}

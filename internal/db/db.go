@@ -232,6 +232,16 @@ func IsUniqueViolation(err error, name string) bool {
 	return name == "" || databaseError.ConstraintName == name
 }
 
+// IsForeignKeyViolation dice si un error es la violación de una llave foránea (SQLSTATE 23503).
+// name es el nombre de la restricción; vacío acepta cualquiera.
+func IsForeignKeyViolation(err error, name string) bool {
+	var databaseError *pgconn.PgError
+	if !errors.As(err, &databaseError) || databaseError.Code != "23503" {
+		return false
+	}
+	return name == "" || databaseError.ConstraintName == name
+}
+
 // ErrorCode devuelve el código SQLSTATE de un error de PostgreSQL, o vacío si el error no
 // viene de la base. Sirve para reconocer los códigos propios de las funciones de las
 // migraciones (KT001 en adelante) y los rechazos por permisos (42501).

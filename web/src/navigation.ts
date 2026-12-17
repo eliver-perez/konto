@@ -4,17 +4,22 @@
 
 import {
   CardIcon,
+  FileIcon,
   HomeIcon,
   type IconComponent,
+  InboxIcon,
   IncomeIcon,
   ListIcon,
   LogIcon,
   PlusIcon,
+  ShieldIcon,
   SlidersIcon,
+  UploadIcon,
+  UserIcon,
   UsersIcon,
   WalletIcon,
 } from "./components/icons";
-import type { SessionUser, Space } from "./lib/types";
+import type { SessionClient, SessionUser, Space } from "./lib/types";
 
 /** Una sección de la navegación. */
 export interface NavSection {
@@ -46,6 +51,9 @@ export const MAIN_SECTIONS: ReadonlyArray<NavSection> = [
 export const FINANCE_SECTIONS: ReadonlyArray<NavSection> = [
   { to: "/cuentas", label: "Cuentas", icon: WalletIcon },
   { to: "/ingresos", label: "Ingresos", icon: IncomeIcon },
+  { to: "/importaciones", label: "Importaciones", icon: UploadIcon },
+  { to: "/por-identificar", label: "Por identificar", icon: InboxIcon },
+  { to: "/cfdi", label: "CFDI", icon: FileIcon },
 ];
 
 /** Configuración y bitácora del espacio abierto: solo para su Titular (sección 6.2). */
@@ -76,3 +84,19 @@ export function settingsSections(user: SessionUser | null, space: Space | null):
   }
   return sections;
 }
+
+/**
+ * Dice si el usuario solo tiene el panel: un superadministrador sin cliente no tiene espacios
+ * ni finanzas, así que la navegación le ofrece solo el panel y Mi cuenta, y las rutas de
+ * espacio y finanzas lo llevan al panel. Un superadministrador que pertenece a un cliente
+ * (por ejemplo, porque es su titular) ve todo.
+ */
+export function isPanelOnly(user: SessionUser | null, client: SessionClient | null): boolean {
+  return user?.is_superadmin === true && client === null;
+}
+
+/** Secciones de la navegación de quien solo tiene el panel, en el orden en que se muestran. */
+export const PANEL_SECTIONS: ReadonlyArray<NavSection> = [
+  { to: "/admin", label: "Panel", icon: ShieldIcon },
+  { to: "/cuenta", label: "Mi cuenta", icon: UserIcon },
+];

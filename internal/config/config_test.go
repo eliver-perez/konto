@@ -238,6 +238,17 @@ func TestWorkerAndConsoleNeedTheDataKey(t *testing.T) {
 	if err := config.RequireDataKey(); err == nil || !strings.Contains(err.Error(), "KONTO_DATA_KEY") {
 		t.Errorf("RequireDataKey debe pedir KONTO_DATA_KEY y dice: %v", err)
 	}
+
+	// El worker lee los PDF subidos de la carpeta de datos (etapa 6).
+	environment = devEnvironment()
+	delete(environment, "KONTO_DATA_DIR")
+	config, err = Load(getenvFrom(environment))
+	if err != nil {
+		t.Fatalf("Load devolvió un error inesperado: %v", err)
+	}
+	if err := config.RequireWorker(); err == nil || !strings.Contains(err.Error(), "KONTO_DATA_DIR") {
+		t.Errorf("sin carpeta de datos, el worker debe pedir KONTO_DATA_DIR y dice: %v", err)
+	}
 }
 
 // TestTrustedProxies comprueba que se aceptan direcciones sueltas y rangos.

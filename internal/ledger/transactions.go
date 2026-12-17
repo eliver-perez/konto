@@ -142,6 +142,8 @@ type HistoryEntry struct {
 type TransactionDetail struct {
 	Transaction
 	History []HistoryEntry `json:"history"`
+	// CFDI es el CFDI ligado al movimiento, si lo hay (sección 11).
+	CFDI *CFDILink `json:"cfdi"`
 }
 
 // TransactionInput son los datos de un movimiento en la captura completa y en la edición (que
@@ -616,7 +618,11 @@ func (service *Service) Transaction(ctx context.Context, caller platform.Caller,
 		if err != nil {
 			return err
 		}
-		detail = TransactionDetail{Transaction: item, History: history}
+		link, err := transactionCFDI(ctx, tx, access.Space.ID, item.ID)
+		if err != nil {
+			return err
+		}
+		detail = TransactionDetail{Transaction: item, History: history, CFDI: link}
 		return nil
 	})
 	return detail, err
@@ -807,17 +813,38 @@ func (service *Service) UpdateTransaction(ctx context.Context, caller platform.C
 		if current.InstallmentPlanID != nil {
 			checkPlanPurchase(current, row, problems)
 		}
+		// Un movimiento ligado a un CFDI no cambia de tipo: el CFDI quedaría ligado a un ingreso
+		// siendo un gasto, o al revés. El importe y lo demás sí cambian (D-077).
+		if row.kind != current.Type {
+			link, err := transactionCFDI(ctx, tx, access.Space.ID, current.ID)
+			if err != nil {
+				return err
+			}
+			if link != nil {
+				problems.add("type", "Este movimiento está ligado a un CFDI: suéltalo desde el CFDI antes de cambiar el tipo.")
+			}
+		}
 		if err := problems.err(); err != nil {
 			return err
 		}
+		// Un movimiento «Por identificar» queda confirmado al tener categoría y persona.
+		uncategorized, err := systemCategory(ctx, tx, access.Space.ID, SystemUncategorized)
+		if err != nil {
+			return err
+		}
+		status := identifiedStatus(current.Status, row.categoryID, row.personID, uncategorized)
 		before := transactionFieldsOf(current)
 		after := row.fields()
+		if status != current.Status {
+			before["status"], after["status"] = current.Status, status
+		}
 		if _, changed := audit.Changes(before, after); changed == nil {
 			return nil
 		}
 		const save = `
 			UPDATE transactions
 			SET
+				status = $18,
 				account_id = $2,
 				date = $3,
 				description = $4,
@@ -835,7 +862,7 @@ func (service *Service) UpdateTransaction(ctx context.Context, caller platform.C
 				income_source_id = $16,
 				is_business = $17
 			WHERE id = $1`
-		_, err := tx.Exec(ctx, save,
+		_, err = tx.Exec(ctx, save,
 			current.ID,
 			row.accountID,
 			row.date,
@@ -853,6 +880,7 @@ func (service *Service) UpdateTransaction(ctx context.Context, caller platform.C
 			nullable(row.plasticID),
 			nullable(row.incomeSourceID),
 			row.isBusiness,
+			status,
 		)
 		if err != nil {
 			return err
@@ -860,7 +888,7 @@ func (service *Service) UpdateTransaction(ctx context.Context, caller platform.C
 		_, err = recordChanges(ctx, tx, access, audit.ActionTransactionUpdated, audit.EntityTransaction, current.ID, before, after)
 		return err
 	})
-	return updated, openingDateError(err, "date")
+	return updated, statementLinkError(openingDateError(err, "date"), "account_id")
 }
 
 // DeleteTransaction borra un movimiento (borrado lógico: queda en la base con su historia y se
@@ -925,7 +953,7 @@ func (service *Service) RestoreTransaction(ctx context.Context, caller platform.
 		}
 		return service.setDeleted(ctx, tx, access, current, false)
 	})
-	return restored, openingDateError(err, "")
+	return restored, statementLinkError(openingDateError(err, ""), "")
 }
 
 // checkRestorable revisa que un movimiento borrado, o cualquiera de las patas de su

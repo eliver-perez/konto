@@ -3,6 +3,8 @@
 // fuentes de ingreso, saldos y tablero. Los nombres de los campos son los del JSON que
 // escriben internal/platform/catalog.go e internal/ledger.
 
+import type { CfdiLink } from "./cfdiTypes";
+
 /** Banco del catálogo. */
 export interface Bank {
   id: string;
@@ -217,6 +219,8 @@ export interface HistoryEntry {
 /** Movimiento con su historia. */
 export interface TransactionDetail extends Transaction {
   history: HistoryEntry[];
+  /** CFDI ligado al movimiento (etapa 7). El servidor siempre lo manda; null si no tiene. */
+  cfdi?: CfdiLink | null;
 }
 
 /** Datos de un gasto, ingreso o devolución en la captura y en la edición. */
@@ -235,6 +239,28 @@ export interface TransactionInput {
   income_source_id?: string;
   is_business?: boolean;
   source?: "manual" | "quick";
+}
+
+/**
+ * Lo que se completa de un movimiento «Por identificar» en la edición rápida. Lo que no se manda
+ * se queda como está.
+ */
+export interface IdentifyInput {
+  category_id?: string;
+  person_id?: string;
+}
+
+/** Identificación por lote: la misma categoría o persona para varios movimientos. */
+export interface IdentifyBatch {
+  transaction_ids: string[];
+  category_id?: string;
+  person_id?: string;
+}
+
+/** Resultado de una identificación por lote: cuántos cambiaron y cuántos no le correspondían. */
+export interface IdentifyResult {
+  updated: number;
+  skipped: number;
 }
 
 /** Filtros de la lista de movimientos. Vacío es «todos». */
@@ -438,6 +464,12 @@ export interface Dashboard {
  */
 export type CardPeriodStatus = "open" | "pending" | "paid" | "partial" | "overdue";
 
+/**
+ * Origen del pago mínimo y del pago para no generar intereses de un periodo (D-062): estimado por
+ * Konto, capturado o corregido a mano, o leído del estado de cuenta importado.
+ */
+export type PaymentSource = "estimated" | "manual" | "statement";
+
 /** Periodo de una tarjeta: fechas, datos del estado de cuenta y lo calculado con Konto. */
 export interface CardPeriod {
   id: string;
@@ -446,11 +478,15 @@ export interface CardPeriod {
   statement_date: string;
   due_date: string;
   statement_balance_cents: number | null;
+  /** Pago mínimo confirmado o, si falta, estimado por Konto (ver minimum_payment_source). */
   minimum_payment_cents: number | null;
+  minimum_payment_source: PaymentSource;
+  /** Pago para no generar intereses confirmado o estimado (ver no_interest_payment_source). */
   no_interest_payment_cents: number | null;
+  no_interest_payment_source: PaymentSource;
   interest_charged_cents: number | null;
   fees_charged_cents: number | null;
-  /** «manual» si se capturaron sus datos a mano; null si no tiene datos. */
+  /** «manual» si se capturaron sus datos a mano, «statement» si se importaron; null sin datos. */
   source: string | null;
   notes: string;
   status: CardPeriodStatus;
@@ -459,7 +495,7 @@ export interface CardPeriod {
   /** Mensualidades de MSI que se cargan en este corte. */
   installments_cents: number;
   debt_at_statement_cents: number;
-  /** Meta de pago: el pago para no generar intereses, el saldo al corte o una estimación. */
+  /** Meta de pago: el pago para no generar intereses, confirmado o estimado. */
   target_cents: number;
   target_estimated: boolean;
   /** Lo pagado después del corte y hasta el límite. */

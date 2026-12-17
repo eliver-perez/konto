@@ -201,12 +201,14 @@ func (config *Config) RequireAPI() error {
 	})
 }
 
-// RequireWorker comprueba lo que necesita «konto worker»: la conexión de la aplicación y la
-// llave maestra (con ella descifra los correos de la cola, D-030). No exige el servidor de
-// correo: sin él, el worker arranca y deja los correos pendientes (D-048).
+// RequireWorker comprueba lo que necesita «konto worker»: la conexión de la aplicación, la
+// llave maestra (con ella descifra los correos de la cola, D-030, y los PDF subidos) y la
+// carpeta de datos, donde están los PDF de las importaciones. No exige el servidor de correo:
+// sin él, el worker arranca y deja los correos pendientes (D-048).
 func (config *Config) RequireWorker() error {
 	return config.require(map[string]bool{
 		"KONTO_DATABASE_URL": config.DatabaseURL != "",
+		"KONTO_DATA_DIR":     config.DataDir != "",
 		"KONTO_DATA_KEY":     len(config.DataKey) == DataKeySize,
 	})
 }

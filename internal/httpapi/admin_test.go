@@ -68,6 +68,19 @@ var adminRoutes = []struct {
 	{http.MethodGet, "/api/v1/admin/outbox"},
 	{http.MethodPost, "/api/v1/admin/outbox/3f0c5e0e-0000-4000-8000-000000000001/retry"},
 	{http.MethodGet, "/api/v1/admin/system"},
+	{http.MethodGet, "/api/v1/admin/profiles"},
+	{http.MethodPost, "/api/v1/admin/profiles"},
+	{http.MethodPost, "/api/v1/admin/profiles/import"},
+	{http.MethodGet, "/api/v1/admin/profiles/3f0c5e0e-0000-4000-8000-000000000001"},
+	{http.MethodPatch, "/api/v1/admin/profiles/3f0c5e0e-0000-4000-8000-000000000001"},
+	{http.MethodPut, "/api/v1/admin/profiles/3f0c5e0e-0000-4000-8000-000000000001/draft"},
+	{http.MethodDelete, "/api/v1/admin/profiles/3f0c5e0e-0000-4000-8000-000000000001/draft"},
+	{http.MethodPost, "/api/v1/admin/profiles/3f0c5e0e-0000-4000-8000-000000000001/publish"},
+	{http.MethodGet, "/api/v1/admin/profiles/3f0c5e0e-0000-4000-8000-000000000001/versions/1"},
+	{http.MethodGet, "/api/v1/admin/profiles/3f0c5e0e-0000-4000-8000-000000000001/export"},
+	{http.MethodPost, "/api/v1/admin/profile-tester/text"},
+	{http.MethodDelete, "/api/v1/admin/profile-tester/text/0123456789abcdef0123456789abcdef"},
+	{http.MethodPost, "/api/v1/admin/profile-tester/read"},
 }
 
 // TestAdminRequiresSuperadminWithTwoFactor comprueba que al panel solo entra un superadministrador

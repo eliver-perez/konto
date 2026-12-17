@@ -32,7 +32,7 @@ Lo corre el propietario. Claude Code escribió la guía y los archivos de `deplo
 **Necesitas:**
 
 - Acceso por SSH al VPS con un usuario que pueda usar `sudo`.
-- La Mac con el repositorio de Konto en la versión a instalar (etiqueta `v0.5.0`), Go y Node.js.
+- La Mac con el repositorio de Konto en la versión a instalar (etiqueta `v0.6.0`), Go y Node.js.
 - Acceso al panel del DNS de `sicrat.com`.
 - Un gestor de contraseñas (o un lugar seguro **fuera del VPS**) para guardar la llave de cifrado y la llave
   privada de los respaldos.
@@ -84,8 +84,8 @@ sudo apt install poppler-utils tesseract-ocr tesseract-ocr-spa age
 ```
 
 `poppler-utils` trae `pdftotext` y `pdftoppm`; `tesseract-ocr` y `tesseract-ocr-spa` leen estados de cuenta
-escaneados (se usan desde la etapa de importación, pero el panel ya revisa que estén). `age` cifra los respaldos:
-sin él, el respaldo no corre.
+escaneados. Los usan el worker (la cola de importaciones) y la API (el probador de perfiles del panel, que lee el
+PDF de prueba en su `/tmp` privado y no lo guarda). `age` cifra los respaldos: sin él, el respaldo no corre.
 
 PostgreSQL 18, Nginx y Certbot ya los instaló ADEL POS Cloud. Revisa que estén:
 
@@ -141,9 +141,9 @@ En la Mac, desde la carpeta del repositorio, en la versión a instalar:
 
 ```bash
 git status                        # sin cambios pendientes
-git describe --tags               # debe decir v0.5.0
+git describe --tags               # debe decir v0.6.0
 scripts/build.sh --vps amd64
-scp bin/konto-0.5.0-linux-amd64.tar.gz bin/konto-0.5.0-linux-amd64.tar.gz.sha256 USUARIO@IP_DEL_VPS:~/
+scp bin/konto-0.6.0-linux-amd64.tar.gz bin/konto-0.6.0-linux-amd64.tar.gz.sha256 USUARIO@IP_DEL_VPS:~/
 ```
 
 `scripts/build.sh` imprime al final la suma SHA-256 del paquete: **déjala a la vista**.
@@ -152,10 +152,10 @@ En el VPS:
 
 ```bash
 cd ~
-sha256sum -c konto-0.5.0-linux-amd64.tar.gz.sha256
-cat konto-0.5.0-linux-amd64.tar.gz.sha256
-tar -xzf konto-0.5.0-linux-amd64.tar.gz
-cd konto-0.5.0-linux-amd64
+sha256sum -c konto-0.6.0-linux-amd64.tar.gz.sha256
+cat konto-0.6.0-linux-amd64.tar.gz.sha256
+tar -xzf konto-0.6.0-linux-amd64.tar.gz
+cd konto-0.6.0-linux-amd64
 sha256sum -c SHA256SUMS
 ```
 
@@ -165,7 +165,7 @@ la de la Mac prueba que nadie lo cambió en el camino).
 
 ## 6. Instalar los archivos
 
-En el VPS, dentro de `~/konto-0.5.0-linux-amd64`:
+En el VPS, dentro de `~/konto-0.6.0-linux-amd64`:
 
 ```bash
 sudo install -o root -g root -m 0755 konto konto-backup.sh /srv/konto/test/bin/
@@ -184,7 +184,7 @@ konto-test version
 sudo systemd-analyze verify /etc/systemd/system/konto-test-*.service /etc/systemd/system/konto-test-*.timer
 ```
 
-`konto-test version` dice `0.5.0 (…)`. `systemd-analyze verify` no imprime nada, o solo avisos de otras unidades
+`konto-test version` dice `0.6.0 (…)`. `systemd-analyze verify` no imprime nada, o solo avisos de otras unidades
 del sistema que no son de Konto. Si menciona una de `konto-test-*`, revisa que copiaste los archivos tal cual.
 
 ## 7. Secretos, configuración y base de datos
@@ -374,7 +374,7 @@ systemctl list-timers 'konto-test-*' --no-pager
 ```
 
 - Los dos servicios dicen `active (running)`.
-- La salud responde `{"status":"ok","version":"0.5.0"}`.
+- La salud responde `{"status":"ok","version":"0.6.0"}`.
 - `ss` muestra `127.0.0.1:8720` (nunca `0.0.0.0:8720`): la API no se ve desde internet.
 - El worker avisa, una sola vez, que «no hay servidor de correo configurado»: es lo esperado en el primer
   despliegue. Los correos esperan en la cola sin gastar reintentos.
@@ -426,7 +426,7 @@ curl -sI https://konto-test.sicrat.com/ | grep -iE '^HTTP|strict-transport|conte
 curl -sI http://konto-test.sicrat.com/ | head -1
 ```
 
-- La salud responde `{"status":"ok","version":"0.5.0"}`.
+- La salud responde `{"status":"ok","version":"0.6.0"}`.
 - La página responde `HTTP/2 200` o `HTTP/1.1 200` (según lo que ya use el puerto 443 del VPS) con
   `strict-transport-security`, `content-security-policy` y `x-frame-options: DENY` (los pone Konto).
 - Por `http://` responde `301` (redirige a `https://`).
@@ -462,8 +462,8 @@ Sin SMTP, las invitaciones a otros usuarios tampoco llegan por correo: en el pan
 1. **Inicio de sesión:** en `https://konto-test.sicrat.com`, cierra sesión y vuelve a entrar con contraseña y
    código de dos pasos.
 2. **Estado del sistema:** en el panel, pestaña «Sistema»:
-   - versión `0.5.0` y entorno «Pruebas»;
-   - última migración `6`, igual a la que espera el binario;
+   - versión `0.6.0` y entorno «Pruebas»;
+   - última migración `10`, igual a la que espera el binario;
    - correo «sin servidor de correo», con 0 pendientes;
    - `pdftotext`, `pdftoppm` y `tesseract` con su versión;
    - espacio libre de `/srv/konto/test/data`;

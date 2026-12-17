@@ -21,6 +21,7 @@ import {
   planOf,
 } from "../../test/ledgerFixtures";
 import { currentLocation, renderWithSession } from "../../test/render";
+import { CardPayments } from "../home/CardPayments";
 import { CardDetailPage } from "./CardDetailPage";
 import { CardsPage } from "./CardsPage";
 
@@ -225,7 +226,7 @@ describe("pantalla de una tarjeta", () => {
     expect(api.callsTo("POST /spaces/e-casa/transfers")).toHaveLength(0);
   });
 
-  it("captura los datos del estado de cuenta; lo vacío queda sin capturar", async () => {
+  it("captura los datos del estado de cuenta; lo vacío queda sin capturar y un pago confirmado no se borra", async () => {
     const api = fakeApi({
       ...cardRoutes(),
       "PUT /spaces/e-casa/cards/a-oro/periods/per-nov": {
@@ -247,14 +248,18 @@ describe("pantalla de una tarjeta", () => {
     expect(
       await dialog.findByText("Escribe un importe como 1500.00, o déjalo vacío."),
     ).toBeTruthy();
+    expect(
+      dialog.getByText("Ya está confirmado: escribe el monto correcto; no vuelve a estimarse."),
+    ).toBeTruthy();
 
+    fireEvent.change(dialog.getByLabelText("Pago mínimo"), { target: { value: "300" } });
     fireEvent.change(dialog.getByLabelText("Intereses cobrados"), { target: { value: "0" } });
     fireEvent.click(dialog.getByRole("button", { name: "Guardar" }));
     expect(await screen.findByText("Datos del corte del 05 dic 2026 guardados.")).toBeTruthy();
     expect(api.lastCall("PUT /spaces/e-casa/cards/a-oro/periods/per-nov").body).toEqual({
       statement_balance_cents: 300_000,
       no_interest_payment_cents: 250_000,
-      minimum_payment_cents: null,
+      minimum_payment_cents: 30_000,
       interest_charged_cents: 0,
       fees_charged_cents: null,
       notes: "",
@@ -342,23 +347,100 @@ describe("pantalla de una tarjeta", () => {
     expect(screen.queryByRole("button", { name: "Borrar" })).toBeNull();
   });
 
-  it("si el último corte no tiene estado de cuenta, la meta es estimada y lo pide", async () => {
+  it("si el último corte no tiene estado de cuenta, marca los pagos como estimados y pide confirmarlos", async () => {
     const detail = cardDetailOf();
     const estimated = {
       ...detail.payment_period!,
-      no_interest_payment_cents: null,
+      no_interest_payment_cents: 300_000,
+      no_interest_payment_source: "estimated" as const,
+      minimum_payment_cents: 62_500,
+      minimum_payment_source: "estimated" as const,
       statement_balance_cents: null,
+      target_cents: 300_000,
       target_estimated: true,
     };
     fakeApi({
       ...cardRoutes(),
-      "GET /spaces/e-casa/cards/a-oro": { body: { ...detail, payment_period: estimated } },
+      "GET /spaces/e-casa/cards/a-oro": {
+        body: { ...detail, payment_period: estimated, periods: [estimated] },
+      },
     });
     renderDetail();
 
-    expect(await screen.findByText("Falta el estado de cuenta")).toBeTruthy();
-    expect(screen.getByText("Pago estimado")).toBeTruthy();
+    expect(await screen.findByText("Montos estimados")).toBeTruthy();
+    expect(
+      screen.getByText(/Konto estimó el pago para no generar intereses y el pago mínimo/),
+    ).toBeTruthy();
+    // Los dos pagos del corte y la meta del historial llevan la etiqueta.
+    expect(screen.getAllByText("Estimado").length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText("Saldo al corte según Konto")).toBeTruthy();
+
+    // El formulario no copia la estimación: la ofrece como ayuda.
+    fireEvent.click(screen.getByRole("button", { name: "Datos del estado de cuenta" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect((dialog.getByLabelText("Pago mínimo") as HTMLInputElement).value).toBe("");
+    expect(dialog.getByText(/Konto lo estima en \$625\.00/)).toBeTruthy();
+  });
+
+  it("muestra el pago leído del estado de cuenta sin la etiqueta de estimado", async () => {
+    const detail = cardDetailOf();
+    const imported = {
+      ...detail.payment_period!,
+      no_interest_payment_source: "statement" as const,
+      minimum_payment_source: "statement" as const,
+      source: "statement",
+    };
+    fakeApi({
+      ...cardRoutes(),
+      "GET /spaces/e-casa/cards/a-oro": {
+        body: { ...detail, payment_period: imported, periods: [imported] },
+      },
+    });
+    renderDetail();
+
+    expect(await screen.findByText("Pago para no generar intereses")).toBeTruthy();
+    expect(screen.queryByText("Estimado")).toBeNull();
+    expect(screen.queryByText("Montos estimados")).toBeNull();
+  });
+});
+
+describe("pagos de tarjeta en el tablero", () => {
+  it("lista lo que falta pagar y marca como estimado lo que calculó Konto", async () => {
+    const summary = cardSummaryOf();
+    const estimated = {
+      ...summary.payment_period!,
+      no_interest_payment_source: "estimated" as const,
+      target_estimated: true,
+    };
+    fakeApi({
+      "GET /spaces/e-casa/cards": {
+        body: {
+          items: [
+            { ...summary, payment_period: estimated },
+            {
+              ...summary,
+              id: "a-azul",
+              name: "Azul",
+              payment_period: { ...estimated, status: "paid" },
+            },
+          ],
+        },
+      },
+    });
+    renderCards(<CardPayments space={spaceOf()} />, "/");
+
+    expect(await screen.findByText("Pagos de tarjeta")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Oro" })).toBeTruthy();
+    expect(screen.getByText("Estimado")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Azul" })).toBeNull();
+  });
+
+  it("no se muestra si no hay pagos pendientes", async () => {
+    const api = fakeApi({ "GET /spaces/e-casa/cards": { body: { items: [] } } });
+    renderCards(<CardPayments space={spaceOf()} />, "/");
+
+    await waitFor(() => expect(api.callsTo("GET /spaces/e-casa/cards")).toHaveLength(1));
+    expect(screen.queryByText("Pagos de tarjeta")).toBeNull();
   });
 });
 

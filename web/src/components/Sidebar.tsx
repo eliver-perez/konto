@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 
-import { FINANCE_SECTIONS, MAIN_SECTIONS, settingsSections } from "../navigation";
+import { FINANCE_SECTIONS, isPanelOnly, MAIN_SECTIONS, settingsSections } from "../navigation";
 import { useSession } from "../session/SessionContext";
 import { useSpaces } from "../spaces/SpaceContext";
 import { LogoutIcon, ShieldIcon, UserIcon } from "./icons";
@@ -17,46 +17,50 @@ interface SidebarProps {
 /**
  * Barra lateral del escritorio: el logotipo, el selector de espacio, las secciones
  * principales, la configuración que le toca al usuario, el panel de administración (solo
- * superadministradores) y, abajo, la cuenta del usuario.
+ * superadministradores) y, abajo, la cuenta del usuario. Un superadministrador sin cliente ve
+ * solo el panel y su cuenta: no tiene espacios ni finanzas.
  */
 export function Sidebar({ onLogout }: SidebarProps) {
   const { session } = useSession();
   const { current } = useSpaces();
   const user = session.user;
   const settings = settingsSections(user, current);
+  const panelOnly = isPanelOnly(user, session.client);
   return (
     <aside className="shell__sidebar">
       <Link
-        to="/"
-        aria-label="Konto, ir al inicio"
+        to={panelOnly ? "/admin" : "/"}
+        aria-label={panelOnly ? "Konto, ir al panel" : "Konto, ir al inicio"}
       >
         <Logo />
       </Link>
-      <SpaceSelector />
-      <nav aria-label="Secciones">
-        <ul className="nav-list">
-          {MAIN_SECTIONS.map((section) => (
-            <li key={section.to}>
-              <SidebarLink
-                to={section.to}
-                label={section.label}
-                icon={section.icon}
-                exact={section.exact}
-              />
-            </li>
-          ))}
-          {current !== null &&
-            FINANCE_SECTIONS.map((section) => (
+      {!panelOnly && <SpaceSelector />}
+      {!panelOnly && (
+        <nav aria-label="Secciones">
+          <ul className="nav-list">
+            {MAIN_SECTIONS.map((section) => (
               <li key={section.to}>
                 <SidebarLink
                   to={section.to}
                   label={section.label}
                   icon={section.icon}
+                  exact={section.exact}
                 />
               </li>
             ))}
-        </ul>
-      </nav>
+            {current !== null &&
+              FINANCE_SECTIONS.map((section) => (
+                <li key={section.to}>
+                  <SidebarLink
+                    to={section.to}
+                    label={section.label}
+                    icon={section.icon}
+                  />
+                </li>
+              ))}
+          </ul>
+        </nav>
+      )}
       {settings.length > 0 && (
         <nav aria-label="Configuración">
           <p className="nav-heading">Configuración</p>

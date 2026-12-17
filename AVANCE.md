@@ -1398,3 +1398,552 @@ Pendientes:
 - **Leer el periodo desde el PDF del estado de cuenta:** llega con la importación (etapa 6).
 
 Siguiente etapa: `docs/etapas/ETAPA_06_importacion_pdf.md` (importación de estados de cuenta en PDF).
+
+## Etapa 6 — Importación de estados de cuenta: texto, OCR, perfiles, probador, vista previa y conciliación
+
+- Estado: terminada el 16 de diciembre de 2026. La instalación en el VPS sigue pospuesta hasta después de la
+  etapa 8.
+- Inicio: 16 de diciembre de 2026.
+- Versión: 0.6.0.
+- Prompt: `docs/etapas/ETAPA_06_importacion_pdf_v2.md`, que sustituye a `ETAPA_06_importacion_pdf.md`. Decisiones
+  de la etapa: D-062 a D-074 en `docs/DECISIONS.md`.
+- Guía nueva para ti: `docs/PERFILES_DE_LECTURA.md` (cómo crear un perfil con el probador, paso a paso con un PDF
+  sintético).
+
+### 1. Resumen
+
+Lo construido:
+
+- **Ajustes de la etapa 5:**
+  - El pago mínimo y el pago para no generar intereses guardan su origen: estimado, capturado o del estado de
+    cuenta (migración `0009`, D-062). El estimado se ve como «Estimado» en la tarjeta, el historial, la lista, el
+    tablero y el aviso de pago. Se puede corregir a mano, y la importación lo reemplaza por el del estado de
+    cuenta.
+  - El superadministrador sin cliente ve solo el panel (D-063).
+  - Quedaron registradas tus respuestas: el mantenimiento y el respaldo siguen como root con restricciones
+    (D-064) y los respaldos usan una sola llave de `age` por ahora (D-065).
+- **Archivos cifrados** (D-067):
+  - Cada PDF subido se guarda cifrado con AES-256-GCM, con un nombre al azar, y se revisa que de verdad sea PDF.
+  - `konto maintenance` borra los PDF 30 días después de confirmar o de fallar, y de inmediato al descartar.
+- **Extracción de texto** (D-068):
+  - `pdftotext -layout` por página; si una página no trae texto, OCR con `pdftoppm` y Tesseract en español.
+  - El texto del OCR se acomoda en columnas para que el mismo perfil lea las dos versiones.
+  - Máximo 30 páginas. Los PDF con contraseña se rechazan con un mensaje claro.
+- **Estados de cuenta sintéticos** (D-068):
+  - Tres bancos inventados, cada uno en versión de texto y escaneada: tarjeta con adicional, MSI y dos páginas;
+    tarjeta con dólares; débito con saldo corrido y fechas sin año.
+  - Las pruebas los generan en memoria. `go run ./scripts/gen-statements` los escribe en
+    `.local/estados-sinteticos/` para probar a mano.
+- **Motor de perfiles y lector genérico** (D-068):
+  - Un perfil es un JSON de reglas que se valida al guardarlo y dice qué campo está mal.
+  - Lee el resumen, las secciones, las continuaciones, los plásticos, las mensualidades de MSI, la moneda
+    extranjera, los pagos y el saldo corrido, y comprueba que los totales cuadren.
+  - El perfil genérico lee formatos desconocidos y siempre pide revisar.
+- **Modelo y cola** (D-066, D-069, migración `0010`):
+  - Perfiles con versiones publicadas que no se cambian. Cada importación guarda la versión con que se leyó.
+  - El mismo PDF solo se acepta una vez por espacio.
+  - El worker atiende la cola, dos importaciones a la vez, con el alcance de quien subió el archivo.
+  - Correos «Estado de cuenta listo» y «No se pudo leer», sin importes ni nombre de archivo.
+  - «Sistema» muestra la cola sin datos del estado de cuenta.
+- **Conciliación** (D-070):
+  - Cada línea leída se compara con lo que ya hay. Si ya entró, se omite como duplicada. Si es una mensualidad de
+    MSI, se une al plan. Si es un gasto capturado a mano, se une a él. Si es un pago a la tarjeta, se une al pago.
+    Si nada coincide, se importa.
+  - Se propone la categoría según las reglas del espacio y la persona según el plástico.
+- **Vista previa y confirmación** (D-071):
+  - Se edita el resumen y cada línea: fecha, descripción, importe, categoría, persona y decisión. También hay
+    cambios por lote.
+  - Al confirmar, todo pasa en una transacción.
+  - El periodo de la tarjeta toma del estado de cuenta el saldo, el pago mínimo, el pago para no generar
+    intereses, los intereses, las comisiones y la fecha límite, con origen `statement`.
+  - Al confirmar, el texto extraído se borra.
+- **Bandeja «Por identificar»** (D-072):
+  - `/por-identificar` lista los movimientos sin categoría o sin persona, con su origen.
+  - Se identifican uno por uno o por lote. Al Titular se le ofrece crear una regla.
+  - El Editor solo identifica lo que él capturó o importó.
+- **Perfiles y probador en el panel** (D-073):
+  - «Panel → Perfiles»: alta, edición, borrador, publicación con versiones, exportar e importar en JSON.
+  - El probador lee un PDF sin guardarlo: el texto queda solo en memoria, una hora como máximo, y solo lo ve quien
+    lo subió.
+  - Muestra cada renglón numerado, marcado como movimiento, resumen o sin leer, y la lectura se actualiza mientras
+    se editan las reglas.
+- **Correcciones:**
+  - Una lectura sin avisos guardaba `null` en lugar de una lista vacía, y la base la rechazaba (D-073).
+  - Los ocho hallazgos de la revisión independiente (D-074, sección 3).
+- **Pruebas:**
+  - 372 funciones de prueba en Go (eran 336) y 371 pruebas de Vitest en 29 archivos (eran 343 en 26).
+  - `TestImportsAcceptance` es nueva, de punta a punta.
+
+Lo que quedó fuera y por qué:
+
+- **Lectura con IA:** el prompt la deja para evaluarla después.
+- **Perfiles de bancos reales:** los creas tú desde el panel con tus estados de cuenta. Ninguno entra al
+  repositorio. `docs/PERFILES_DE_LECTURA.md` explica cómo.
+- **Instalación en el VPS:** después de la etapa 8. La guía ya instala Poppler y Tesseract en español, y explica
+  que la API también los usa para el probador.
+
+### 2. Cómo probarlo a mano
+
+En la Mac, con la base local. Si tu base de desarrollo ya tenía la migración `0010` de una sesión anterior,
+rehazla: la versión final agrega `due_date` al permiso de `card_periods`.
+
+```
+scripts/dev-db.sh start
+scripts/build.sh
+bin/konto migrate
+go run ./scripts/gen-statements   # PDF sintéticos en .local/estados-sinteticos/
+bin/konto api       # terminal 1
+bin/konto worker    # terminal 2: los correos se escriben en .local/mail/
+```
+
+1. **Perfil desde el probador** (como superadministrador): sigue `docs/PERFILES_DE_LECTURA.md` con
+   `imaginaria-tarjeta-texto.pdf`. Da de alta el banco «Imaginaria», crea el perfil, sube el PDF al probador,
+   pega las reglas de ejemplo y publica. La lectura en vivo debe decir 9 movimientos y «Los totales cuadran».
+2. **Importar** (como Titular de un espacio): crea una tarjeta del banco «Imaginaria» con día de corte 4 y
+   terminación 3307. En la tarjeta, elige «Importar estado de cuenta» y sube el mismo PDF. En unos segundos el
+   worker la deja «En revisión» y escribe un correo `…_statement_ready_…` en `.local/mail/`.
+3. **Vista previa:** revisa el resumen y las líneas. Cambia la categoría de una línea y confirma. El periodo de la
+   tarjeta toma el saldo y los pagos del estado de cuenta: ya no dicen «Estimado».
+4. **Por identificar:** el aviso de la vista previa confirmada lleva a `/por-identificar` con los movimientos sin
+   categoría. Identifica uno y luego varios por lote.
+5. **Reimportar:** subir otra vez el mismo PDF se rechaza.
+6. **OCR:** repite el paso 2 con `imaginaria-tarjeta-escaneado.pdf` en otra tarjeta. La importación avisa que se
+   leyó con OCR y marca las líneas dudosas con «Revisar: lectura dudosa».
+7. **Genérico:** sube `norte-tarjeta-texto.pdf` a una tarjeta de un banco sin perfil. Se lee con el perfil
+   genérico, que pide revisar todas las líneas.
+8. **Unir lo capturado:** captura a mano un gasto con el importe y la fecha de una línea del estado de cuenta, y
+   luego importa. La vista previa propone unirlo en lugar de duplicarlo.
+
+### 3. Resultado de las comprobaciones
+
+Se corrieron sobre el estado final del código el 16 de diciembre de 2026.
+
+| Comprobación | Resultado |
+| --- | --- |
+| `gofmt -l .` | Sin archivos por formatear. |
+| `go build ./...` | Correcto. |
+| `go vet ./...` | Sin avisos. |
+| `KONTO_REQUIRE_DB=1 KONTO_REQUIRE_OCR=1 go test ./...` | Los 20 paquetes con pruebas pasan, incluidas las de integración y las de OCR con Poppler y Tesseract. |
+| `npm run lint` | ESLint y Prettier sin avisos. |
+| `npm run typecheck` | Correcto. |
+| `npm test` | 29 archivos, 371 pruebas, todas pasan. |
+| `npm run build` | Correcto: JavaScript de 554 kB (156 kB comprimido) y CSS de 28 kB. Vite avisa que el JavaScript pasa de 500 kB (ver pendientes). |
+| `scripts/e2e.sh` | Pasan las siete pruebas con el binario 0.6.0: las de las etapas 1 a 5 y `TestImportsAcceptance`. |
+
+Criterios de aceptación del prompt y dónde se comprueba cada uno:
+
+| Criterio | Dónde se comprueba |
+| --- | --- |
+| Un pago estimado se ve como «Estimado» en todas las pantallas y en el aviso, se puede corregir, y la importación lo reemplaza. | `TestEstimatePayments`, `TestCompletePeriodKeepsConfirmedPayments`, `TestCardPaymentSources`, el aviso en `internal/notify/compose_test.go`, `cards.test.tsx` y, el reemplazo, `TestStatementConfirm` y `TestImportsAcceptance`. |
+| Un superadministrador sin cliente ve solo el panel. | `App.test.tsx` («el superadministrador sin cliente ve solo el panel»). |
+| Los tres formatos sintéticos se leen completos y con los totales cuadrados, en texto y en OCR, con las líneas dudosas resaltadas. | `TestProfilesReadSyntheticStatements` (seis casos), `TestExtractOCR`, el caso escaneado de `TestStatementProfiles` (por el worker) e `imports.test.tsx` («Revisar: lectura dudosa»). |
+| El genérico lee los movimientos de los PDF sintéticos de texto, con su aviso de revisión. | `TestGenericReadsSyntheticStatements`. |
+| Desde el probador se crea un perfil nuevo sin tocar código. | `TestStatementProfiles`, `profiles.test.tsx` y `TestImportsAcceptance`, donde root crea y publica el perfil por la API del probador. |
+| Un movimiento importado sin categoría queda en «Por identificar» con origen «Estado de cuenta». | `TestToIdentifyInbox`, `TestImportsAcceptance` e `identify.test.tsx`. |
+| Ningún PDF real se agregó al repositorio. | `*.pdf` está en `.gitignore` y `git add --dry-run -A .` no lista ningún PDF (sección 4). |
+
+Pruebas del paso 16: reimportar el mismo archivo se rechaza (`TestStatementUploadAndQueue` y
+`TestImportsAcceptance`). Un periodo encimado no duplica: la línea ya importada se omite (`TestStatementReconciliation`,
+`TestLinkStatementLine`). Un gasto capturado a mano se une con su línea (`TestStatementReconciliation` y
+`TestStatementConfirm`).
+
+**Revisión independiente** (paso 16 del prompt). Un agente revisó, sin ver mis conclusiones, la importación, la
+conciliación, la confirmación, la bandeja, los perfiles, las rutas y la migración `0010`. Cada hallazgo se
+comprobó aquí, contra el código. Todos eran reales y se corrigieron (D-074):
+
+| Hallazgo | Gravedad | Qué se hizo |
+| --- | --- | --- |
+| Con un reinicio rápido del worker (menos de 10 minutos), una importación cortada se quedaba «En proceso» hasta el siguiente arranque, sin poder descartarse ni volver a subirse. | Alta. | El worker revisa la cola al arrancar y cada minuto. Cada importación tiene 8 minutos como máximo, menos que los 10 que la dan por interrumpida, así que nunca se devuelve una que se sigue leyendo. |
+| Importar otra vez el mismo corte (otro archivo, mismas líneas) ponía en cero los intereses y comisiones del periodo. | Media. | Se quedan los del periodo si la importación no trae ninguno. Prueba nueva. |
+| Mover de cuenta un movimiento importado, o restaurar uno cuya línea volvió a entrar con otra importación, daba error 500. | Media. | Ahora son un error en la cuenta y un conflicto, con un mensaje que explica por qué. Prueba nueva. |
+| Una línea con «Sin categoría» y persona entraba confirmada. Un pago sin persona habría ido a «Por identificar», donde no se puede identificar. | Media. | «Sin categoría» entra «Por identificar», con la regla de la bandeja; el pago entra confirmado. Se ajustaron D-071 y D-072. Prueba nueva. |
+| Una moneda que Konto no tiene (GBP) o un código mal leído por el OCR tumbaba toda la importación. | Media. | La línea entra con su importe en pesos y el original en la descripción. Prueba nueva. |
+| Al terminar con error una importación que ya estaba en revisión, se programaba el borrado de su PDF. | Baja. | La función de la base ya no toca el archivo si no cambió el estado (en la `0010`, aún no publicada). Caso nuevo en la prueba de la cola. |
+| Un año mal leído en la fecha de corte (2062) generaba cientos de periodos futuros al confirmar. | Baja. | La fecha de corte no puede pasar de hoy más 7 días, ni al corregir el resumen ni al confirmar. Prueba nueva. |
+| Si quien subió el archivo perdía el permiso mientras se leía, el fallo decía «error de Konto». | Baja. | Ahora dice que ya no puede capturar en el espacio. |
+
+Las cinco correcciones de la confirmación se quitaron una por una, y en cada caso la prueba nueva falló. El revisor
+dio por buenos:
+
+- El aislamiento entre espacios y clientes: toda importación se busca por su espacio.
+- Los roles: el Lector solo lee, y el Editor no puede apuntar una unión al movimiento que quiera.
+- Las carreras al confirmar, descartar y volver a conciliar: bloqueo de la fila y revisión del estado.
+- El probador: cada texto es de quien lo subió, con 10 como máximo y una hora.
+- Los topes de tamaño de las peticiones.
+
+### 4. Pasos para el propietario
+
+```
+git status
+git add --dry-run -A .  # lista lo que entraría; no debe aparecer nada de .local/, bin/, web/dist/ ni web/node_modules/
+git add -A .
+git commit              # con el mensaje de abajo
+git tag -a v0.6.0 -m "Konto 0.6.0: importación de estados de cuenta con perfiles y OCR"
+git push origin main
+git push origin v0.6.0
+```
+
+`git add -A .` también registra un archivo borrado: `docs/etapas/ETAPA_06_importacion_pdf.md`, que sustituiste por
+la versión 2 del prompt. Esta etapa agrega las migraciones `0009` y `0010`.
+
+El repositorio es público. Se comprobó:
+
+- Con `git add --dry-run -A .` (152 entradas), que no entra nada de `.local/`, `bin/`, `web/dist/` ni
+  `web/node_modules/`.
+- No entra ningún PDF: `*.pdf` está en `.gitignore`, las pruebas generan los sintéticos en memoria y
+  `scripts/gen-statements` los escribe en `.local/`.
+- En los archivos que entran no hay llaves de `age` ni privadas de otro tipo, contraseñas, correos reales ni
+  números de tarjeta o RFC. Las terminaciones de plástico y los bancos de `testdata/` y de la documentación son
+  inventados.
+- No hay estados de cuenta, CFDI ni datos financieros reales.
+
+Archivos que conviene revisar antes del commit:
+
+- `migrations/0009_origen_de_pagos_de_tarjeta.sql` y `migrations/0010_importacion_de_estados_de_cuenta.sql`, en
+  especial los permisos, la seguridad por fila y las funciones que corren como dueño
+  (`konto_link_statement_line` y las de la cola).
+- `docs/DECISIONS.md`, de D-062 a D-074.
+- `docs/PERFILES_DE_LECTURA.md`.
+- `internal/ledger/imports.go`, `reconcile.go`, `import_review.go` e `identify.go`; `internal/importer/`;
+  `internal/profiles/`; `internal/files/`.
+- `deploy/systemd/konto-test-maintenance.service` y `konto-test-worker.service`, y las secciones de Poppler,
+  Tesseract y `KONTO_DATA_DIR` de `docs/DEPLOY_TEST_UBUNTU_24_04.md`.
+- `web/src/pages/imports/`, `web/src/pages/identify/` y `web/src/pages/admin/profiles/`.
+
+Mensaje de commit sugerido:
+
+```
+Etapa 6: importación de estados de cuenta con perfiles y OCR
+
+- Origen del pago mínimo y del pago para no generar intereses:
+  estimado, capturado o del estado de cuenta (migración 0009).
+- El superadministrador sin cliente ve solo el panel.
+- PDF cifrados en disco y borrados por el mantenimiento.
+- Extracción con pdftotext y OCR con Tesseract; PDF sintéticos.
+- Perfiles de lectura con versiones, lector genérico y cola de
+  importaciones en el worker (migración 0010).
+- Conciliación con lo capturado, vista previa y confirmación que
+  actualiza el periodo de la tarjeta.
+- Bandeja Por identificar, uno por uno y por lote.
+- Perfiles y probador en vivo en el panel; guía de perfiles.
+- Correcciones de la revisión independiente: cola, comisiones al
+  reimportar, monedas fuera del catálogo y fecha de corte.
+- Guía de despliegue con Poppler y Tesseract; versión 0.6.0.
+```
+
+Etiqueta sugerida: `v0.6.0`.
+
+### 5. Pendientes y dudas
+
+Dudas resueltas en esta etapa:
+
+- **El superadministrador sin cliente** ve solo el panel (D-063).
+- **El mantenimiento y el respaldo como root con restricciones:** aceptado (D-064).
+- **La llave de reserva de los respaldos:** por ahora una sola llave (D-065).
+
+Dudas para ti (ninguna bloquea el commit):
+
+- **¿Dónde va la copia de los respaldos fuera del VPS?** Sigue pendiente.
+- **El proveedor de correo** para el VPS sigue pendiente.
+- **El tamaño del frontend:** el JavaScript pasó de 500 kB y Vite lo avisa. Con 156 kB comprimido carga bien,
+  pero conviene partirlo por secciones (el panel, por ejemplo, solo lo usa el superadministrador). ¿Lo hago en la
+  etapa 7 o lo dejamos para después de la etapa 8?
+
+Pendientes:
+
+- **Probar en el VPS** (después de la etapa 8): la importación con el Poppler y el Tesseract de Ubuntu, el borrado
+  de PDF por el mantenimiento con `CAP_DAC_OVERRIDE`, y lo que ya estaba pendiente (respaldo cifrado con el
+  `age` 1.1.1, `systemd-analyze`, `flock`, HTTPS y la app en los teléfonos).
+- **Tus perfiles de bancos reales:** se crean en el panel con tus estados de cuenta, ya en el VPS. Los PDF que
+  uses en el probador no se guardan.
+
+Siguiente etapa: `docs/etapas/ETAPA_07_cfdi.md` (CFDI, versión 0.7.0).
+
+## Etapa 7 — CFDI y frontend por secciones
+
+- Estado: terminada el 16 de diciembre de 2026. La instalación en el VPS sigue pospuesta hasta después de la
+  etapa 8.
+- Inicio: 16 de diciembre de 2026.
+- Versión: 0.7.0.
+- Prompt: `docs/etapas/ETAPA_07_cfdi_v2.md`, que sustituye a `ETAPA_07_cfdi.md`. Decisiones de la etapa: D-075 a
+  D-077 en `docs/DECISIONS.md`.
+
+### 1. Resumen
+
+Lo construido:
+
+- **Ajustes de la etapa 6** (D-075):
+  - Las dos correcciones de D-074 que no tenían prueba ya la tienen. `TestStatementQueueRevisitedWhileRunning`
+    comprueba que una importación cortada vuelve a la cola en una revisión periódica, no solo al arrancar.
+    `TestStatementReadAccessLost` comprueba que, si quien subió el archivo pierde el permiso mientras se lee, el
+    fallo dice que ya no puede capturar en el espacio. Con cada corrección quitada a mano, su prueba falla.
+  - El frontend se carga por secciones con `React.lazy`. El paquete inicial lleva solo el acceso, las guardias, el
+    marco de la app y lo común. Cada sección (tablero, movimientos, cuentas, tarjetas, importación, configuración,
+    Mi cuenta, captura, ingresos, CFDI y el panel) baja su propio archivo al abrirla.
+  - Mientras baja una sección se ve «Cargando la sección…». Si no se puede bajar, se explica y se ofrece
+    «Reintentar», que recarga la página. El menú siempre queda a la mano.
+  - El service worker guarda cada sección, así que la app sigue abriendo sin conexión.
+  - El tablero queda listo para las gráficas de la etapa 8: se importan solo desde su sección.
+- **Tamaño del frontend** (comprimido con gzip, que es lo que viaja):
+
+  | Archivo | Antes | Después |
+  | --- | --- | --- |
+  | JavaScript inicial (`index-*.js`) | 553.73 kB (157.20 kB) | 307.18 kB (96.40 kB) |
+  | CSS | 28.14 kB (5.87 kB) | 28.62 kB (5.97 kB) |
+  | Aviso de Vite de más de 500 kB | Sí | No |
+
+  Cada sección (sin contar los trozos chicos que comparten, de 0.2 a 5 kB, que Vite baja junto con ella):
+
+  | Sección | Tamaño | Comprimido |
+  | --- | --- | --- |
+  | Captura rápida | 5.66 kB | 2.02 kB |
+  | Tablero | 5.92 kB | 2.20 kB |
+  | Ingresos | 7.75 kB | 2.87 kB |
+  | Cuentas | 13.33 kB | 4.11 kB |
+  | Mi cuenta | 13.82 kB | 4.36 kB |
+  | Movimientos | 22.81 kB | 7.04 kB |
+  | Tarjetas | 23.57 kB | 6.82 kB |
+  | CFDI (nueva) | 24.35 kB | 7.19 kB |
+  | Importación y «Por identificar» | 29.95 kB | 8.95 kB |
+  | Configuración del espacio y del cliente | 45.52 kB | 11.74 kB |
+  | Panel del superadministrador | 55.54 kB | 15.45 kB |
+
+  La página de acceso baja ahora 96 kB comprimidos en lugar de 157 kB, aunque la app ya tiene una sección más.
+- **RFC del espacio** (D-076, D-077): pestaña «RFC» en la configuración del espacio (`/espacio/rfc`). El Titular
+  agrega y quita los RFC del espacio y los demás miembros los ven. Se valida el formato del SAT y se rechazan los
+  RFC genéricos.
+- **Lector de CFDI** (`internal/cfdi`): lee CFDI 4.0 y 3.3 con `encoding/xml`, con sus complementos de pago 1.0 y
+  2.0. Los importes se calculan sin redondeos de punto flotante. Un archivo que no es CFDI, o que no está timbrado,
+  da un mensaje claro.
+- **Subida** (D-077):
+  - Uno o varios XML, o un ZIP, hasta 200 XML y 20 MB por subida.
+  - Cada archivo dice su resultado: nuevo, repetido (mismo UUID), error (con el motivo) u omitido. Omitido es un
+    archivo que no es XML dentro de un ZIP, como el PDF de la factura.
+  - Cada XML se guarda cifrado con `internal/files` y nunca se borra (la base lo impide). Se puede descargar el
+    original desde el detalle.
+- **Clasificación** (D-077): emitido si el emisor es un RFC del espacio, recibido si lo es el receptor. Si no
+  coincide ninguno, se pregunta con «Lo emití» o «Lo recibí». Al agregar un RFC se clasifican los CFDI que lo
+  esperaban.
+- **Liga con movimientos** (D-076, D-077):
+  - El detalle del CFDI propone movimientos del mismo importe a ±10 días y los liga con un clic. También se puede
+    buscar otro movimiento, o crear el ingreso o gasto desde el CFDI, marcado como de negocio, con su tipo de cambio
+    si viene en otra moneda.
+  - Una factura PPD queda pendiente hasta que sus complementos de pago la saldan. El dinero se liga en cada
+    complemento.
+  - Un CFDI cancelado o ajeno se puede ignorar y después regresar a pendiente.
+  - El detalle del movimiento enlaza a su CFDI, y el CFDI a su movimiento. Borrar el movimiento suelta el CFDI.
+- **Vista de CFDI** (`/cfdi`, en el menú de finanzas): lista con filtros por mes, sentido, estado y tipo, en
+  tabla en la computadora y en tarjetas en el celular. Arriba, los totales del mes de emitidos y recibidos
+  (subtotal, impuestos, retenciones y total en pesos), y cuántos quedan pendientes o sin sentido.
+- **Modelo** (migración `0011`, D-076): `space_tax_ids`, `cfdi_documents` y `cfdi_payments`, con seguridad por fila
+  por espacio. Un disparador revisa que el movimiento ligado esté vivo y sea del mismo espacio (código `KT012`).
+- **CFDI sintéticos:** `internal/synth` arma los XML de prueba con RFC, nombres y UUID inventados. Están en
+  `testdata/cfdi/` para probar a mano, y una prueba revisa que sigan iguales a los que genera
+  `go run ./scripts/gen-cfdi`.
+- **Revisión visual en Chrome** (390 × 844 y 1280 × 900, claro y oscuro): se corrigieron los valores
+  desalineados de los totales en el celular y los nombres y el UUID que se partían a media palabra en el detalle.
+- **Correcciones de la revisión independiente** (D-078, sección 3): complementos ignorados, subidas a la vez,
+  permiso antes de descomprimir, tope de importes y tipo de un movimiento ligado.
+- **Pruebas:**
+  - 399 funciones de prueba en Go (eran 372) y 389 pruebas de Vitest en 32 archivos (eran 371 en 29).
+  - `TestCFDIAcceptance` es nueva, de punta a punta.
+
+Lo que quedó fuera y por qué:
+
+- **Validar los CFDI ante el SAT y calcular impuestos:** fuera del alcance del prompt. Konto lee el XML y confía en
+  el timbre.
+- **Un movimiento con varios CFDI:** un depósito que paga dos facturas PUE solo se liga con una (D-076). Para las
+  facturas que se pagan juntas conviene la PPD con su complemento.
+- **Un complemento de pago en otra moneda en una cuenta en pesos:** no se guarda su tipo de cambio, así que solo
+  entra en una cuenta de su moneda (D-077).
+- **Instalación en el VPS:** después de la etapa 8.
+
+### 2. Cómo probarlo a mano
+
+En la Mac, con la base local. Si tu `konto_dev` ya tenía la migración `0011` de una sesión anterior, ya tiene el
+disparador `KT012`: se aplicó a mano en esta sesión.
+
+```
+scripts/dev-db.sh start
+scripts/build.sh
+bin/konto migrate
+bin/konto api       # terminal 1
+bin/konto worker    # terminal 2
+```
+
+Los archivos de prueba están en `testdata/cfdi/`. El espacio de ejemplo es de «Rosa Robles Pérez», con RFC
+`ROPR800101ZZ9`.
+
+1. **RFC** (como Titular): en «Espacio → RFC», agrega `ROPR800101ZZ9`.
+2. **Depósito:** en una cuenta en pesos, captura un ingreso de $11,600.00 el 6 de noviembre de 2026.
+3. **Subir:** en «CFDI», elige «Subir CFDI» y sube juntos `lote-noviembre.zip`, `no-es-cfdi.xml` y
+   `sin-timbre.xml`. El resultado dice 6 nuevos, 1 repetido (la copia dentro del ZIP) y 2 errores con su motivo.
+4. **Totales:** la lista de noviembre de 2026 muestra Emitidos $30,666.67 y Recibidos $3,161.00 (la nota de crédito
+   resta y la factura en dólares cuenta con su tipo de cambio), y avisa de 1 CFDI sin sentido.
+5. **Sin sentido:** abre el de «EMPRESA AJENA». Pregunta si lo emitiste o lo recibiste; elige «Ignorar». Deja de
+   contar y se puede regresar a pendiente.
+6. **PUE:** abre la factura de $11,600.00. Propone el depósito del paso 2: «Ligar». El detalle del movimiento
+   muestra ahora el enlace «CFDI».
+7. **PPD:** la factura de $19,066.67 dice que queda pendiente hasta sus complementos. Sube `pago-ppd.xml`: la
+   factura pasa a «Ligado», saldada por su complemento, y el complemento ofrece «Crear un ingreso» del 2 de
+   diciembre.
+8. **Crear el movimiento:** en la factura recibida en dólares, elige «Crear un gasto» en una cuenta en pesos.
+   Entra por $2,001.00, con US$116.00 como importe original y marcado como de negocio.
+9. **Repetidos:** sube otra vez el ZIP: todos salen repetidos.
+10. **Secciones:** con las herramientas del navegador (pestaña «Red»), entra a `/entrar`: solo baja `index-*.js`.
+    Al abrir «Tarjetas» baja `cards-*.js`. Recarga directo en `/cfdi`: abre igual. Sin conexión, la app sigue
+    abriendo las secciones ya visitadas.
+11. **Celular:** en la vista de 390 de ancho, la lista de CFDI se ve en tarjetas.
+
+### 3. Resultado de las comprobaciones
+
+Se corrieron sobre el estado final del código el 16 de diciembre de 2026.
+
+| Comprobación | Resultado |
+| --- | --- |
+| `gofmt -l .` | Sin archivos por formatear. |
+| `go build ./...` | Correcto. |
+| `go vet ./...` | Sin avisos. |
+| `KONTO_REQUIRE_DB=1 KONTO_REQUIRE_OCR=1 go test ./...` | Los 21 paquetes con pruebas pasan, incluidas las de integración y las de OCR. |
+| `npm run lint` | ESLint y Prettier sin avisos. |
+| `npm run typecheck` | Correcto. |
+| `npm test` | 32 archivos, 389 pruebas, todas pasan. |
+| `npm run build` | Correcto: JavaScript inicial de 307 kB (96 kB comprimido), sin aviso de Vite. |
+| `scripts/e2e.sh` | Pasan las ocho pruebas con el binario 0.7.0: las de las etapas 1 a 6 y `TestCFDIAcceptance`. |
+
+Criterios de aceptación del prompt y dónde se comprueba cada uno:
+
+| Criterio | Dónde se comprueba |
+| --- | --- |
+| Las dos correcciones de la etapa 6 tienen prueba, y cada una falla sin su corrección. | `TestStatementQueueRevisitedWhileRunning` y `TestStatementReadAccessLost` (D-075). |
+| El paquete inicial es más chico, Vite no avisa y las secciones no se rompen al navegar ni al abrirlas directo. | La tabla de tamaños de la sección 1, `LazySection.test.tsx`, `build/serviceWorker.test.ts`, `TestCFDIAcceptance` (`/entrar` no pide secciones) y la revisión en Chrome. |
+| Un ZIP con emitidos, recibidos y repetidos se clasifica, y los repetidos se reportan. | `TestCFDIUploadBatch` y `TestCFDIAcceptance`. |
+| Una PUE se liga con su movimiento. | `TestCFDILinkPUE` y `TestCFDIAcceptance`. |
+| Una PPD queda pendiente hasta su complemento. | `TestCFDIPaymentComplement`, `TestCFDIPaymentSettlement` y `TestCFDIAcceptance`. |
+| Los totales del mes coinciden con los XML. | `TestCFDIUploadBatch` (subtotal, impuestos, retenciones y total de noviembre) y `TestCFDIAcceptance`. |
+
+**Revisión en Chrome** (paso 12). En 390 × 844 y 1280 × 900, en tema claro y oscuro, con datos sintéticos:
+
+- Se abrieron directo 22 pantallas: tablero, movimientos, captura, tarjetas, cuentas, ingresos, importaciones,
+  «Por identificar», CFDI por mes y todos, cinco detalles de CFDI, un movimiento con CFDI, RFC, miembros,
+  bitácora, cliente, Mi cuenta y «Más». También la recarga de un detalle y los diálogos de subida y de crear
+  gasto.
+- Todas cargan su sección, con título, sin desbordes y sin errores.
+- La navegación con clics y el botón «atrás» funcionan entre secciones.
+- `/entrar` solo pide `index-*.js`.
+- Se corrigieron dos detalles de estilo (sección 1).
+
+**Revisión independiente** (paso 12). Un agente revisó la etapa sin ver mis conclusiones: la migración `0011`, el
+lector, la subida, las acciones, las rutas y las pantallas. Cada hallazgo se comprobó aquí, contra el código.
+Todos eran reales y se corrigieron (D-078):
+
+| Hallazgo | Gravedad | Qué se hizo |
+| --- | --- | --- |
+| Un complemento de pago ignorado (cancelado) seguía saldando su factura PPD, que se quedaba «Ligada». | Media. | Un complemento ignorado ya no cuenta, ni en la base ni en el detalle. Ignorarlo regresa la factura a pendiente; restaurarlo la vuelve a saldar. La pantalla lo marca «ignorado». |
+| Dos subidas al mismo tiempo, una con la factura y otra con su complemento, perdían para siempre la relación del pago con su factura. | Media. | Las subidas y acciones de CFDI de un espacio se atienden una tras otra, con un candado de la base. |
+| El ZIP se descomprimía y los XML se leían antes de revisar el permiso. El máximo de 200 XML se revisaba hasta terminar el ZIP. | Media. | El permiso se revisa primero (quien solo consulta recibe 403), y el máximo se cuenta dentro del ZIP. |
+| Un XML manipulado con importes enormes tumbaba toda la subida con un error 500. | Baja. | Ningún importe pasa de 10,000,000,000.00, tampoco convertido a pesos. El archivo sale con su error y los demás se guardan. |
+| La API dejaba ignorar una PPD saldada. | Baja. | Ahora es un conflicto que manda a ignorar el complemento. |
+| Un movimiento ligado se podía cambiar de ingreso a gasto, y el CFDI quedaba ligado al revés. | Baja. | El tipo queda fijo mientras tenga CFDI; el importe sí cambia. |
+| Si el proceso muere a media subida, el XML cifrado queda en disco sin registro. | Baja. | Pendiente: igual pasa con los PDF de la etapa 6 (sección 5). |
+
+Cada corrección se quitó una por una, y en cada caso su prueba nueva falló. Son diez casos, entre ellos
+`TestCFDIUploadLimits`, `TestCFDIUploadsTakeTurns`, `TestExpandStopsAtMaxFiles` y casos nuevos en
+`TestCFDIPaymentComplement`, `TestCFDILinkPUE`, `TestRejected` y `TestCFDIPaymentSettlement`. El revisor dio por
+buenos:
+
+- La seguridad por fila y los permisos por columna de las tablas nuevas.
+- El disparador `KT012`: no deja ver datos de otro espacio y cierra la carrera con un borrado.
+- La descarga del XML.
+
+### 4. Pasos para el propietario
+
+**La etapa 6 sigue sin commit.** La etapa 7 se construyó encima, en el mismo árbol de trabajo, y varios archivos
+tienen cambios de las dos etapas (por ejemplo `routes.go`, `App.tsx` y `labels.ts`). Separarlas ahora pediría
+partir archivos a mano. Por eso propongo un solo commit para las dos etapas, con la etiqueta `v0.7.0`. No
+habría `v0.6.0` porque el código dice 0.7.0; la etapa 6 queda descrita en este archivo. Si prefieres dos commits,
+dímelo y te preparo la lista de archivos de cada uno.
+
+```
+git status
+git add --dry-run -A .  # lista lo que entraría; no debe aparecer nada de .local/, bin/, web/dist/ ni web/node_modules/
+git add -A .
+git commit              # con el mensaje de abajo
+git tag -a v0.7.0 -m "Konto 0.7.0: estados de cuenta, CFDI y frontend por secciones"
+git push origin main
+git push origin v0.7.0
+```
+
+`git add -A .` también registra dos archivos borrados: `docs/etapas/ETAPA_06_importacion_pdf.md` y
+`docs/etapas/ETAPA_07_cfdi.md`, que sustituiste por la versión 2 de cada prompt. Entran las migraciones `0009`,
+`0010` y `0011`.
+
+El repositorio es público. Se comprobó:
+
+- Con `git add --dry-run -A .` (227 entradas), que no entra nada de `.local/`, `bin/`, `web/dist/` ni
+  `web/node_modules/`, ni ningún PDF.
+- Los únicos XML y ZIP son los de `testdata/cfdi/`, generados por `scripts/gen-cfdi` con RFC de homoclave «ZZ»,
+  nombres y UUID inventados. `*.xml` y `*.zip` están en `.gitignore` salvo esa carpeta.
+- En los archivos que entran no hay llaves privadas ni contraseñas. `AGE-SECRET-KEY` solo aparece en la
+  documentación, como explicación. Los correos son de `example.test` y `ejemplo.test`, y el dominio
+  `sicrat.com` es el tuyo, que ya estaba en el repositorio.
+- No hay estados de cuenta, CFDI ni datos financieros reales.
+
+Archivos que conviene revisar antes del commit (además de los de la etapa 6, en su sección):
+
+- `migrations/0011_cfdi.sql`: la seguridad por fila, los permisos por columna, `konto_cfdi_settled` y los dos
+  disparadores (el que suelta el CFDI al borrar el movimiento y el de `KT012`).
+- `docs/DECISIONS.md`, de D-075 a D-078.
+- `internal/cfdi/`, `internal/ledger/cfdi.go`, `cfdi_upload.go`, `cfdi_actions.go` y `tax_ids.go`, e
+  `internal/httpapi/handlers_cfdi.go`.
+- `web/src/sections/`, `web/src/lazyPages.ts`, `web/src/components/LazySection.tsx` y
+  `SectionErrorBoundary.tsx`.
+- `web/src/pages/cfdi/` y `web/src/pages/space/TaxIdsPage.tsx`.
+
+Mensaje de commit sugerido:
+
+```
+Etapas 6 y 7: estados de cuenta, CFDI y frontend por secciones
+
+- Etapa 6: origen de los pagos de tarjeta (migración 0009), PDF
+  cifrados, extracción con pdftotext y OCR, perfiles de lectura
+  con probador, cola de importaciones (migración 0010),
+  conciliación, vista previa y bandeja Por identificar.
+- Pruebas de las dos correcciones de la etapa 6 sin prueba.
+- Frontend cargado por secciones con React.lazy: el inicial baja
+  de 157 a 96 kB comprimido y Vite ya no avisa.
+- RFC del espacio y CFDI 4.0 y 3.3 con complementos de pago
+  (migración 0011); XML cifrados que no se borran.
+- Subida de XML y ZIP con resultado por archivo, clasificación
+  por RFC, liga con movimientos y PPD saldada por complementos.
+- Vista de CFDI con filtros y totales del mes; enlace entre el
+  CFDI y su movimiento.
+- Correcciones de la revisión independiente: complementos
+  ignorados, subidas a la vez, permisos y tope de importes.
+- CFDI sintéticos en testdata/cfdi; versión 0.7.0.
+```
+
+Etiqueta sugerida: `v0.7.0`.
+
+### 5. Pendientes y dudas
+
+Duda resuelta en esta etapa:
+
+- **El tamaño del frontend:** se partió por secciones en esta etapa, como pedía el prompt (D-075).
+
+Dudas para ti (ninguna bloquea el commit):
+
+- **¿Un commit para las etapas 6 y 7, o dos?** Recomiendo uno (sección 4).
+- **¿Dónde va la copia de los respaldos fuera del VPS?** Sigue pendiente.
+- **El proveedor de correo** para el VPS sigue pendiente.
+
+Pendientes:
+
+- **Archivos cifrados huérfanos:** si el proceso muere entre guardar un archivo y confirmar la transacción, queda
+  en disco sin registro. Pasa con los XML y con los PDF. No se ve desde Konto; un barrido en `konto maintenance`
+  queda para una etapa posterior (D-078).
+- **Un depósito que paga dos facturas PUE** solo se liga con una (D-076).
+- **Probar en el VPS** (después de la etapa 8): la subida de CFDI con el tope de 20 MB de Nginx, y lo que ya
+  estaba pendiente de las etapas 4 a 6.
+
+Siguiente etapa: `docs/etapas/ETAPA_08_analisis_y_topes.md`.

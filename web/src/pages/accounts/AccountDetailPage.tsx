@@ -147,6 +147,14 @@ export function AccountDetailPage() {
                 Verificar saldo
               </Button>
             )}
+            {space.role !== "viewer" && active && (current.kind === "debit" || isCard) && (
+              <ButtonLink
+                to={`/importaciones?cuenta=${current.id}`}
+                variant="secondary"
+              >
+                Importar estado de cuenta
+              </ButtonLink>
+            )}
             {isOwner && active && <Button onClick={() => setDialog("edit")}>Editar</Button>}
           </span>
         }

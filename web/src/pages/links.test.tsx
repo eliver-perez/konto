@@ -2,11 +2,16 @@
 // restablecimiento) y de «¿Olvidaste tu contraseña?».
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { preloadSections } from "../lazyPages";
 import { apiError, fakeApi } from "../test/fakeApi";
 import { NO_SESSION, sessionOf } from "../test/fixtures";
 import { currentLocation, renderApp } from "../test/render";
+
+// Las secciones se descargan aparte (D-075): se preparan antes para que ese tiempo no cuente en
+// las esperas de cada prueba.
+beforeAll(preloadSections);
 
 const INVITATION = { kind: "invitation", email: "ana@ejemplo.test", name: "Ana Ejemplo" };
 const RESET = { kind: "password_reset", email: "ana@ejemplo.test", name: "Ana Ejemplo" };

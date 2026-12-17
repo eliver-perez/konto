@@ -19,6 +19,15 @@
 #            pago por correo (una sola vez por umbral, según «Mis avisos»); el respaldo sale
 #            cifrado con age (llaves de prueba en una carpeta temporal) y la prueba de
 #            restauración lo abre con la llave privada.
+#   Etapa 6: el superadministrador crea y publica el perfil de un banco desde el probador; la
+#            titular sube un estado de cuenta sintético, el worker lo lee con ese perfil y avisa
+#            por correo, se confirma la vista previa, el periodo de la tarjeta toma el resumen con
+#            origen «estado de cuenta», lo que no tiene categoría queda «Por identificar» y el
+#            mismo archivo ya no se puede subir otra vez. Necesita Poppler y Tesseract.
+#   Etapa 7: la página de acceso solo pide el paquete inicial (las secciones bajan aparte); la
+#            titular agrega su RFC, sube un ZIP con CFDI emitidos, recibidos, uno ajeno y una
+#            copia (cada archivo con su resultado), los totales del mes cuadran con los XML, una
+#            factura PUE se liga con su depósito y una PPD queda pendiente hasta su complemento.
 #
 # Uso:
 #   scripts/e2e.sh                compila el binario y corre las pruebas

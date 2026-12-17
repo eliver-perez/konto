@@ -12,6 +12,7 @@ import * as endpoints from "../../lib/endpoints";
 import { formatBytes, formatCount } from "../../lib/format";
 import { ENV_LABELS } from "../../lib/labels";
 import type { SystemStatus } from "../../lib/types";
+import { ImportQueueCard } from "./ImportQueueCard";
 import { MailDeliveryNotice } from "./MailDeliveryNotice";
 import { SystemToolsList } from "./SystemToolsList";
 
@@ -32,8 +33,9 @@ function deliveryText(mail: SystemStatus["mail"]): string {
 
 /**
  * Estado del sistema (sección 16, paso 7 del prompt de la etapa 4): versión del binario,
- * última migración, entorno, correo, herramientas para leer PDF, espacio libre en la carpeta
- * de datos y último respaldo correcto. No muestra datos financieros ni secretos.
+ * última migración, entorno, correo, herramientas para leer PDF, cola de importaciones de
+ * estados de cuenta (etapa 6), espacio libre en la carpeta de datos y último respaldo correcto.
+ * No muestra datos financieros ni secretos.
  */
 export function SystemPage() {
   const status = useLoad(endpoints.fetchSystemStatus);
@@ -107,6 +109,10 @@ export function SystemPage() {
       <Card title="Herramientas para leer PDF">
         <SystemToolsList tools={status.data.tools} />
       </Card>
+      <ImportQueueCard
+        queue={status.data.imports}
+        missingTools={status.data.tools.some((tool) => !tool.found)}
+      />
       <Card title="Disco">
         <div className="stack">
           {lowDisk && (

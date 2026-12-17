@@ -168,6 +168,10 @@ func (job *Job) notice(space spaces.Space, alert ledger.PaymentAlert) notify.Pay
 		RemainingCents: alert.Period.RemainingCents,
 		Estimated:      alert.Period.TargetEstimated,
 	}
+	if alert.Period.MinimumPaymentCents != nil {
+		notice.MinimumCents = *alert.Period.MinimumPaymentCents
+		notice.MinimumEstimated = alert.Period.MinimumPaymentSource == ledger.PaymentEstimated
+	}
 	if alert.Card.Last4 != nil {
 		notice.Last4 = *alert.Card.Last4
 	}

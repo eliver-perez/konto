@@ -5,7 +5,8 @@ import { Notice } from "../../components/Notice";
 import { formatDate } from "../../lib/dates";
 import { NO_VALUE } from "../../lib/format";
 import type { CardPeriod, CardSummary } from "../../lib/ledgerTypes";
-import { dueText } from "./cardText";
+import { dueText, estimatedText } from "./cardText";
+import { PaymentAmount } from "./PaymentAmount";
 import { PeriodStatusBadge } from "./PeriodStatusBadge";
 
 /** Propiedades de PaymentPeriodCard. */
@@ -20,8 +21,8 @@ interface PaymentPeriodCardProps {
 
 /**
  * Pago del último periodo cortado (sección 9.2): su estado, la fecha límite, los datos del
- * estado de cuenta, lo pagado y lo que falta para no generar intereses. Si no se capturó el
- * estado de cuenta, la meta es la estimación de Konto y se pide capturarlo.
+ * estado de cuenta, lo pagado y lo que falta para no generar intereses. Los pagos que estimó
+ * Konto van marcados como «Estimado» y se pide confirmarlos con el estado de cuenta (D-062).
  */
 export function PaymentPeriodCard({
   card,
@@ -52,6 +53,9 @@ export function PaymentPeriodCard({
       </Card>
     );
   }
+  const estimated =
+    period.no_interest_payment_source === "estimated" ||
+    period.minimum_payment_source === "estimated";
   return (
     <Card
       title={`Pago del corte del ${formatDate(period.statement_date)}`}
@@ -84,8 +88,15 @@ export function PaymentPeriodCard({
       </p>
       <dl className="facts">
         <div>
-          <dt>{period.target_estimated ? "Pago estimado" : "Pago para no generar intereses"}</dt>
-          <dd>{money(period.target_cents)}</dd>
+          <dt>Pago para no generar intereses</dt>
+          <dd>
+            <PaymentAmount
+              cents={period.target_cents}
+              source={period.no_interest_payment_source}
+              currency={card.currency}
+              baseCurrency={baseCurrency}
+            />
+          </dd>
         </div>
         <div>
           <dt>Pagado</dt>
@@ -97,7 +108,18 @@ export function PaymentPeriodCard({
         </div>
         <div>
           <dt>Pago mínimo</dt>
-          <dd>{money(period.minimum_payment_cents)}</dd>
+          <dd>
+            {period.minimum_payment_cents === null ? (
+              NO_VALUE
+            ) : (
+              <PaymentAmount
+                cents={period.minimum_payment_cents}
+                source={period.minimum_payment_source}
+                currency={card.currency}
+                baseCurrency={baseCurrency}
+              />
+            )}
+          </dd>
         </div>
         <div>
           <dt>
@@ -124,10 +146,11 @@ export function PaymentPeriodCard({
           el saldo al corte.
         </p>
       )}
-      {period.target_estimated && period.status !== "paid" && (
-        <Notice title="Falta el estado de cuenta">
-          Konto estimó el pago con los movimientos capturados. Escribe el pago para no generar
-          intereses de tu estado de cuenta para que el estado del periodo sea exacto.
+      {estimated && period.status !== "paid" && (
+        <Notice title="Montos estimados">
+          Konto estimó {estimatedText(period)} con los movimientos capturados, redondeando hacia
+          arriba. Confírmalos con tu estado de cuenta en «Datos del estado de cuenta» o importa el
+          PDF para que el estado del periodo sea exacto.
         </Notice>
       )}
     </Card>

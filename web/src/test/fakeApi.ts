@@ -10,7 +10,7 @@ export interface ApiCall {
   path: string;
   /** Parámetros de la consulta. */
   query: URLSearchParams;
-  /** Cuerpo JSON ya interpretado; undefined si no mandó cuerpo. */
+  /** Cuerpo JSON ya interpretado, el FormData de una subida, o undefined si no mandó cuerpo. */
   body: unknown;
   headers: Headers;
 }
@@ -71,7 +71,12 @@ export function fakeApi(routes: Record<string, FakeRoute> = {}): FakeApi {
       method,
       path: url.pathname.replace(/^\/api\/v1/, ""),
       query: url.searchParams,
-      body: typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined,
+      body:
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as unknown)
+          : init?.body instanceof FormData
+            ? init.body
+            : undefined,
       headers: new Headers(init?.headers),
     };
     calls.push(call);

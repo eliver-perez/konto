@@ -8,6 +8,7 @@ const TABS: ReadonlyArray<Tab> = [
   { to: "/admin/clientes", label: "Clientes" },
   { to: "/admin/usuarios", label: "Usuarios" },
   { to: "/admin/catalogo", label: "Catálogo" },
+  { to: "/admin/perfiles", label: "Perfiles" },
   { to: "/admin/correo", label: "Correo" },
   { to: "/admin/sistema", label: "Sistema" },
   { to: "/admin/bitacora", label: "Bitácora" },
@@ -23,7 +24,7 @@ export function AdminLayout() {
     <div className="page">
       <PageHeader
         title="Panel de administración"
-        lead="Clientes, usuarios, correo, estado del sistema y bitácora de la plataforma. Aquí no se muestran datos financieros."
+        lead="Clientes, usuarios, catálogo, perfiles de lectura, correo, estado del sistema y bitácora de la plataforma. Aquí no se muestran datos financieros."
       />
       <Tabs
         label="Secciones del panel"

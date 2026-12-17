@@ -1,8 +1,11 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
+
+	"github.com/eliver-perez/konto/internal/db"
 )
 
 // cardPeriodView es un periodo de tarjeta como lo devuelve la API.
@@ -13,7 +16,9 @@ type cardPeriodView struct {
 	DueDate                  string  `json:"due_date"`
 	StatementBalanceCents    *int64  `json:"statement_balance_cents"`
 	MinimumPaymentCents      *int64  `json:"minimum_payment_cents"`
+	MinimumPaymentSource     string  `json:"minimum_payment_source"`
 	NoInterestPaymentCents   *int64  `json:"no_interest_payment_cents"`
+	NoInterestPaymentSource  string  `json:"no_interest_payment_source"`
 	Source                   *string `json:"source"`
 	Notes                    string  `json:"notes"`
 	Status                   string  `json:"status"`
@@ -295,6 +300,95 @@ func TestCardPeriodsAndPayments(t *testing.T) {
 	s.rosa.get(s.base+"/cards/"+s.debit.ID).expectError(http.StatusNotFound, "not_found")
 }
 
+// TestCardPaymentSources comprueba el origen del pago mínimo y del pago para no generar
+// intereses (D-062): sin estado de cuenta los dos son estimados; corregir uno lo pasa a manual y
+// deja el otro estimado; cambiar solo las notas no cambia el origen; borrar un monto confirmado
+// se rechaza, y ni la base ni un cambio de la tarjeta lo regresan a estimado. El reemplazo por el
+// estado de cuenta (origen statement) se prueba con la importación.
+func TestCardPaymentSources(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	s := f.newCardScenario()
+	s.rosa.capture(s.ledgerScenario, map[string]any{
+		"type":         "expense",
+		"account_id":   s.platinum.ID,
+		"amount_cents": 1_234_550,
+		"date":         "2026-11-20",
+	})
+	path := func(period cardPeriodView) string {
+		return s.base + "/cards/" + s.platinum.ID + "/periods/" + period.ID
+	}
+
+	november := periodEnding(t, s.rosa.card(s, s.platinum.ID), "2026-12-05")
+	if november.NoInterestPaymentSource != "estimated" || november.MinimumPaymentSource != "estimated" ||
+		november.NoInterestPaymentCents == nil || *november.NoInterestPaymentCents != 1_234_600 ||
+		november.MinimumPaymentCents == nil || *november.MinimumPaymentCents != 62_500 || !november.TargetEstimated {
+		t.Fatalf("sin estado de cuenta los dos pagos debían estimarse: %+v", november)
+	}
+
+	// El usuario corrige el pago para no generar intereses: pasa a manual; el mínimo se sigue
+	// estimando, ahora con el monto confirmado.
+	var updated cardPeriodView
+	s.luis.put(path(november), map[string]any{"no_interest_payment_cents": 1_000_000}).expect(http.StatusOK).decode(&updated)
+	if updated.NoInterestPaymentSource != "manual" || *updated.NoInterestPaymentCents != 1_000_000 || updated.TargetEstimated ||
+		updated.MinimumPaymentSource != "estimated" || *updated.MinimumPaymentCents != 62_500 {
+		t.Errorf("el pago corregido debía quedar manual y el mínimo estimado: %+v", updated)
+	}
+
+	// Corregir el mínimo y cambiar solo las notas después: los dos siguen manuales.
+	s.luis.put(path(november), map[string]any{
+		"no_interest_payment_cents": 1_000_000,
+		"minimum_payment_cents":     30_000,
+	}).expect(http.StatusOK)
+	s.luis.put(path(november), map[string]any{
+		"no_interest_payment_cents": 1_000_000,
+		"minimum_payment_cents":     30_000,
+		"notes":                     "Revisado",
+	}).expect(http.StatusOK).decode(&updated)
+	if updated.MinimumPaymentSource != "manual" || *updated.MinimumPaymentCents != 30_000 || updated.NoInterestPaymentSource != "manual" {
+		t.Errorf("los dos pagos debían seguir manuales: %+v", updated)
+	}
+
+	// Borrar un monto confirmado se rechaza: no vuelve a estimarse.
+	failure := s.luis.put(path(november), map[string]any{"no_interest_payment_cents": 1_000_000}).
+		expectError(http.StatusBadRequest, "validation_failed")
+	if failure.Fields["minimum_payment_cents"] == "" {
+		t.Errorf("borrar el mínimo confirmado debía rechazarse: %+v", failure.Fields)
+	}
+
+	// Ni un gasto nuevo ni un cambio de la tarjeta lo regresan a estimado.
+	s.rosa.capture(s.ledgerScenario, map[string]any{
+		"type":         "expense",
+		"account_id":   s.platinum.ID,
+		"amount_cents": 5_000,
+		"date":         "2026-11-25",
+	})
+	s.rosa.put(s.base+"/accounts/"+s.platinum.ID, map[string]any{
+		"name":               "Platino oro",
+		"opening_date":       "2026-10-01",
+		"credit_limit_cents": 5000000,
+		"statement_day":      10,
+		"payment_due_rule":   "days_after_statement",
+		"payment_due_days":   20,
+	}).expect(http.StatusOK)
+	november = periodEnding(t, s.rosa.card(s, s.platinum.ID), "2026-12-05")
+	if november.MinimumPaymentSource != "manual" || *november.MinimumPaymentCents != 30_000 ||
+		november.NoInterestPaymentSource != "manual" || *november.NoInterestPaymentCents != 1_000_000 {
+		t.Errorf("los pagos confirmados no debían cambiar: %+v", november)
+	}
+
+	// La base también lo impide, aunque la aplicación no lo revisara.
+	_, err := f.database.Owner.Pool().Exec(context.Background(), `
+		UPDATE card_periods
+		SET
+			minimum_payment_cents = NULL,
+			minimum_payment_source = 'estimated'
+		WHERE id = $1`, november.ID)
+	if db.ErrorCode(err) != "KT010" {
+		t.Errorf("la base debía rechazar regresar el mínimo a estimado con KT010: %v", err)
+	}
+}
+
 // TestInstallmentPlans comprueba los meses sin intereses: el gasto completo en el mes de la
 // compra, las mensualidades que no cuentan como gasto ni mueven el saldo, el redondeo, la
 // terminación automática, la cancelación, el borrado, el recálculo de periodos y la vista de
@@ -363,9 +457,10 @@ func TestInstallmentPlans(t *testing.T) {
 		t.Errorf("el plan a 2 meses debía estar terminado: %+v", finished)
 	}
 
-	// La meta estimada de noviembre descuenta las mensualidades que aún no se cargan.
+	// La meta estimada de noviembre descuenta las mensualidades que aún no se cargan y se
+	// redondea hacia arriba al peso (D-062).
 	november := periodEnding(t, s.rosa.card(s, s.platinum.ID), "2026-12-05")
-	if november.DebtAtStatementCents != 160000 || november.TargetCents != 126666 || !november.TargetEstimated {
+	if november.DebtAtStatementCents != 160000 || november.TargetCents != 126700 || !november.TargetEstimated {
 		t.Errorf("la meta estimada de noviembre no es la esperada: %+v", november)
 	}
 

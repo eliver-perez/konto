@@ -37,6 +37,10 @@ const (
 	KindRecoveryCodeUsed         = "recovery_code_used"
 	// KindPaymentDue es el aviso de límite de pago de una tarjeta (sección 13.2, etapa 5).
 	KindPaymentDue = "payment_due"
+	// KindStatementReady y KindStatementFailed avisan a quien subió un estado de cuenta que su
+	// importación está lista para revisar o que falló (sección 13.2, etapa 6).
+	KindStatementReady  = "statement_ready"
+	KindStatementFailed = "statement_failed"
 	// KindTest es el correo de prueba de «konto admin send-test-email». No pasa por la cola.
 	KindTest = "test"
 )

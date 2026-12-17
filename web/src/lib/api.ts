@@ -3,7 +3,7 @@
 // del servidor en ApiError.
 
 /** Prefijo de todas las rutas de la API. */
-const API_PREFIX = "/api/v1";
+export const API_PREFIX = "/api/v1";
 
 /** Código de ApiError cuando no se pudo hablar con el servidor. No viene de la API. */
 export const NETWORK_ERROR = "network";
@@ -166,12 +166,15 @@ function errorFromResponse(status: number, body: unknown): ApiError {
 }
 
 /**
- * Hace una petición a la API y devuelve el cuerpo de la respuesta ya interpretado. Las
- * respuestas 204 devuelven undefined. Cualquier falla se lanza como ApiError.
+ * Hace una petición a la API y devuelve el cuerpo de la respuesta ya interpretado. El cuerpo va
+ * como JSON, salvo un FormData (la subida de un archivo), que va como multipart con el límite
+ * que pone el navegador. Las respuestas 204 devuelven undefined. Cualquier falla se lanza como
+ * ApiError.
  */
 export async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (body !== undefined) {
+  const form = body instanceof FormData;
+  if (body !== undefined && !form) {
     headers["Content-Type"] = "application/json";
   }
   if (method !== "GET" && csrfToken !== "") {
@@ -183,7 +186,7 @@ export async function request<T>(method: Method, path: string, body?: unknown): 
     response = await fetch(API_PREFIX + path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
       // Las cookies de sesión solo viajan al mismo origen.
       credentials: "same-origin",
       cache: "no-store",

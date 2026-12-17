@@ -27,6 +27,9 @@ import type {
   CurrencyInput,
   Dashboard,
   ExchangeRate,
+  IdentifyBatch,
+  IdentifyInput,
+  IdentifyResult,
   IncomeMonth,
   IncomeSource,
   IncomeSourceInput,
@@ -291,6 +294,27 @@ export function fetchTransaction(
   transactionId: string,
 ): Promise<TransactionDetail> {
   return request("GET", `${spacePath(spaceId)}/transactions/${segment(transactionId)}`);
+}
+
+/** Completa la categoría y la persona de un movimiento «Por identificar». */
+export function identifyTransaction(
+  spaceId: string,
+  transactionId: string,
+  input: IdentifyInput,
+): Promise<Transaction> {
+  return request(
+    "POST",
+    `${spacePath(spaceId)}/transactions/${segment(transactionId)}/identify`,
+    input,
+  );
+}
+
+/** Identifica varios movimientos a la vez con la misma categoría o persona. */
+export function identifyTransactions(
+  spaceId: string,
+  batch: IdentifyBatch,
+): Promise<IdentifyResult> {
+  return request("POST", `${spacePath(spaceId)}/transactions/identify`, batch);
 }
 
 /** Captura un gasto, un ingreso o una devolución. */

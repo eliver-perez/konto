@@ -1,0 +1,21 @@
+{
+  "detect": ["CAJA INVENTADA", "CUENTA AHORRO FACIL"],
+  "date_formats": ["02 Jan", "02/01/2006"],
+  "month_names": "es",
+  "decimal_separator": ".",
+  "summary": {
+    "period_start": "(?i)periodo del (?P<value>\\d{2}/\\d{2}/\\d{4})",
+    "statement_date": "(?i)fecha de corte:\\s*(?P<value>\\d{2}/\\d{2}/\\d{4})",
+    "opening_balance": "(?i)^\\s*saldo inicial\\s+(?P<value>[\\d,]+\\.\\d{2})\\s*$",
+    "statement_balance": "(?i)^\\s*saldo final\\s+(?P<value>[\\d,]+\\.\\d{2})",
+    "total_charges": "(?i)^\\s*retiros\\s+(?P<value>[\\d,]+\\.\\d{2})",
+    "total_credits": "(?i)^\\s*depositos\\s+(?P<value>[\\d,]+\\.\\d{2})"
+  },
+  "movements": {
+    "start": "(?i)^\\s*detalle de operaciones",
+    "end": "(?i)^\\s*fin del detalle",
+    "line": "^\\s*(?P<date>\\d{2} \\w{3})\\s+(?P<description>.+?)\\s+(?P<amount>[\\d,]+\\.\\d{2})\\s+(?P<balance>[\\d,]+\\.\\d{2})\\s*$",
+    "continuation": "^\\s{4,12}(?P<description>\\S.*)$",
+    "ignore": ["(?i)saldo inicial", "(?i)^\\s*fecha\\s+concepto"]
+  }
+}

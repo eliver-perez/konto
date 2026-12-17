@@ -122,12 +122,18 @@ func writeFieldError(w http.ResponseWriter, code string, field string, message s
 // cuerpo debe venir como application/json, sin campos desconocidos y sin nada después del
 // objeto. Si algo falla escribe el error y devuelve false.
 func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
+	return decodeJSONLimit(w, r, destination, maxBodyBytes)
+}
+
+// decodeJSONLimit es decodeJSON con otro tamaño máximo del cuerpo, para las pocas peticiones
+// que llevan más de 64 KB (las reglas de un perfil de lectura).
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, destination any, limit int64) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "La petición debe enviarse como application/json.")
 		return false
 	}
-	body := http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	body := http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {

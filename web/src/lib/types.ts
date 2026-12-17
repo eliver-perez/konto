@@ -444,6 +444,35 @@ export interface SystemTool {
   problem: string;
 }
 
+/** Estado de una importación de estado de cuenta (sección 7.7). */
+export type ImportStatus =
+  "queued" | "processing" | "review" | "confirmed" | "failed" | "discarded";
+
+/**
+ * Importación de la cola como la ve el superadministrador: solo datos de la cola, nunca del
+ * estado de cuenta.
+ */
+export interface ImportQueueItem {
+  id: string;
+  client_name: string;
+  status: ImportStatus;
+  attempts: number;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string;
+}
+
+/** Cola de importaciones del estado del sistema. */
+export interface ImportQueue {
+  queued: number;
+  processing: number;
+  /** Fallidas en las últimas 24 horas. */
+  failed_recently: number;
+  /** En cola, en proceso y fallidas de los últimos 30 días. */
+  items: ImportQueueItem[];
+}
+
 /** Estado del sistema del panel (sección 16). */
 export interface SystemStatus {
   version: string;
@@ -457,6 +486,7 @@ export interface SystemStatus {
     oldest_pending: string | null;
   };
   tools: SystemTool[];
+  imports: ImportQueue;
   disk: { path: string; free_bytes: number; total_bytes: number; problem: string };
   backup: {
     found: boolean;

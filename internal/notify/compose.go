@@ -294,8 +294,11 @@ type PaymentDueNotice struct {
 	TargetCents    int64
 	PaidCents      int64
 	RemainingCents int64
-	// Estimated dice que la meta la estimó Konto porque no se capturó el estado de cuenta.
+	// Estimated dice que la meta la estimó Konto porque falta el dato del estado de cuenta.
 	Estimated bool
+	// MinimumCents es el pago mínimo y MinimumEstimated dice si lo estimó Konto (D-062).
+	MinimumCents     int64
+	MinimumEstimated bool
 	// Link abre la tarjeta en Konto; vacío si no hay dirección pública configurada.
 	Link string
 }
@@ -319,17 +322,30 @@ func PaymentDue(recipient Recipient, notice PaymentDueNotice) Message {
 	paragraphs := []string{
 		fmt.Sprintf("El límite de pago de tu tarjeta %s del espacio «%s» %s, el %s.", card, notice.SpaceName, when, due),
 	}
+	targetLabel := "Pago para no generar intereses"
+	if notice.Estimated {
+		targetLabel += " (estimado)"
+	}
+	minimumLabel := "Pago mínimo"
+	if notice.MinimumEstimated {
+		minimumLabel += " (estimado)"
+	}
 	details := []detail{
 		{Label: "Fecha límite", Value: due},
-		{Label: "Pago para no generar intereses", Value: FormatMoney(notice.TargetCents, notice.Currency)},
+		{Label: targetLabel, Value: FormatMoney(notice.TargetCents, notice.Currency)},
+		{Label: minimumLabel, Value: FormatMoney(notice.MinimumCents, notice.Currency)},
 	}
 	if notice.PaidCents > 0 {
 		details = append(details, detail{Label: "Ya pagado", Value: FormatMoney(notice.PaidCents, notice.Currency)})
 	}
 	details = append(details, detail{Label: "Falta", Value: amount})
-	if notice.Estimated {
-		paragraphs = append(paragraphs, "Konto estimó el monto con lo que tienes capturado porque falta el estado de cuenta de este periodo: revisa tu estado de cuenta para el monto exacto.")
-		details[1].Label = "Pago estimado"
+	switch {
+	case notice.Estimated && notice.MinimumEstimated:
+		paragraphs = append(paragraphs, "El pago para no generar intereses y el pago mínimo son estimados: Konto los calculó con tus movimientos porque falta el estado de cuenta de este periodo. Confírmalos con tu estado de cuenta.")
+	case notice.Estimated:
+		paragraphs = append(paragraphs, "El pago para no generar intereses es estimado: Konto lo calculó con tus movimientos porque falta en el estado de cuenta de este periodo. Confírmalo con tu estado de cuenta.")
+	case notice.MinimumEstimated:
+		paragraphs = append(paragraphs, "El pago mínimo es estimado: Konto lo calculó porque falta en el estado de cuenta de este periodo. Confírmalo con tu estado de cuenta.")
 	}
 	return render(recipient.Email, KindPaymentDue, content{
 		Subject:     fmt.Sprintf("Pago de tu tarjeta %s: vence el %s", notice.CardName, due),
@@ -341,6 +357,58 @@ func PaymentDue(recipient Recipient, notice PaymentDueNotice) Message {
 		Closing: []string{
 			"Si ya pagaste, registra el pago en Konto para que no te volvamos a avisar.",
 			"Recibes este aviso porque eres Titular o Editor del espacio. Puedes cambiar los días de anticipación o desactivarlo en «Mi cuenta», en «Mis avisos».",
+		},
+	})
+}
+
+// StatementNotice son los datos del aviso de una importación de estado de cuenta. Solo lo
+// necesario: el espacio, la cuenta por su nombre y cuántos movimientos se leyeron; nada de
+// importes ni del nombre del archivo.
+type StatementNotice struct {
+	SpaceName   string
+	AccountName string
+	// Lines es cuántos movimientos se leyeron (aviso de lista para revisar).
+	Lines int
+	// Error es el mensaje fijo de Konto con el motivo (aviso de fallida).
+	Error string
+	// Link abre la importación en Konto; vacío si no hay dirección pública configurada.
+	Link string
+}
+
+// StatementReady arma el aviso de que una importación está lista para revisar.
+func StatementReady(recipient Recipient, notice StatementNotice) Message {
+	read := fmt.Sprintf("Se leyeron %d movimientos.", notice.Lines)
+	if notice.Lines == 1 {
+		read = "Se leyó 1 movimiento."
+	}
+	return render(recipient.Email, KindStatementReady, content{
+		Subject:  "Tu estado de cuenta está listo para revisar",
+		Greeting: recipient.greeting(),
+		Paragraphs: []string{
+			fmt.Sprintf("Konto terminó de leer el estado de cuenta que subiste para «%s» en el espacio «%s».", notice.AccountName, notice.SpaceName),
+			read + " Revisa la vista previa y confirma la importación: los movimientos no se registran hasta que confirmes.",
+		},
+		ActionLabel: "Revisar la importación",
+		ActionURL:   notice.Link,
+		Closing: []string{
+			"Recibes este aviso porque subiste el estado de cuenta.",
+		},
+	})
+}
+
+// StatementFailed arma el aviso de que una importación no se pudo leer, con el motivo.
+func StatementFailed(recipient Recipient, notice StatementNotice) Message {
+	return render(recipient.Email, KindStatementFailed, content{
+		Subject:  "No se pudo leer tu estado de cuenta",
+		Greeting: recipient.greeting(),
+		Paragraphs: []string{
+			fmt.Sprintf("Konto no pudo leer el estado de cuenta que subiste para «%s» en el espacio «%s».", notice.AccountName, notice.SpaceName),
+			"Motivo: " + notice.Error,
+		},
+		ActionLabel: "Ver las importaciones",
+		ActionURL:   notice.Link,
+		Closing: []string{
+			"Recibes este aviso porque subiste el estado de cuenta.",
 		},
 	})
 }

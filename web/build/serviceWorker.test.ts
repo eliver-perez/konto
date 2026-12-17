@@ -134,6 +134,19 @@ describe("lista de archivos de la estructura", () => {
     expect([...files].sort()).toEqual(files);
   });
 
+  it("lleva los archivos de cada sección que se descarga aparte, para abrirlas sin conexión", () => {
+    // D-075: el código se parte por secciones y los trozos compartidos van en archivos propios.
+    const files = shellFiles([
+      ...compiled,
+      "assets/movements-d4e5.js",
+      "assets/admin-f6a7.js",
+      "assets/Dialog-b8c9.js",
+    ]);
+    expect(files).toContain("/assets/movements-d4e5.js");
+    expect(files).toContain("/assets/admin-f6a7.js");
+    expect(files).toContain("/assets/Dialog-b8c9.js");
+  });
+
   it("cambia de versión cuando cambia un archivo sin huella en el nombre", () => {
     const files = shellFiles(compiled);
     const first = renderServiceWorker(template, files, "a");

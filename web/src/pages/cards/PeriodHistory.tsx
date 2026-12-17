@@ -6,6 +6,7 @@ import type { Column } from "../../components/Table";
 import { formatDate } from "../../lib/dates";
 import { NO_VALUE } from "../../lib/format";
 import type { CardDetail, CardPeriod } from "../../lib/ledgerTypes";
+import { PaymentAmount } from "./PaymentAmount";
 import { PeriodStatusBadge } from "./PeriodStatusBadge";
 
 /** Propiedades de PeriodHistory. */
@@ -19,8 +20,8 @@ interface PeriodHistoryProps {
 
 /**
  * Historial de periodos de una tarjeta (sección 9.2), del más reciente al más antiguo: fechas,
- * estado, cargos, la meta de pago y lo pagado. Los periodos ya cortados aceptan los datos de
- * su estado de cuenta.
+ * estado, cargos, la meta de pago (marcada «Estimado» si la calculó Konto) y lo pagado. Los
+ * periodos ya cortados aceptan los datos de su estado de cuenta.
  */
 export function PeriodHistory({
   card,
@@ -75,10 +76,12 @@ export function PeriodHistory({
         period.status === "open" ? (
           "Aún no corta"
         ) : (
-          <span className="stack stack--tight">
-            <span>{money(period.target_cents)}</span>
-            {period.target_estimated && <span className="table__secondary">Estimado</span>}
-          </span>
+          <PaymentAmount
+            cents={period.target_cents}
+            source={period.no_interest_payment_source}
+            currency={card.currency}
+            baseCurrency={baseCurrency}
+          />
         ),
     },
     {

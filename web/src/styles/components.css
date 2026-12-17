@@ -167,6 +167,26 @@
   opacity: 1;
 }
 
+/* El campo de archivo: el navegador dibuja el botón; solo se ajusta el alto. */
+.field__input--file {
+  padding-block: var(--space-2);
+}
+
+/* Texto de varios renglones: crece hacia abajo y deja el renglón con su altura normal. */
+.field__input--area {
+  padding-block: var(--space-2);
+  line-height: 1.45;
+  resize: vertical;
+}
+
+/* Código (reglas de un perfil): letra de ancho fijo, sin partir los renglones. */
+.field__input--mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre;
+  overflow-x: auto;
+}
+
 .field__input:disabled {
   background: var(--color-surface-alt);
 }
@@ -944,6 +964,7 @@
 @media (max-width: 39.99rem) {
   .stat-tile {
     flex-flow: row wrap;
+    align-content: flex-start;
     align-items: baseline;
     justify-content: space-between;
     column-gap: var(--space-3);
@@ -1089,4 +1110,128 @@
   box-shadow: inset 0 0 0 1px var(--color-primary);
   background: var(--color-surface-alt);
   font-weight: 700;
+}
+
+/* --- Importe estimado ---------------------------------------------------------------- */
+
+/* Pago mínimo o para no generar intereses que calculó Konto porque falta el estado de cuenta
+   (D-062): cursiva, subrayado punteado y la etiqueta «Estimado», distinto de un dato confirmado. */
+.estimated {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.estimated__amount {
+  color: var(--color-text-muted);
+  font-style: italic;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+
+/* --- Probador de perfiles (panel) ------------------------------------------------------ */
+
+/* Texto extraído y editor de reglas: uno junto al otro en pantallas anchas. */
+.workbench {
+  display: grid;
+  gap: var(--space-4);
+}
+
+@media (min-width: 75rem) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+/* El texto numerado: letra de ancho fijo, sin partir renglones y con su propia barra. */
+.tester-text {
+  max-height: 36rem;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.tester-text__page {
+  padding: var(--space-1) var(--space-2);
+  font-weight: 700;
+}
+
+.tester-text__line {
+  display: block;
+  padding-inline: var(--space-2);
+  white-space: pre;
+}
+
+.tester-text__number {
+  display: inline-block;
+  min-width: 3.5ch;
+  margin-inline-end: 1ch;
+  color: var(--color-text-muted);
+  text-align: right;
+  user-select: none;
+}
+
+/* Lo que se leyó: movimientos en verde, datos del resumen en azul, lo no reconocido en ámbar. */
+.tester-text__line--movement {
+  background: var(--color-positive-bg);
+}
+
+.tester-text__line--summary {
+  background: var(--color-info-bg);
+}
+
+.tester-text__line--unread {
+  background: var(--color-warning-bg);
+}
+
+/* El editor de reglas, alto como el texto. */
+.rules-editor textarea {
+  min-height: 28rem;
+}
+
+/* Códigos largos en un dato, como el folio fiscal (UUID) de un CFDI. */
+.code {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+/* Resultado de una subida de CFDI: un renglón por archivo. */
+.upload-results {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 22rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.upload-results__item {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.upload-results__item p {
+  margin: var(--space-1) 0 0;
+}
+
+.upload-results__name {
+  overflow-wrap: anywhere;
+}
+
+/* Un dato largo (un nombre o un folio fiscal) ocupa todo el renglón en el celular. */
+@media (max-width: 39.99rem) {
+  .facts__wide {
+    grid-column: 1 / -1;
+  }
 }

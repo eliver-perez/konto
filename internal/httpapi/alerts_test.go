@@ -138,7 +138,8 @@ func TestPaymentDueAlerts(t *testing.T) {
 	for _, want := range []string{
 		"tarjeta «Platino» del espacio «Casa» es mañana, el 25 dic 2026.",
 		"$1,000.00 MXN",
-		"Pago estimado",
+		"Pago para no generar intereses (estimado)",
+		"Confírmalos con tu estado de cuenta",
 		f.publicURL + "/tarjetas/" + s.platinum.ID + "?espacio=" + s.casa.ID,
 	} {
 		if !strings.Contains(text, want) {

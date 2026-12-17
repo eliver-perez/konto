@@ -3,6 +3,7 @@ import { Card } from "../components/Card";
 import { ErrorState } from "../components/ErrorState";
 import { NoSpace } from "../components/NoSpace";
 import { PageHeader } from "../components/PageHeader";
+import { CardPayments } from "./home/CardPayments";
 import { MonthDashboard } from "./home/MonthDashboard";
 import { spaceRoleLabel } from "../lib/labels";
 import { settingsSections } from "../navigation";
@@ -10,9 +11,9 @@ import { useSession } from "../session/SessionContext";
 import { useSpaces } from "../spaces/SpaceContext";
 
 /**
- * Inicio: da la bienvenida, dice en qué espacio está el usuario y con qué rol, muestra el
- * tablero provisional del mes (ingresos, gastos y gasto por categoría) y deja a la mano la
- * configuración que le toca. El tablero completo y las fugas llegan en la etapa 8.
+ * Inicio: da la bienvenida, dice en qué espacio está el usuario y con qué rol, muestra los pagos
+ * de tarjeta pendientes y el tablero provisional del mes (ingresos, gastos y gasto por
+ * categoría) y deja a la mano la configuración que le toca. El tablero completo y las fugas llegan en la etapa 8.
  */
 export function HomePage() {
   const { session } = useSession();
@@ -59,6 +60,12 @@ export function HomePage() {
           )}
         </div>
       </Card>
+      {current !== null && (
+        <CardPayments
+          key={`pagos-${current.id}`}
+          space={current}
+        />
+      )}
       {current !== null && (
         <MonthDashboard
           key={current.id}

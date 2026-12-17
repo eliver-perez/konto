@@ -12,6 +12,7 @@ import {
 import type {
   AuditCategory,
   ClientStatus,
+  ImportStatus,
   OutboxStatus,
   SpaceRole,
   SystemStatus,
@@ -91,6 +92,9 @@ export const SPACE_AUDIT_ENTITIES: ReadonlyArray<{ value: string; label: string 
   { value: "balance_check", label: "Verificaciones de saldo" },
   { value: "card_period", label: "Periodos de tarjeta" },
   { value: "installment_plan", label: "Meses sin intereses" },
+  { value: "statement_import", label: "Importaciones de estados de cuenta" },
+  { value: "space_tax_id", label: "RFC del espacio" },
+  { value: "cfdi_document", label: "CFDI" },
 ];
 
 /**
@@ -143,6 +147,17 @@ export const SPACE_AUDIT_ACTIONS: ReadonlyArray<string> = [
   "installment_plan.created",
   "installment_plan.cancelled",
   "installment_plan.deleted",
+  "statement_import.uploaded",
+  "statement_import.confirmed",
+  "statement_import.discarded",
+  "space_tax_id.added",
+  "space_tax_id.removed",
+  "cfdi.uploaded",
+  "cfdi.direction_set",
+  "cfdi.linked",
+  "cfdi.unlinked",
+  "cfdi.ignored",
+  "cfdi.restored",
 ];
 
 /** Nombre de cada grupo de acciones de la bitácora de plataforma. */
@@ -234,6 +249,21 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "installment_plan.created": "Compra a meses sin intereses",
   "installment_plan.cancelled": "Meses sin intereses cancelados",
   "installment_plan.deleted": "Meses sin intereses borrados",
+  "statement_import.uploaded": "Estado de cuenta subido",
+  "statement_import.confirmed": "Importación confirmada",
+  "statement_import.discarded": "Importación descartada",
+  "space_tax_id.added": "RFC agregado",
+  "space_tax_id.removed": "RFC quitado",
+  "cfdi.uploaded": "CFDI subido",
+  "cfdi.direction_set": "Sentido del CFDI indicado",
+  "cfdi.linked": "CFDI ligado a un movimiento",
+  "cfdi.unlinked": "CFDI desligado",
+  "cfdi.ignored": "CFDI ignorado",
+  "cfdi.restored": "CFDI vuelto a pendiente",
+  "statement_profile.created": "Perfil de lectura creado",
+  "statement_profile.updated": "Perfil de lectura modificado",
+  "statement_profile.published": "Perfil de lectura publicado",
+  "statement_profile.imported": "Perfil de lectura importado",
   "person.restored": "Persona restaurada",
   "superadmin.created": "Superadministrador creado",
   "superadmin.invitation_reissued": "Enlace de superadministrador emitido de nuevo",
@@ -411,6 +441,8 @@ const MAIL_KIND_LABELS: Record<string, string> = {
   recovery_codes_regenerated: "Códigos de recuperación nuevos",
   recovery_code_used: "Código de recuperación usado",
   payment_due: "Aviso de pago de tarjeta",
+  statement_ready: "Estado de cuenta listo para revisar",
+  statement_failed: "Estado de cuenta que no se pudo leer",
   test: "Correo de prueba",
 };
 
@@ -424,6 +456,16 @@ export const OUTBOX_STATUS_LABELS: Record<OutboxStatus, string> = {
   pending: "Pendientes",
   sent: "Enviados",
   failed: "Fallidos",
+};
+
+/** Nombre de cada estado de una importación de estado de cuenta. */
+export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
+  queued: "En cola",
+  processing: "Leyendo",
+  review: "Por revisar",
+  confirmed: "Confirmada",
+  failed: "Fallida",
+  discarded: "Descartada",
 };
 
 /** Nombre de cada entorno. */

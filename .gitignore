@@ -15,6 +15,17 @@ web/node_modules/
 *.env
 !*.env.example
 
+# Estados de cuenta: ningún PDF entra al repositorio. Los sintéticos de las pruebas se generan
+# con scripts/gen-statements (por omisión en .local/estados-sinteticos).
+*.pdf
+
+# CFDI: ningún XML ni ZIP entra al repositorio, salvo los sintéticos de testdata/cfdi/, que genera
+# scripts/gen-cfdi con RFC y UUID inventados.
+*.xml
+*.zip
+!/testdata/cfdi/*.xml
+!/testdata/cfdi/*.zip
+
 # Llaves y respaldos de age (D-061): nunca entran al repositorio, ni siquiera los de prueba.
 *.key
 *.age

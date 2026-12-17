@@ -39,14 +39,18 @@ type CardPeriod struct {
 	PeriodStart   string `json:"period_start"`
 	StatementDate string `json:"statement_date"`
 	DueDate       string `json:"due_date"`
-	// Datos del estado de cuenta, capturados a mano (o, desde la etapa 6, del PDF).
-	StatementBalanceCents  *int64  `json:"statement_balance_cents"`
-	MinimumPaymentCents    *int64  `json:"minimum_payment_cents"`
-	NoInterestPaymentCents *int64  `json:"no_interest_payment_cents"`
-	InterestChargedCents   *int64  `json:"interest_charged_cents"`
-	FeesChargedCents       *int64  `json:"fees_charged_cents"`
-	Source                 *string `json:"source"`
-	Notes                  string  `json:"notes"`
+	// Datos del estado de cuenta, capturados a mano o leídos del PDF importado.
+	StatementBalanceCents *int64 `json:"statement_balance_cents"`
+	// El pago mínimo y el pago para no generar intereses siempre tienen valor: el confirmado o,
+	// si falta, la estimación de Konto. Su origen (Payment*) dice cuál es (D-062).
+	MinimumPaymentCents     *int64  `json:"minimum_payment_cents"`
+	MinimumPaymentSource    string  `json:"minimum_payment_source"`
+	NoInterestPaymentCents  *int64  `json:"no_interest_payment_cents"`
+	NoInterestPaymentSource string  `json:"no_interest_payment_source"`
+	InterestChargedCents    *int64  `json:"interest_charged_cents"`
+	FeesChargedCents        *int64  `json:"fees_charged_cents"`
+	Source                  *string `json:"source"`
+	Notes                   string  `json:"notes"`
 	// Status es uno de los estados Period*.
 	Status string `json:"status"`
 	// ChargesCents son los cargos del periodo capturados en Konto (gastos y demás salidas, sin
@@ -55,8 +59,8 @@ type CardPeriod struct {
 	InstallmentsCents int64 `json:"installments_cents"`
 	// DebtAtStatementCents es la deuda calculada con Konto al final del día de corte.
 	DebtAtStatementCents int64 `json:"debt_at_statement_cents"`
-	// TargetCents es la meta de pago: el pago para no generar intereses, el saldo al corte o,
-	// sin datos capturados, una estimación (TargetEstimated).
+	// TargetCents es la meta de pago: el pago para no generar intereses, confirmado o estimado
+	// (TargetEstimated).
 	TargetCents     int64 `json:"target_cents"`
 	TargetEstimated bool  `json:"target_estimated"`
 	// PaidCents es lo pagado después del corte y hasta el límite, lo que cuenta para el estado;
@@ -152,7 +156,9 @@ func cardPeriods(ctx context.Context, tx pgx.Tx, account Account, today time.Tim
 				lag(p.due_date) OVER (ORDER BY p.statement_date) AS previous_due,
 				p.statement_balance_cents,
 				p.minimum_payment_cents,
+				p.minimum_payment_source,
 				p.no_interest_payment_cents,
+				p.no_interest_payment_source,
 				p.interest_charged_cents,
 				p.fees_charged_cents,
 				p.source,
@@ -181,7 +187,9 @@ func cardPeriods(ctx context.Context, tx pgx.Tx, account Account, today time.Tim
 			to_char(p.due_date, 'YYYY-MM-DD'),
 			p.statement_balance_cents,
 			p.minimum_payment_cents,
+			p.minimum_payment_source,
 			p.no_interest_payment_cents,
+			p.no_interest_payment_source,
 			p.interest_charged_cents,
 			p.fees_charged_cents,
 			p.source,
@@ -254,7 +262,9 @@ func cardPeriods(ctx context.Context, tx pgx.Tx, account Account, today time.Tim
 			&period.DueDate,
 			&period.StatementBalanceCents,
 			&period.MinimumPaymentCents,
+			&period.MinimumPaymentSource,
 			&period.NoInterestPaymentCents,
+			&period.NoInterestPaymentSource,
 			&period.InterestChargedCents,
 			&period.FeesChargedCents,
 			&period.Source,
@@ -280,7 +290,7 @@ func cardPeriods(ctx context.Context, tx pgx.Tx, account Account, today time.Tim
 		}
 		period.AccountID = account.ID
 		period.DebtAtStatementCents = debt
-		completePeriod(&period, debt-futureInstallments, today)
+		completePeriod(&period, debt-futureInstallments, account.CreditLimitCents, today)
 		periods = append(periods, period)
 	}
 	if err := rows.Err(); err != nil {
@@ -289,19 +299,25 @@ func cardPeriods(ctx context.Context, tx pgx.Tx, account Account, today time.Tim
 	return periods, nil
 }
 
-// completePeriod calcula la meta, lo que falta, los días y el estado de un periodo (D-060).
-// estimate es la meta estimada con Konto (la deuda al corte menos las mensualidades de MSI que
-// todavía no se cargan), para cuando no hay datos capturados.
-func completePeriod(period *CardPeriod, estimate int64, today time.Time) {
-	switch {
-	case period.NoInterestPaymentCents != nil:
-		period.TargetCents = *period.NoInterestPaymentCents
-	case period.StatementBalanceCents != nil:
-		period.TargetCents = *period.StatementBalanceCents
-	default:
-		period.TargetCents = estimate
-		period.TargetEstimated = true
+// completePeriod completa un periodo leído de la base: estima el pago para no generar intereses
+// y el pago mínimo que no estén confirmados (D-062) y calcula la meta, lo que falta, los días y
+// el estado (D-060). debtEstimate es la deuda al corte calculada con Konto menos las
+// mensualidades de MSI que todavía no se cargan; creditLimit, el límite de la tarjeta (nil si no
+// se capturó).
+func completePeriod(period *CardPeriod, debtEstimate int64, creditLimit *int64, today time.Time) {
+	if period.NoInterestPaymentSource == PaymentEstimated || period.NoInterestPaymentCents == nil {
+		estimate := estimateNoInterestPayment(period.StatementBalanceCents, debtEstimate)
+		period.NoInterestPaymentCents = &estimate
+		period.NoInterestPaymentSource = PaymentEstimated
 	}
+	if period.MinimumPaymentSource == PaymentEstimated || period.MinimumPaymentCents == nil {
+		estimate := estimateMinimumPayment(*period.NoInterestPaymentCents, period.InstallmentsCents,
+			period.InterestChargedCents, period.FeesChargedCents, creditLimit)
+		period.MinimumPaymentCents = &estimate
+		period.MinimumPaymentSource = PaymentEstimated
+	}
+	period.TargetCents = *period.NoInterestPaymentCents
+	period.TargetEstimated = period.NoInterestPaymentSource == PaymentEstimated
 	period.RemainingCents = max(period.TargetCents-period.PaidCents, 0)
 	statement, _ := time.Parse(time.DateOnly, period.StatementDate)
 	due, _ := time.Parse(time.DateOnly, period.DueDate)
@@ -310,8 +326,8 @@ func completePeriod(period *CardPeriod, estimate int64, today time.Time) {
 	period.Status = periodStatus(*period, today.Format(time.DateOnly))
 }
 
-// periodStatus decide el estado de un periodo con su meta y lo pagado ya calculados, a la fecha
-// today (AAAA-MM-DD, en la zona del espacio). Ver D-060.
+// periodStatus decide el estado de un periodo con su meta, su mínimo (confirmado o estimado) y lo
+// pagado ya calculados, a la fecha today (AAAA-MM-DD, en la zona del espacio). Ver D-060.
 func periodStatus(period CardPeriod, today string) string {
 	switch {
 	case today <= period.StatementDate:
@@ -485,6 +501,13 @@ func (service *Service) UpdateCardPeriod(ctx context.Context, caller platform.Ca
 		if !ok {
 			problems.add("notes", fmt.Sprintf("Las notas tienen máximo %d caracteres.", MaxNotesLength))
 		}
+		// Lo guardado: los montos estimados no se guardan, quedan nulos.
+		storedMinimum := confirmedAmount(current.MinimumPaymentCents, current.MinimumPaymentSource)
+		storedNoInterest := confirmedAmount(current.NoInterestPaymentCents, current.NoInterestPaymentSource)
+		minimumSource := capturedSource(problems, "minimum_payment_cents", "El pago mínimo",
+			storedMinimum, current.MinimumPaymentSource, input.MinimumPaymentCents)
+		noInterestSource := capturedSource(problems, "no_interest_payment_cents", "El pago para no generar intereses",
+			storedNoInterest, current.NoInterestPaymentSource, input.NoInterestPaymentCents)
 		if err := problems.err(); err != nil {
 			return err
 		}
@@ -492,10 +515,10 @@ func (service *Service) UpdateCardPeriod(ctx context.Context, caller platform.Ca
 		if input.StatementBalanceCents != nil || input.MinimumPaymentCents != nil ||
 			input.NoInterestPaymentCents != nil || input.InterestChargedCents != nil ||
 			input.FeesChargedCents != nil || notes != "" {
-			source = "manual"
+			source = PaymentManual
 		}
-		before := periodFields(current.StatementBalanceCents, current.MinimumPaymentCents,
-			current.NoInterestPaymentCents, current.InterestChargedCents, current.FeesChargedCents, current.Notes)
+		before := periodFields(current.StatementBalanceCents, storedMinimum,
+			storedNoInterest, current.InterestChargedCents, current.FeesChargedCents, current.Notes)
 		after := periodFields(input.StatementBalanceCents, input.MinimumPaymentCents,
 			input.NoInterestPaymentCents, input.InterestChargedCents, input.FeesChargedCents, notes)
 		if _, changed := audit.Changes(before, after); changed != nil {
@@ -504,17 +527,21 @@ func (service *Service) UpdateCardPeriod(ctx context.Context, caller platform.Ca
 				SET
 					statement_balance_cents = $2,
 					minimum_payment_cents = $3,
-					no_interest_payment_cents = $4,
-					interest_charged_cents = $5,
-					fees_charged_cents = $6,
-					notes = $7,
-					source = $8
+					minimum_payment_source = $4,
+					no_interest_payment_cents = $5,
+					no_interest_payment_source = $6,
+					interest_charged_cents = $7,
+					fees_charged_cents = $8,
+					notes = $9,
+					source = $10
 				WHERE id = $1`
 			result, err := tx.Exec(ctx, save,
 				current.ID,
 				input.StatementBalanceCents,
 				input.MinimumPaymentCents,
+				minimumSource,
 				input.NoInterestPaymentCents,
+				noInterestSource,
 				input.InterestChargedCents,
 				input.FeesChargedCents,
 				notes,
@@ -534,6 +561,34 @@ func (service *Service) UpdateCardPeriod(ctx context.Context, caller platform.Ca
 		return err
 	})
 	return updated, err
+}
+
+// confirmedAmount devuelve un monto del periodo tal como está guardado: nil si es una estimación
+// de Konto, que no se guarda.
+func confirmedAmount(cents *int64, source string) *int64 {
+	if source == PaymentEstimated {
+		return nil
+	}
+	return cents
+}
+
+// capturedSource decide el origen de un pago (mínimo o para no generar intereses) que llega en la
+// captura del periodo (D-062): sin monto sigue estimado; el mismo monto confirmado conserva su
+// origen (por ejemplo, el del estado de cuenta, si solo se cambiaron las notas), y uno distinto
+// pasa a manual. Un monto confirmado no se puede borrar para volver a estimarlo: se anota el
+// problema en el campo.
+func capturedSource(list *problems, field string, label string, stored *int64, source string, input *int64) string {
+	switch {
+	case input == nil && stored != nil:
+		list.add(field, label+" ya está confirmado: escribe el monto correcto; no vuelve a estimarse.")
+		return source
+	case input == nil:
+		return PaymentEstimated
+	case stored != nil && *stored == *input:
+		return source
+	default:
+		return PaymentManual
+	}
 }
 
 // periodFields son los datos capturados de un periodo, para la bitácora.

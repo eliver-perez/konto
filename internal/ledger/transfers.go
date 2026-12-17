@@ -239,7 +239,7 @@ func (service *Service) UpdateTransfer(ctx context.Context, caller platform.Call
 		_, err := recordChanges(ctx, tx, access, audit.ActionTransferUpdated, audit.EntityTransfer, current.ID, before, after)
 		return err
 	})
-	return updated, openingDateError(err, "date")
+	return updated, statementLinkError(openingDateError(err, "date"), "")
 }
 
 // DeleteTransfer borra las dos patas de una transferencia (borrado lógico).
@@ -260,7 +260,7 @@ func (service *Service) RestoreTransfer(ctx context.Context, caller platform.Cal
 		}
 		return service.setDeleted(ctx, tx, access, current.From, false)
 	})
-	return restored, openingDateError(err, "")
+	return restored, statementLinkError(openingDateError(err, ""), "")
 }
 
 // changeTransfer es el molde de los cambios a una transferencia: entra con permiso de editar lo

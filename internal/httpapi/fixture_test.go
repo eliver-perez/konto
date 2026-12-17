@@ -18,11 +18,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/eliver-perez/konto/internal/auth"
+	"github.com/eliver-perez/konto/internal/extract"
+	"github.com/eliver-perez/konto/internal/files"
 	"github.com/eliver-perez/konto/internal/httpapi"
 	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/notify"
 	"github.com/eliver-perez/konto/internal/notify/notifytest"
 	"github.com/eliver-perez/konto/internal/platform"
+	"github.com/eliver-perez/konto/internal/profiles"
 	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/system"
 	"github.com/eliver-perez/konto/internal/testdb"
@@ -118,6 +121,9 @@ type fixture struct {
 	logs      *logBuffer
 	// prefix es el prefijo de los nombres de las cookies: «__Host-» fuera de desarrollo.
 	prefix string
+	// files es el almacén de archivos subidos de la API y dataKey su llave maestra.
+	files   *files.Store
+	dataKey []byte
 }
 
 // newFixture arma el servidor como en producción. La prueba se omite si no hay base local.
@@ -168,11 +174,21 @@ func newFixtureWith(t *testing.T, options settings) *fixture {
 	if options.noMailServer {
 		systemSettings.MailDelivery, systemSettings.SMTPServer = "none", ""
 	}
+	store, err := files.NewStore(t.TempDir(), dataKey)
+	if err != nil {
+		t.Fatalf("no se pudo crear el almacén de archivos: %v", err)
+	}
 	handler, err := build(httpapi.Options{
-		Access:         access,
-		Platform:       services,
-		Spaces:         spacesService,
-		Ledger:         ledger.NewService(spacesService, clock.Now),
+		Access:   access,
+		Platform: services,
+		Spaces:   spacesService,
+		Ledger:   ledger.NewService(spacesService, clock.Now),
+		Files:    store,
+		Profiles: profiles.NewService(profiles.Options{
+			Database: database.App,
+			Extract:  extract.Options{TempDir: t.TempDir()},
+			Clock:    clock.Now,
+		}),
 		System:         system.New(systemSettings, database.App, clock.Now),
 		Database:       database.App,
 		Logger:         slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -189,6 +205,8 @@ func newFixtureWith(t *testing.T, options settings) *fixture {
 	t.Cleanup(cancel)
 
 	return &fixture{
+		files:     store,
+		dataKey:   dataKey,
 		t:         t,
 		ctx:       ctx,
 		database:  database,

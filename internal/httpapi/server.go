@@ -19,8 +19,10 @@ import (
 
 	"github.com/eliver-perez/konto/internal/auth"
 	"github.com/eliver-perez/konto/internal/db"
+	"github.com/eliver-perez/konto/internal/files"
 	"github.com/eliver-perez/konto/internal/ledger"
 	"github.com/eliver-perez/konto/internal/platform"
+	"github.com/eliver-perez/konto/internal/profiles"
 	"github.com/eliver-perez/konto/internal/spaces"
 	"github.com/eliver-perez/konto/internal/system"
 	"github.com/eliver-perez/konto/internal/version"
@@ -38,6 +40,10 @@ type Options struct {
 	// Ledger es el servicio de lo financiero de un espacio (cuentas, categorías, movimientos).
 	// Entra a cada espacio por la autorización del servicio de espacios.
 	Ledger *ledger.Service
+	// Files es el almacén de archivos subidos, cifrados (estados de cuenta en PDF).
+	Files *files.Store
+	// Profiles son los perfiles de lectura y su probador, del panel del superadministrador.
+	Profiles *profiles.Service
 	// Database es la conexión de la aplicación. Aquí solo se usa para consultar la bitácora
 	// y para comprobar que la base responde.
 	Database *db.DB
@@ -65,6 +71,8 @@ type Server struct {
 	platform       *platform.Service
 	spaces         *spaces.Service
 	ledger         *ledger.Service
+	files          *files.Store
+	profiles       *profiles.Service
 	system         *system.Reporter
 	database       *db.DB
 	logger         *slog.Logger
@@ -87,8 +95,9 @@ func New(options Options) (http.Handler, error) {
 // newServer comprueba las dependencias y arma el servidor, todavía sin registrar rutas.
 func newServer(options Options) (*Server, error) {
 	if options.Access == nil || options.Platform == nil || options.Spaces == nil || options.Ledger == nil ||
-		options.Database == nil || options.Logger == nil || options.System == nil {
-		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, espacios, finanzas, base, registro o estado del sistema)")
+		options.Files == nil || options.Profiles == nil || options.Database == nil || options.Logger == nil ||
+		options.System == nil {
+		return nil, errors.New("httpapi: faltan dependencias (acceso, plataforma, espacios, finanzas, archivos, perfiles, base, registro o estado del sistema)")
 	}
 	origin, err := originOf(options.PublicURL)
 	if err != nil {
@@ -103,6 +112,8 @@ func newServer(options Options) (*Server, error) {
 		platform:       options.Platform,
 		spaces:         options.Spaces,
 		ledger:         options.Ledger,
+		files:          options.Files,
+		profiles:       options.Profiles,
 		system:         options.System,
 		database:       options.Database,
 		logger:         options.Logger,

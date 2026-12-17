@@ -135,6 +135,20 @@ func (server *Server) routes() []route {
 		admin("GET", "/api/v1/admin/outbox", server.handleOutbox),
 		admin("POST", "/api/v1/admin/outbox/{id}/retry", server.handleRetryMail),
 		admin("GET", "/api/v1/admin/system", server.handleSystemStatus),
+		// Perfiles de lectura y su probador (secciones 10.3, 10.8 y 16).
+		admin("GET", "/api/v1/admin/profiles", server.handleListProfiles),
+		admin("POST", "/api/v1/admin/profiles", server.handleCreateProfile),
+		admin("POST", "/api/v1/admin/profiles/import", server.handleImportProfile),
+		admin("GET", "/api/v1/admin/profiles/{id}", server.handleGetProfile),
+		admin("PATCH", "/api/v1/admin/profiles/{id}", server.handleUpdateProfile),
+		admin("PUT", "/api/v1/admin/profiles/{id}/draft", server.handleSaveProfileDraft),
+		admin("DELETE", "/api/v1/admin/profiles/{id}/draft", server.handleDiscardProfileDraft),
+		admin("POST", "/api/v1/admin/profiles/{id}/publish", server.handlePublishProfile),
+		admin("GET", "/api/v1/admin/profiles/{id}/versions/{version}", server.handleGetProfileVersion),
+		admin("GET", "/api/v1/admin/profiles/{id}/export", server.handleExportProfile),
+		admin("POST", "/api/v1/admin/profile-tester/text", server.handleExtractTestText),
+		admin("DELETE", "/api/v1/admin/profile-tester/text/{token}", server.handleForgetTestText),
+		admin("POST", "/api/v1/admin/profile-tester/read", server.handleTestRules),
 
 		// Catálogo de bancos y monedas, para los formularios de cuentas y movimientos.
 		app("GET", "/api/v1/catalog", server.handleCatalog),
@@ -195,6 +209,8 @@ func (server *Server) routes() []route {
 		app("PUT", "/api/v1/spaces/{space_id}/transactions/{transaction_id}", server.handleUpdateTransaction),
 		app("DELETE", "/api/v1/spaces/{space_id}/transactions/{transaction_id}", server.handleTransactionAction(server.ledger.DeleteTransaction)),
 		app("POST", "/api/v1/spaces/{space_id}/transactions/{transaction_id}/restore", server.handleTransactionAction(server.ledger.RestoreTransaction)),
+		app("POST", "/api/v1/spaces/{space_id}/transactions/identify", server.handleIdentifyTransactions),
+		app("POST", "/api/v1/spaces/{space_id}/transactions/{transaction_id}/identify", server.handleIdentifyTransaction),
 		app("POST", "/api/v1/spaces/{space_id}/transfers", server.handleCreateTransfer),
 		app("GET", "/api/v1/spaces/{space_id}/transfers/{transfer_id}", server.handleGetTransfer),
 		app("PUT", "/api/v1/spaces/{space_id}/transfers/{transfer_id}", server.handleUpdateTransfer),
@@ -233,6 +249,37 @@ func (server *Server) routes() []route {
 		app("POST", "/api/v1/spaces/{space_id}/installment-plans/{plan_id}/cancel", server.handleCancelInstallmentPlan),
 		app("DELETE", "/api/v1/spaces/{space_id}/installment-plans/{plan_id}", server.handleDeleteInstallmentPlan),
 		app("GET", "/api/v1/spaces/{space_id}/installment-commitments", server.handleInstallmentCommitments),
+
+		// Importación de estados de cuenta (sección 10): subir el PDF a la cola, la lista de
+		// importaciones con su estado, el detalle y los perfiles de lectura que se pueden elegir.
+		app("GET", "/api/v1/spaces/{space_id}/imports", server.handleListImports),
+		app("POST", "/api/v1/spaces/{space_id}/imports", server.handleUploadStatement),
+		app("GET", "/api/v1/spaces/{space_id}/imports/{import_id}", server.handleGetImport),
+		app("GET", "/api/v1/spaces/{space_id}/imports/{import_id}/lines", server.handleListImportLines),
+		app("PUT", "/api/v1/spaces/{space_id}/imports/{import_id}/summary", server.handleUpdateImportSummary),
+		app("PUT", "/api/v1/spaces/{space_id}/imports/{import_id}/lines/{line_id}", server.handleUpdateImportLine),
+		app("POST", "/api/v1/spaces/{space_id}/imports/{import_id}/lines/batch", server.handleUpdateImportLines),
+		app("POST", "/api/v1/spaces/{space_id}/imports/{import_id}/rematch", server.handleRematchImport),
+		app("POST", "/api/v1/spaces/{space_id}/imports/{import_id}/confirm", server.handleConfirmImport),
+		app("POST", "/api/v1/spaces/{space_id}/imports/{import_id}/discard", server.handleDiscardImport),
+		app("GET", "/api/v1/spaces/{space_id}/import-profiles", server.handleListImportProfiles),
+
+		// CFDI (sección 11): los RFC del espacio, que deciden si un CFDI se emitió o se recibió; la
+		// subida de XML o ZIP, la lista con sus totales del mes, el detalle, el XML original y la
+		// liga con los movimientos.
+		app("GET", "/api/v1/spaces/{space_id}/tax-ids", server.handleListTaxIDs),
+		app("POST", "/api/v1/spaces/{space_id}/tax-ids", server.handleAddTaxID),
+		app("DELETE", "/api/v1/spaces/{space_id}/tax-ids/{tax_id}", server.handleRemoveTaxID),
+		app("GET", "/api/v1/spaces/{space_id}/cfdi", server.handleListCFDI),
+		app("POST", "/api/v1/spaces/{space_id}/cfdi", server.handleUploadCFDI),
+		app("GET", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}", server.handleGetCFDI),
+		app("GET", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/xml", server.handleDownloadCFDI),
+		app("PUT", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/direction", server.handleSetCFDIDirection),
+		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/link", server.handleLinkCFDI),
+		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/unlink", server.handleCFDIAction(server.ledger.UnlinkCFDI)),
+		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/transaction", server.handleCreateCFDITransaction),
+		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/ignore", server.handleCFDIAction(server.ledger.IgnoreCFDI)),
+		app("POST", "/api/v1/spaces/{space_id}/cfdi/{cfdi_id}/restore", server.handleCFDIAction(server.ledger.RestoreCFDI)),
 
 		// «Mis avisos» (sección 13.2): cada usuario activa o desactiva los avisos de cada uno de
 		// sus espacios. Son rutas de la aplicación, no de Mi cuenta: tocan los espacios, así que

@@ -81,6 +81,7 @@ type Status struct {
 	Env       string    `json:"env"`
 	Schema    Schema    `json:"schema"`
 	Mail      Mail      `json:"mail"`
+	Imports   Imports   `json:"imports"`
 	Tools     []Tool    `json:"tools"`
 	Disk      Disk      `json:"disk"`
 	Backup    Backup    `json:"backup"`
@@ -141,6 +142,71 @@ type Backup struct {
 	Problem string `json:"problem"`
 }
 
+// Imports es la cola de importaciones de estados de cuenta (sección 16): cuántas hay en cola, en
+// proceso y fallidas en las últimas 24 horas, y la lista de las que están en cola, en proceso o
+// fallaron en los últimos 30 días. Solo el cliente, el estado, las fechas y el error: nada del
+// estado de cuenta.
+type Imports struct {
+	Queued         int          `json:"queued"`
+	Processing     int          `json:"processing"`
+	FailedRecently int          `json:"failed_recently"`
+	Items          []ImportItem `json:"items"`
+}
+
+// ImportItem es una importación de la cola, como la ve el superadministrador.
+type ImportItem struct {
+	ID         string     `json:"id"`
+	ClientName string     `json:"client_name"`
+	Status     string     `json:"status"`
+	Attempts   int        `json:"attempts"`
+	QueuedAt   time.Time  `json:"queued_at"`
+	StartedAt  *time.Time `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+	Error      string     `json:"error"`
+}
+
+// readImports lee la cola de importaciones con las funciones de plataforma de la base, que solo
+// devuelven datos de la cola.
+func readImports(ctx context.Context, tx pgx.Tx) (Imports, error) {
+	imports := Imports{Items: []ImportItem{}}
+	const counts = `
+		SELECT
+			queued,
+			processing,
+			failed_recently
+		FROM konto_statement_import_counts()`
+	err := tx.QueryRow(ctx, counts).Scan(&imports.Queued, &imports.Processing, &imports.FailedRecently)
+	if err != nil {
+		return Imports{}, fmt.Errorf("sistema: no se pudo contar la cola de importaciones: %w", err)
+	}
+	const queue = `
+		SELECT
+			id,
+			client_name,
+			status,
+			attempts,
+			queued_at,
+			started_at,
+			finished_at,
+			error
+		FROM konto_statement_import_queue()`
+	rows, err := tx.Query(ctx, queue)
+	if err != nil {
+		return Imports{}, fmt.Errorf("sistema: no se pudo leer la cola de importaciones: %w", err)
+	}
+	imports.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (ImportItem, error) {
+		var item ImportItem
+		var attempts int16
+		err := row.Scan(&item.ID, &item.ClientName, &item.Status, &attempts, &item.QueuedAt, &item.StartedAt, &item.FinishedAt, &item.Error)
+		item.Attempts = int(attempts)
+		return item, err
+	})
+	if err != nil {
+		return Imports{}, fmt.Errorf("sistema: no se pudo leer la cola de importaciones: %w", err)
+	}
+	return imports, nil
+}
+
 // Report arma el estado. Lo que no se puede averiguar (una herramienta que no está, una marca
 // de respaldo que no existe) se reporta en su sección, no como error: el informe sirve
 // justamente para ver qué falta. Solo falla si la base no responde.
@@ -186,7 +252,8 @@ func (reporter *Reporter) Report(ctx context.Context) (Status, error) {
 		if err != nil {
 			return fmt.Errorf("sistema: no se pudo contar la cola de correo: %w", err)
 		}
-		return nil
+		status.Imports, err = readImports(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return Status{}, err

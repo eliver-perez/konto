@@ -6,13 +6,14 @@ import { useLogout } from "../session/useLogout";
 import { SpaceProvider } from "../spaces/SpaceProvider";
 import { BottomNav } from "./BottomNav";
 import { FormError } from "./FormError";
+import { LazySection } from "./LazySection";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 
 /**
  * Estructura de la aplicación para quien ya inició sesión: la navegación (barra lateral en
  * escritorio; barra superior y navegación inferior en celular) y, en medio, la pantalla de
- * la ruta actual.
+ * la ruta actual, que se descarga por sección (LazySection).
  *
  * También pone a disposición de la navegación y de las pantallas los espacios del usuario
  * (SpaceProvider). Lleva como llave al usuario para que, si entra otra persona en el mismo
@@ -40,7 +41,9 @@ export function AppShell() {
         >
           <div className="shell__content stack">
             <FormError error={error} />
-            <Outlet />
+            <LazySection>
+              <Outlet />
+            </LazySection>
           </div>
         </main>
         <BottomNav />

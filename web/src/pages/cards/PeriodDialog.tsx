@@ -7,9 +7,9 @@ import { Form } from "../../components/Form";
 import { FormError } from "../../components/FormError";
 import { useSubmit } from "../../hooks/useSubmit";
 import { formatDate } from "../../lib/dates";
-import { centsToInput, parseAmount } from "../../lib/format";
+import { centsToInput, formatMoney, parseAmount } from "../../lib/format";
 import { updateCardPeriod } from "../../lib/ledgerEndpoints";
-import type { CardPeriod, CardPeriodInput } from "../../lib/ledgerTypes";
+import type { CardPeriod, CardPeriodInput, PaymentSource } from "../../lib/ledgerTypes";
 
 /** Importes del estado de cuenta, en el orden del formulario, con su etiqueta. */
 const AMOUNT_FIELDS = [
@@ -23,11 +23,28 @@ const AMOUNT_FIELDS = [
 /** Nombre de un importe del estado de cuenta. */
 type AmountKey = (typeof AMOUNT_FIELDS)[number]["key"];
 
+/**
+ * Origen de un importe del formulario: solo el pago mínimo y el pago para no generar intereses
+ * tienen origen (D-062); los demás dan null.
+ */
+function sourceOf(period: CardPeriod, key: AmountKey): PaymentSource | null {
+  if (key === "minimum_payment_cents") {
+    return period.minimum_payment_source;
+  }
+  if (key === "no_interest_payment_cents") {
+    return period.no_interest_payment_source;
+  }
+  return null;
+}
+
 /** Propiedades de PeriodDialog. */
 interface PeriodDialogProps {
   spaceId: string;
   accountId: string;
   period: CardPeriod;
+  /** Moneda de la tarjeta y del espacio, para escribir las estimaciones de Konto. */
+  currency: string;
+  baseCurrency: string;
   onClose: () => void;
   onSaved: (period: CardPeriod) => void;
 }
@@ -35,16 +52,42 @@ interface PeriodDialogProps {
 /**
  * Datos del estado de cuenta de un periodo ya cortado (sección 9.2): saldo al corte, pago
  * para no generar intereses, pago mínimo, intereses y comisiones. Un campo vacío queda sin
- * capturar; con el pago para no generar intereses, el estado del periodo deja de ser estimado.
+ * capturar. Los dos pagos que estimó Konto empiezan vacíos, con la estimación como ayuda; al
+ * escribirlos quedan confirmados y ya no se pueden dejar vacíos, solo corregir (D-062).
  */
-export function PeriodDialog({ spaceId, accountId, period, onClose, onSaved }: PeriodDialogProps) {
-  const [amounts, setAmounts] = useState<Record<AmountKey, string>>(() => ({
-    statement_balance_cents: centsToInput(period.statement_balance_cents),
-    no_interest_payment_cents: centsToInput(period.no_interest_payment_cents),
-    minimum_payment_cents: centsToInput(period.minimum_payment_cents),
-    interest_charged_cents: centsToInput(period.interest_charged_cents),
-    fees_charged_cents: centsToInput(period.fees_charged_cents),
-  }));
+export function PeriodDialog({
+  spaceId,
+  accountId,
+  period,
+  currency,
+  baseCurrency,
+  onClose,
+  onSaved,
+}: PeriodDialogProps) {
+  const [amounts, setAmounts] = useState<Record<AmountKey, string>>(() => {
+    const initial = {} as Record<AmountKey, string>;
+    for (const field of AMOUNT_FIELDS) {
+      const estimated = sourceOf(period, field.key) === "estimated";
+      initial[field.key] = estimated ? "" : centsToInput(period[field.key]);
+    }
+    return initial;
+  });
+
+  /** Ayuda de un campo: la estimación de Konto, que el pago ya está confirmado o el signo. */
+  const hintOf = (key: AmountKey): string | undefined => {
+    const source = sourceOf(period, key);
+    const cents = period[key];
+    if (source === "estimated" && cents !== null) {
+      return `Konto lo estima en ${formatMoney(cents, currency, baseCurrency)}. Escríbelo como viene en tu estado de cuenta.`;
+    }
+    if (source === "statement") {
+      return "Leído del estado de cuenta importado.";
+    }
+    if (key === "statement_balance_cents") {
+      return "Negativo si quedó saldo a favor.";
+    }
+    return undefined;
+  };
   const [notes, setNotes] = useState(period.notes);
   const submit = useSubmit();
 
@@ -61,6 +104,12 @@ export function PeriodDialog({ spaceId, accountId, period, onClose, onSaved }: P
     };
     for (const field of AMOUNT_FIELDS) {
       const text = amounts[field.key].trim();
+      const source = sourceOf(period, field.key);
+      if (text === "" && source !== null && source !== "estimated") {
+        problems[field.key] =
+          "Ya está confirmado: escribe el monto correcto; no vuelve a estimarse.";
+        continue;
+      }
       if (text === "") {
         continue;
       }
@@ -105,11 +154,7 @@ export function PeriodDialog({ spaceId, accountId, period, onClose, onSaved }: P
               }
               inputMode="decimal"
               autoComplete="off"
-              hint={
-                field.key === "statement_balance_cents"
-                  ? "Negativo si quedó saldo a favor."
-                  : undefined
-              }
+              hint={hintOf(field.key)}
               error={submit.fields[field.key]}
             />
           ))}

@@ -11,6 +11,7 @@ const TABS: ReadonlyArray<Tab> = [
   { to: "/espacio/categorias", label: "Categorías" },
   { to: "/espacio/reglas", label: "Reglas" },
   { to: "/espacio/tipos-de-cambio", label: "Tipos de cambio" },
+  { to: "/espacio/rfc", label: "RFC" },
   { to: "/espacio/general", label: "General" },
 ];
 
